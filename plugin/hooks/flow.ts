@@ -100,7 +100,8 @@ async function untilDeadline($: EngineInterface, id: string, cfg: Config, dialog
   try {
     const [openedAtMs, ttl] = await Promise.all([$.clock.now(), sessionTtl($, id)])
     const due = deadlineMs({ openedAtMs, lastRequestMs: lastRequestMs(), timeoutMin: cfg.answerTimeoutMin, ttlMs: TTL_MS[ttl], leadMs: LEAD_MS[ttl] })
-    ms = Math.max(0, due - openedAtMs)
+    // The transcript read took time: the timer counts from now, so the deadline stays where it is.
+    ms = Math.max(0, due - (await $.clock.now()))
   } catch (err) {
     logError($, `contextmon: the compact suggestion's dialog timer: ${err}`)
     return dialog

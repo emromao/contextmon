@@ -53,7 +53,10 @@ test('workflow_wait_10_gates_10_points_under', async ($, on) => {
   const config: Partial<Config> = { workflowWaitPts: 10 }
   engine(on, { config, pct: 11 })
   expect(await $.tool.call(workflow())).toEqual({ deny: gateText(11, 20) })
-  config.workflowWaitPts = 5
+})
+
+test('workflow_wait_5_lets_a_workflow_9_points_under_start', async ($, on) => {
+  engine(on, { config: { workflowWaitPts: 5 }, pct: 11 })
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
 })
 

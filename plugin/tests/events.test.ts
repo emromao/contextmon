@@ -47,3 +47,22 @@ test('logEvent never throws', async () => {
   expect(runFailure.runs).toHaveLength(1)
   expect(sessionFailure.runs).toHaveLength(0)
 })
+
+test('logEvent: a stalled write holds the next line back, so the lines keep the call order', async () => {
+  const { $, runs } = eventEngine()
+  const inner = $.process.run.bind($.process)
+  let release = (): void => undefined
+  const stalled = new Promise<void>(resolve => (release = resolve))
+  let started = 0
+  ;($.process as { run: unknown }).run = async (...args: Parameters<typeof inner>) => {
+    if (started++ === 0) await stalled
+    return inner(...args)
+  }
+  const first = logEvent($, 'ask', 1)
+  const second = logEvent($, 'yes', 1)
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  expect(started).toBe(1)
+  release()
+  await Promise.all([first, second])
+  expect(runs.map(run => (JSON.parse(run.argv[5]!) as { event: string }).event)).toEqual(['ask', 'yes'])
+})
