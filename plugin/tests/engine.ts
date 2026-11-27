@@ -43,6 +43,11 @@ export function engine(
   const temporary = new Map<string, string>()
   let saved: string | undefined
   const marks = o.marks ?? new Map<string, unknown>()
+  const versions = new Map<string, number>()
+  const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
+  const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
+  const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
+  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, reminders, continues, onSet: undefined as ((mark: string) => void) | undefined }
   on('ui.log', () => ({ value: undefined }) as never)
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -81,13 +86,20 @@ export function engine(
   on('state.get', (_, e, next) => {
     const r = e as { key: string; id?: string }
     // The pending compaction (pending) and the Workflow gate (gate) sit in the same map under `pending:<id>` and `gate:<id>`.
-    return KEYS.has(r.key) ? ({ value: { value: marks.get(markOf(r)), version: marks.has(markOf(r)) ? 1 : 0 } } as never) : next(e)
+    if (!KEYS.has(r.key)) return next(e)
+    const mark = markOf(r)
+    return { value: { value: marks.get(mark), version: versionOf(mark) } } as never
   })
   on('state.set', (_, e, next) => {
-    const r = e as { key: string; id?: string; value: unknown }
+    const r = e as { key: string; id?: string; value: unknown; ifVersion?: number }
     if (!KEYS.has(r.key)) return next(e)
-    marks.set(markOf(r), r.value)
-    return { value: { isSet: true, version: 2 } } as never
+    const mark = markOf(r)
+    api.onSet?.(mark)
+    const version = versionOf(mark)
+    if (r.ifVersion !== undefined && r.ifVersion !== version) return { value: { isSet: false, version } } as never
+    marks.set(mark, r.value)
+    versions.set(mark, version + 1)
+    return { value: { isSet: true, version: version + 1 } } as never
   })
   // The kit fills no messages for a plugin compaction: the compaction is faked here, its instructions kept.
   on('session.compact', (_, e) => {
@@ -96,7 +108,7 @@ export function engine(
     if (o.compactSkips) return { skip: 'veto' } as never
     return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never
   })
-  on('prompt.submit', (_, e) => (prompts.push(e as never), { text: '' }) as never)
+  on('prompt.submit', (_, e) => (prompts.push(e as never), { text: '', context: e.context }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
   on('turn.start', (_, e) => ({ turnId: (e as { turnId?: string }).turnId ?? 't' }) as never)
   on('tool.call', { tool: 'Bash' }, () => ({ result: BASH_OK }) as never)
@@ -116,9 +128,7 @@ export function engine(
       open.push(d)
     })
   })
-  const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
-  const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  return { s, open, compacts, prompts, events, marks, writes, toasts, reminders, continues }
+  return api
 }
 
 /**

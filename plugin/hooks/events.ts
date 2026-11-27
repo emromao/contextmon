@@ -4,8 +4,9 @@ import { claudeDir, RUN } from './config'
 
 export type EventName = 'arm' | 'ask' | 'yes' | 'other' | 'next' | 'off' | 'esc' | 'timeout' | 'refused' | 'compact' | 'compact-failed' | 'dropped'
 
-// shortcut: no rotation, about 100 bytes an event; add one when a file passes a few MB.
-const SCRIPT = 'mkdir -p -- "$1" && printf \'%s\\n\' "$2" >> "$1/events.jsonl"'
+// Past 1 MiB, keep the newest half starting at a whole line: sed 1d drops the cut line.
+// shortcut: a line another session appends during the cut can be lost, lock the file when that matters.
+const SCRIPT = 'mkdir -p -- "$1" && printf \'%s\\n\' "$2" >> "$1/events.jsonl" && if [ "$(wc -c < "$1/events.jsonl")" -gt 1048576 ]; then tail -c 524288 "$1/events.jsonl" | sed 1d > "$1/events.jsonl.tmp" && mv -f -- "$1/events.jsonl.tmp" "$1/events.jsonl"; fi'
 
 // One write at a time, in call order: 2 appends that race can swap their lines.
 let tail: Promise<void> = Promise.resolve()

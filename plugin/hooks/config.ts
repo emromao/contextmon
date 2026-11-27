@@ -9,7 +9,6 @@ export const DEFAULTS: Config = { enabled: true, thresholdPct: 20, answerTimeout
 const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
-// shortcut: a relative CLAUDE_CONFIG_DIR is not resolved (mv would run from /), resolve it when a user reports one.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
 
 /** `raw` as a valid value of `key`, a range key's number rounded to a whole one; undefined when it is not one. */
@@ -52,10 +51,10 @@ export function withKey(text: string | undefined, key: keyof Config, value: unkn
   return `${JSON.stringify({ ...objectOf(text), [key]: valid }, null, 2)}\n`
 }
 
-/** $CLAUDE_CONFIG_DIR when set and non-empty, else $HOME/.claude; neither set is an error. */
+/** $CLAUDE_CONFIG_DIR resolved against an absolute $PWD when relative, else $HOME/.claude when unset. */
 export async function claudeDir($: EngineInterface): Promise<string> {
-  const [dir, home] = await Promise.all([$.env.get('CLAUDE_CONFIG_DIR'), $.env.get('HOME')])
-  if (dir) return dir
+  const [dir, home, pwd] = await Promise.all([$.env.get('CLAUDE_CONFIG_DIR'), $.env.get('HOME'), $.env.get('PWD')])
+  if (dir) return !dir.startsWith('/') && pwd?.startsWith('/') ? `${pwd.replace(/\/$/, '')}/${dir}` : dir
   if (!home) throw new Error('contextmon: HOME is not set')
   return `${home}/.claude`
 }

@@ -35,6 +35,25 @@ test('does_not_repeat_before_plus_ten', async ($, on) => {
   expect(b.events).toEqual(['arm'])
 })
 
+test('a_write_between_read_and_arm_sends_no_line', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { pct: 30 })
+  b.onSet = mark => {
+    b.onSet = undefined
+    b.versions.set(mark, (b.versions.get(mark) ?? (b.marks.has(mark) ? 1 : 0)) + 1)
+  }
+  const first = await $.prompt.submit(typed())
+  await clock.settle()
+  expect(first.context ?? []).toEqual([])
+  expect(b.events).not.toContain('arm')
+  expect(b.marks.get('ca-1')).toBe(undefined)
+
+  const second = await $.prompt.submit(typed())
+  await clock.settle()
+  expect(second.context?.[0]).toContain('context at 30%, past your compact threshold of 20%')
+  expect(b.events.filter(event => event === 'arm')).toEqual(['arm'])
+})
+
 test('task_notification_arms_and_a_prompt_at_plus_ten_repeats', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on, { pct: 23.4 })
