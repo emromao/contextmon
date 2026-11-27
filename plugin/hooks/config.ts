@@ -9,6 +9,7 @@ export const DEFAULTS: Config = { enabled: true, thresholdPct: 20, answerTimeout
 const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
+// shortcut: a relative CLAUDE_CONFIG_DIR is not resolved (mv would run from /), resolve it when a user reports one.
 const RUN = { cwd: '/', timeoutMs: 5000 }
 
 /** `raw` as a valid value of `key`, a range key's number rounded to a whole one; undefined when it is not one. */
