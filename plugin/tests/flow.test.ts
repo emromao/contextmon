@@ -1,0 +1,374 @@
+// The compact suggestion on the whole of contextmon: reminder lines past the threshold, guarded Compact dialogs,
+// and compaction after the turn followed by 1 continue prompt.
+import { expect, mock, test } from 'claude-code/testing'
+
+import { BUSY_TEXT, CONTINUE_TEXT, END_TURN_TEXT, gateText, NOT_NOW_TEXT, OFF_CHOSEN_TEXT, OFF_TEXT, SHAPE_TEXT, SUBAGENT_TEXT } from '../hooks/rules'
+import { BASH_OK, bash, compactCall, engine, start, turnEnd, typed, workflow, WORKFLOW_OK } from './engine'
+
+const OPTS = [{ label: 'Yes, compact', description: 'x' }, { label: 'Next boundary' }, { label: 'Not this session' }]
+
+test('continue_turn_reaches_hooks', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.continues()).toEqual([CONTINUE_TEXT])
+  // The continue prompt's turn, as the engine raises it: the tool.call hook refuses a Compact dialog in the idle state.
+  await $.turn.start({ text: CONTINUE_TEXT, turnId: 't2' } as never)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: NOT_NOW_TEXT })
+})
+
+test('does_not_repeat_before_plus_ten', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  await $.prompt.submit(typed())
+  await $.prompt.submit({ text: 'note', wait: false, origin: { kind: 'plugin', name: 'other' } } as never)
+  expect(b.reminders()).toBe(1)
+  expect(b.prompts[0]!.context?.filter(c => c.includes('header "Compact"')).length).toBe(1)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.events).toEqual(['arm'])
+})
+
+test('task_notification_arms_and_a_prompt_at_plus_ten_repeats', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { pct: 23.4 })
+  for (const kind of ['peer', 'task-notification']) {
+    await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
+  }
+  expect(b.prompts[0]!.context ?? []).toEqual([])
+  expect(b.prompts[1]!.context?.[0]).toContain('context at 23%, past your compact threshold of 20%')
+  expect(b.marks.get('ca-1')).toEqual({ armed: 23 })
+  b.s.pct = 33
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(2)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 33 })
+  // The events log writes after its own awaits: settle them first.
+  await clock.settle()
+  expect(b.events).toEqual(['arm', 'arm'])
+  for (const kind of ['bridge', 'scheduled-trigger', 'sdk']) {
+    b.s.pct += 10
+    await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
+  }
+  expect(b.reminders()).toBe(4)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 53 })
+})
+
+test('main_compaction_resets_armed_but_not_off', async ($, on) => {
+  const messages = [{ role: 'user' as const, text: 'before', toolUses: [] }]
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]) })
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  await $.session.compact({ trigger: 'manual', messages })
+  expect(b.marks.get('ca-1')).toBe('idle')
+  b.marks.set('ca-1', 'off')
+  await $.session.compact({ trigger: 'auto', messages })
+  expect(b.marks.get('ca-1')).toBe('off')
+})
+
+test('new_session_after_clear_starts_idle', async ($, on) => {
+  const b = engine(on, { marks: new Map([['ca-1', 'off']]) })
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(0)
+  b.s.id = 'ca-2'
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(1)
+  expect(b.marks.get('ca-2')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toBe('off')
+})
+
+test('rearms_under_threshold', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  b.s.pct = 10
+  await $.prompt.submit(typed())
+  expect(b.marks.get('ca-1')).toBe('idle')
+  b.s.pct = 30
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(2)
+})
+
+test('reload_keeps_state', async ($, on) => {
+  const clock = mock.clock(on)
+  // What earlier environments of this session left in $.state: no second line, `off` kept.
+  const b = engine(on, { pct: 29, marks: new Map<string, unknown>([['ca-1', { armed: 20 }]]) })
+  await start($, clock)
+  expect(b.reminders()).toBe(0)
+  b.s.pct = 30
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(1)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  b.marks.set('ca-1', 'off')
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(1)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
+  expect(b.marks.get('ca-1')).toBe('off')
+})
+
+test('refuses_subagent', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  expect(await $.tool.call(compactCall({}, { agentId: 'a1' }))).toEqual({ deny: SUBAGENT_TEXT })
+  expect(b.open.length).toBe(0)
+})
+
+test('refuses_off', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { marks: new Map([['ca-1', 'off']]) })
+  await start($, clock)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
+  expect(b.open.length).toBe(0)
+})
+
+test('refuses_disabled', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]), config: { enabled: false }, pct: 90 })
+  await start($, clock)
+  expect(b.reminders()).toBe(0)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
+  expect(b.open.length).toBe(0)
+})
+
+test('refuses_idle', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { pct: 10 })
+  await start($, clock)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: NOT_NOW_TEXT })
+  expect(b.open.length).toBe(0)
+})
+
+test('refuses_background_work', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { agents: [{ id: 'a1', description: 'find', type: 'Explore', status: 'running' }] })
+  await start($, clock)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: BUSY_TEXT })
+  expect(b.open.length).toBe(0)
+})
+
+test('refuses_bad_shape', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  expect(await $.tool.call(compactCall({}, { answers: { x: 'Yes, compact' } }))).toEqual({ deny: SHAPE_TEXT })
+  expect(await $.tool.call(compactCall({ multiSelect: true }))).toEqual({ deny: SHAPE_TEXT })
+  expect(await $.tool.call(compactCall({ options: [{ label: 'Yes' }, OPTS[1], OPTS[2]] }))).toEqual({ deny: SHAPE_TEXT })
+  const two = { tool: 'AskUserQuestion', questions: [(compactCall() as { questions: unknown[] }).questions[0], { question: 'b?', header: 'Other', options: OPTS, multiSelect: false }] }
+  expect(await $.tool.call(two as never)).toEqual({ deny: SHAPE_TEXT })
+  expect(b.open.length).toBe(0)
+})
+
+test('yes_compacts_after_turn', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  expect(b.open.map(d => d.header)).toEqual(['Compact'])
+  b.open[0]!.answer('Yes, compact')
+  expect((await call).context).toEqual([END_TURN_TEXT])
+  expect((b.marks.get('pending:ca-1') as { instructions?: string }).instructions).toBe('keep the spec path; drop the discussion')
+  // The model goes on: every further call of the turn is refused, and nothing compacts mid-turn.
+  expect(await $.tool.call(bash('more'))).toEqual({ deny: END_TURN_TEXT })
+  await clock.settle()
+  expect(b.compacts.length).toBe(0)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.map(c => c.instructions)).toEqual(['keep the spec path; drop the discussion'])
+  expect(b.marks.get('ca-1')).toBe('idle')
+  expect(b.continues()).toEqual([CONTINUE_TEXT])
+  expect(b.events).toEqual(['arm', 'ask', 'yes', 'compact'])
+  expect(b.marks.get('pending:ca-1')).toBeNull()
+  expect((await $.tool.call(bash('next turn'))).result).toEqual(BASH_OK)
+})
+
+test('reload_keeps_pending', async ($, on) => {
+  const clock = mock.clock(on)
+  // A reload (/reload-plugins) after the yes: this instance's memory is empty, $.state still holds the choice.
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }], ['pending:ca-1', { instructions: 'keep the plan', tokens: 5 }]]) })
+  await start($, clock)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.map(c => c.instructions)).toEqual(['keep the plan'])
+  expect(b.marks.get('pending:ca-1')).toBeNull()
+  expect(b.continues()).toEqual([CONTINUE_TEXT])
+})
+
+test('other_compacts_with_text', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.other('keep only the plan')
+  expect((await call).context).toEqual([END_TURN_TEXT])
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.map(c => c.instructions)).toEqual(['keep only the plan'])
+  expect(b.continues()).toEqual([CONTINUE_TEXT])
+})
+
+test('next_goes_on', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Next boundary')
+  expect((await call).context).toEqual([NOT_NOW_TEXT])
+  expect((await $.tool.call(bash('on'))).result).toEqual(BASH_OK)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.compacts.length).toBe(0)
+  expect(b.continues()).toEqual([])
+})
+
+test('off_goes_on', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Not this session')
+  expect((await call).context).toEqual([OFF_CHOSEN_TEXT])
+  expect(b.marks.get('ca-1')).toBe('off')
+  expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
+  expect(b.compacts.length).toBe(0)
+})
+
+test('esc_passes_through', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.fail()
+  const r = await call
+  expect(r.isError).toBe(true)
+  expect(r.context).toBe(undefined)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  await clock.settle()
+  expect(b.events.at(-1)).toBe('esc')
+  expect((await $.tool.call(bash('on'))).result).toEqual(BASH_OK)
+})
+
+test('afk_is_timeout', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  // The engine closed the dialog for an away user: never a yes, the onTimeout setting (nothing) decides.
+  b.open[0]!.answer('Yes, compact', { afkTimeoutMs: 60_000 })
+  expect((await call).context).toEqual(['contextmon: no answer in time, no compact. Go on with the next step.'])
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.length).toBe(0)
+  expect(b.events.at(-1)).toBe('timeout')
+})
+
+test('aborted_turn_drops', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  await $.turn.complete(turnEnd('aborted'))
+  await clock.settle()
+  expect(b.compacts.length).toBe(0)
+  expect(b.continues()).toEqual([])
+  expect(b.events.at(-1)).toBe('dropped')
+  expect((await $.tool.call(bash('later'))).result).toEqual(BASH_OK)
+})
+
+test('typed_prompt_drops_continue', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  await $.turn.complete(turnEnd())
+  // The user typed before the timer ran: their own prompt carries the work on.
+  await $.turn.start({ text: 'my own next step', turnId: 't2' } as never)
+  await clock.settle()
+  expect(b.compacts.length).toBe(1)
+  expect(b.continues()).toEqual([])
+  expect(b.events.at(-1)).toBe('dropped')
+})
+
+test('compact_failure_still_continues', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { compactFails: true })
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.length).toBe(1)
+  expect(b.events).toContain('compact-failed')
+  expect(b.continues()).toEqual([CONTINUE_TEXT])
+})
+
+test('other_dialogs_untouched', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { pct: 10 })
+  await start($, clock)
+  const call = $.tool.call(compactCall({ header: 'Library' }))
+  await clock.settle()
+  b.open[0]!.answer('Next boundary')
+  const r = await call
+  expect(r.context).toBe(undefined)
+  expect(r.result).toBeDefined()
+  expect(b.events).toEqual([])
+})
+
+test('workflow_gate_near_the_threshold_arms_the_dialog_then_lets_the_same_call_pass', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { pct: 17 })
+  await start($, clock)
+  expect(b.reminders()).toBe(0)
+  const first = (await $.tool.call(workflow())) as { deny?: string }
+  expect(first.deny).toBe(gateText(17, 20))
+  expect(b.marks.get('ca-1')).toEqual({ armed: 17 })
+  expect(b.marks.get('gate:ca-1')).toBe(17)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  expect(b.open.length).toBe(1)
+  b.open[0]!.answer('Next boundary')
+  await call
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  expect(b.events).toEqual(['refused', 'ask', 'next'])
+})
+
+test('workflow_gate_skips_a_resume_a_subagent_a_small_context_and_off', async ($, on) => {
+  const b = engine(on, { pct: 30 })
+  expect(await $.tool.call(workflow({ resumeFromRunId: 'wf_abc123' }))).toEqual({ result: WORKFLOW_OK })
+  expect(await $.tool.call(workflow({ agentId: 'a1' }))).toEqual({ result: WORKFLOW_OK })
+  b.s.pct = 14
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  b.s.pct = 30
+  b.marks.set('ca-1', 'off')
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  expect(b.events).toEqual([])
+})
+
+test('workflow_gate_opens_again_after_a_compaction', async ($, on) => {
+  const b = engine(on, { pct: 30, marks: new Map<string, unknown>([['gate:ca-1', 30]]) })
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
+  expect(b.marks.get('gate:ca-1')).toBeNull()
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(30, 20))
+})

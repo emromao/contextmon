@@ -1,0 +1,130 @@
+// The /contextmon command: the status, on, off, and the 7 settings questions. The engine shows a command's
+// text under the plugin's name, so these texts carry no name of their own; a toast and a log line do.
+import type { EngineInterface, On } from 'claude-code'
+
+import { sessionTtl } from './cache'
+import { type Config, checked, readConfig, writeKey } from './config'
+import { logError } from './events'
+import type { Ttl } from './rules'
+
+export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off or /contextmon config.'
+
+export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'help' {
+  const arg = args.trim().toLowerCase()
+  if (arg === '') return 'status'
+  return arg === 'on' || arg === 'off' || arg === 'config' ? arg : 'help'
+}
+
+export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
+  const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
+  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}.`
+}
+
+export const QUESTIONS: readonly { key: keyof Config; question: string }[] = [
+  { key: 'enabled', question: 'Compact suggestion: on or off?' },
+  { key: 'thresholdPct', question: 'Start the reminders at what context percent (1-100)?' },
+  { key: 'answerTimeoutMin', question: 'How many minutes does the Compact dialog wait (0-50, 0: until the cache deadline)?' },
+  { key: 'onTimeout', question: 'With no answer in time: compact, or nothing?' },
+  { key: 'remindEveryPts', question: 'Remind again after how many points of context growth (5-50)?' },
+  { key: 'urgencyStepPts', question: 'Make the wording stronger every how many points past the threshold (5-50)?' },
+  { key: 'workflowWaitPts', question: 'A new Workflow waits for the dialog from how many points under the threshold?' },
+]
+
+const PRESETS: Record<keyof Config, readonly string[]> = {
+  enabled: ['On', 'Off'],
+  thresholdPct: ['20', '30', '40'],
+  answerTimeoutMin: ['5', '10', '20'],
+  onTimeout: ['Nothing', 'Compact'],
+  remindEveryPts: ['5', '10', '20'],
+  urgencyStepPts: ['10', '20', '30'],
+  workflowWaitPts: ['Off', '5', '10'],
+}
+const NOW = ' (now)'
+
+export function optionsFor(key: keyof Config, cfg: Config): string[] {
+  let current = String(cfg[key])
+  if (key === 'enabled') current = cfg.enabled ? 'On' : 'Off'
+  if (key === 'onTimeout') current = cfg.onTimeout === 'nothing' ? 'Nothing' : 'Compact'
+  if (key === 'workflowWaitPts' && cfg.workflowWaitPts === 0) current = 'Off'
+  return [current + NOW, ...PRESETS[key].filter(label => label !== current)]
+}
+
+export function valueFrom(key: keyof Config, answer: string): Config[keyof Config] | undefined {
+  const label = answer.endsWith(NOW) ? answer.slice(0, -NOW.length) : answer
+  if (key === 'enabled') return label === 'On' ? true : label === 'Off' ? false : undefined
+  if (key === 'onTimeout') return label === 'Nothing' ? 'nothing' : label === 'Compact' ? 'compact' : undefined
+  if (key === 'workflowWaitPts' && label === 'Off') return 0
+  return /^\d+$/.test(label) ? checked(key, Number(label)) : undefined
+}
+
+const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
+
+async function status($: EngineInterface): Promise<string> {
+  const [cfg, { context }, ttl] = await Promise.all([
+    readConfig($), $.session.usage(), $.session.id().then(id => sessionTtl($, id)),
+  ])
+  const pct = context.percent ?? (context.window > 0 ? (100 * (context.tokens ?? 0)) / context.window : 0)
+  return statusText(cfg, pct, ttl)
+}
+
+async function configure($: EngineInterface): Promise<void> {
+  for (const { key, question } of QUESTIONS) {
+    const cfg = await readConfig($)
+    let answer: string
+    try {
+      answer = await $.ui.ask(question, { options: optionsFor(key, cfg), header: 'contextmon' })
+    } catch {
+      break
+    }
+    const value = valueFrom(key, answer)
+    if (value === undefined) {
+      $.ui.toast(`contextmon: ${key} stays ${cfg[key]}: "${answer}" is not valid.`)
+      continue
+    }
+    try {
+      await writeKey($, key, value)
+    } catch (err) {
+      $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
+    }
+  }
+  $.ui.log(`contextmon: ${await status($)}`)
+}
+
+export function registerCommand(on: On): void {
+  on('session.start', async ($, e, next) => {
+    try {
+      await $.command.register({ name: 'contextmon', description: 'Compact suggestion: status, on, off, config', argumentHint: '[on|off|config]' })
+    } catch (err) {
+      logError($, `contextmon: could not register the command: ${message(err)}`)
+    }
+    return next(e)
+  })
+
+  on('command.run', { command: 'contextmon' }, async ($, e) => {
+    const action = parseArgs(e.args)
+    if (action === 'status') return { text: await status($) }
+    if (action === 'help') return { text: HELP_TEXT }
+    if (action === 'config') {
+      $.clock.after(0, () => {
+        void configure($).catch(err => logError($, `contextmon: the config dialog failed: ${message(err)}`))
+      })
+      return { text: 'the config dialog opens.' }
+    }
+    try {
+      await writeKey($, 'enabled', action === 'on')
+    } catch (err) {
+      return { text: `could not save: ${message(err)}` }
+    }
+    if (action === 'on') {
+      // The file is written: a failed state call must not turn the answer into an error.
+      try {
+        const ref = { plugin: 'contextmon', key: 'ask', id: await $.session.id() } as const
+        const held = await $.state.get(ref)
+        if (held.value === 'off') await $.state.set(ref, 'idle', { ifVersion: held.version })
+      } catch (err) {
+        logError($, `contextmon: could not clear this session's off choice: ${message(err)}`)
+      }
+    }
+    return { text: `${action}.` }
+  })
+}

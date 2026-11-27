@@ -1,0 +1,23 @@
+# Working on contextmon
+
+contextmon names no other plugin, no host, no user, no forge and no home path, in code, tests, texts and docs.
+
+## Checks
+
+Run from the repository root:
+
+```sh
+bash tools/test.sh
+tsc --noEmit -p plugin/tsconfig.json
+```
+
+Use TypeScript 5.9.3. Claude Code writes the generated mod types to `plugin/.claude-plugin/types/` when it loads the mod. The types are not tracked; copy that directory from a loaded checkout into a new one before type checking.
+
+The test runner uses its own temporary `CLAUDE_CONFIG_DIR`, not the user's configuration.
+
+## Ship
+
+1. Bump `version` in `plugin/.claude-plugin/plugin.json` and open a PR.
+2. Confirm both checks pass, then merge.
+3. Tag the merge commit `v<version>`.
+4. Push to the public copy only when the owner says so.
