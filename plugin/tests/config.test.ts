@@ -1,0 +1,85 @@
+import { expect, test } from 'claude-code/testing'
+import type { EngineInterface } from 'claude-code'
+
+import { DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+
+const CONFIG = '/h/.claude/contextmon/config.json'
+
+test('parseConfig: no text, bad JSON and a non-object give the defaults', () => {
+  for (const t of [undefined, '', '{', '[]', '"x"', 'null']) expect(parseConfig(t)).toEqual(DEFAULTS)
+})
+
+test('parseConfig: good values are kept, a bad value reads as its default', () => {
+  const all = { enabled: false, thresholdPct: 35, answerTimeoutMin: 0, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 50, workflowWaitPts: 0 }
+  expect(parseConfig(JSON.stringify(all))).toEqual(all)
+  expect(parseConfig('{"enabled":"yes","thresholdPct":0,"answerTimeoutMin":51,"onTimeout":"x","remindEveryPts":4,"urgencyStepPts":"20","workflowWaitPts":7}')).toEqual(DEFAULTS)
+  expect(parseConfig('{"thresholdPct":20.6}').thresholdPct).toBe(21)
+  expect(parseConfig('{"thresholdPct":1e9}').thresholdPct).toBe(20)
+})
+
+test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses a bad value', () => {
+  expect(JSON.parse(withKey('{"other":1,"thresholdPct":20}', 'thresholdPct', 30))).toEqual({ other: 1, thresholdPct: 30 })
+  expect(withKey(undefined, 'enabled', false)).toBe('{\n  "enabled": false\n}\n')
+  expect(JSON.parse(withKey('[]', 'enabled', true))).toEqual({ enabled: true })
+  expect(() => withKey('{}', 'thresholdPct', 0)).toThrow('contextmon: thresholdPct is not valid')
+})
+
+/** A fake engine over a map of files with HOME=/h: `mv` moves the bytes unless `mvFails`; writes and commands are recorded. */
+function fileEngine(files: Record<string, string>, opts: { readFails?: boolean; mvFails?: boolean } = {}) {
+  const writes: string[] = []
+  const runs: { argv: readonly string[]; timeoutMs?: number }[] = []
+  const $ = {
+    env: { get: async (name: string) => (name === 'HOME' ? '/h' : undefined) },
+    fs: {
+      exists: async (path: string) => path in files,
+      read: async (path: string) => {
+        if (opts.readFails) throw new Error('EACCES: permission denied')
+        if (!(path in files)) throw new Error('ENOENT')
+        return files[path]!
+      },
+      write: async (path: string, text: string) => {
+        writes.push(path)
+        files[path] = text
+      },
+    },
+    process: {
+      run: async (argv: readonly string[], init?: { timeoutMs?: number }) => {
+        runs.push({ argv, timeoutMs: init?.timeoutMs })
+        if (argv[0] === 'mv') {
+          if (opts.mvFails) return { exitCode: 1, stdout: '', stderr: 'mv: cannot move' }
+          files[argv[4]!] = files[argv[3]!]!
+          delete files[argv[3]!]
+        }
+        if (argv[0] === 'rm') delete files[argv[3]!]
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    },
+  } as unknown as EngineInterface
+  return { $, files, writes, runs }
+}
+
+test('readConfig: an unreadable file gives the defaults', async () => {
+  expect(await readConfig(fileEngine({ [CONFIG]: '{"thresholdPct":40}' }, { readFails: true }).$)).toEqual(DEFAULTS)
+  expect(await readConfig(fileEngine({}).$)).toEqual(DEFAULTS)
+  expect((await readConfig(fileEngine({ [CONFIG]: '{"thresholdPct":40}' }).$)).thresholdPct).toBe(40)
+})
+
+test('writeKey: writes a temp file, then renames it over the config file', async () => {
+  const t = fileEngine({ [CONFIG]: '{"other":1}' })
+  await writeKey(t.$, 'thresholdPct', 30)
+  expect(t.writes).toHaveLength(1)
+  const temp = t.writes[0]!
+  expect(temp).toMatch(/^\/h\/\.claude\/contextmon\/\.config\.json\.[0-9a-f-]{36}\.tmp$/)
+  expect(t.runs).toEqual([{ argv: ['mv', '-f', '--', temp, CONFIG], timeoutMs: 5000 }])
+  expect(JSON.parse(t.files[CONFIG]!)).toEqual({ other: 1, thresholdPct: 30 })
+  expect(temp in t.files).toBe(false)
+})
+
+test('writeKey: a failed mv removes the temp file and rejects', async () => {
+  const t = fileEngine({ [CONFIG]: '{"other":1}' }, { mvFails: true })
+  await expect(writeKey(t.$, 'enabled', false)).rejects.toThrow('mv: cannot move')
+  const temp = t.writes[0]!
+  expect(t.runs.map(r => r.argv)).toEqual([['mv', '-f', '--', temp, CONFIG], ['rm', '-f', '--', temp]])
+  expect(t.runs.every(r => r.timeoutMs === 5000)).toBe(true)
+  expect(t.files).toEqual({ [CONFIG]: '{"other":1}' })
+})

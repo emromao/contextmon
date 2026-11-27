@@ -1,0 +1,12 @@
+{
+  "name": "contextmon",
+  "owner": {
+    "name": "contextmon"
+  },
+  "plugins": [
+    {
+      "name": "contextmon",
+      "source": "./plugin"
+    }
+  ]
+}
