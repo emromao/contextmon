@@ -40,6 +40,7 @@ export function engine(
   const events: string[] = []
   const writes: string[] = []
   const toasts: string[] = []
+  const logs: string[] = []
   const temporary = new Map<string, string>()
   let saved: string | undefined
   const marks = o.marks ?? new Map<string, unknown>()
@@ -47,8 +48,12 @@ export function engine(
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, reminders, continues, onSet: undefined as ((mark: string) => void) | undefined }
-  on('ui.log', () => ({ value: undefined }) as never)
+  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, reminders, continues, onSet: undefined as ((mark: string) => void) | undefined }
+  // Transcript lines only: a debug line is not what the user reads.
+  on('ui.log', (_, e) => {
+    if ((e as { to?: string }).to !== 'debug') logs.push((e as { text: string }).text)
+    return { value: undefined } as never
+  })
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
     return { value: undefined }

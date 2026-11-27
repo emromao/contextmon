@@ -186,6 +186,7 @@ test('refuses_bad_shape', async ($, on) => {
 test('yes_compacts_after_turn', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
+  b.marks.set('gate:ca-1', 30)
   await start($, clock)
   const call = $.tool.call(compactCall())
   await clock.settle()
@@ -201,6 +202,8 @@ test('yes_compacts_after_turn', async ($, on) => {
   await clock.settle()
   expect(b.compacts.map(c => c.instructions)).toEqual(['keep the spec path; drop the discussion'])
   expect(b.marks.get('ca-1')).toBe('idle')
+  // The engine leaves this plugin's session.compact hook out of its own compaction: the gate mark goes here.
+  expect(b.marks.get('gate:ca-1')).toBeNull()
   expect(b.continues()).toEqual([CONTINUE_TEXT])
   expect(b.events).toEqual(['arm', 'ask', 'yes', 'compact'])
   expect(b.marks.get('pending:ca-1')).toBeNull()

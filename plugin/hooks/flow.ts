@@ -177,8 +177,9 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
     (err: unknown) => (logError($, `contextmon: the compact suggestion compaction: ${err}`), 'error'),
   )
   void (failed === undefined ? logEvent($, 'compact', p.tokens) : logEvent($, 'compact-failed', p.tokens, failed))
-  // A failed compaction keeps the context: the state stays armed.
-  if (failed === undefined) await $.state.set({ ...STATE, id }, 'idle')
+  // A failed compaction keeps the context: the state stays armed. The engine leaves the session.compact hook
+  // out of this plugin's own compaction, so the gate mark goes here too.
+  if (failed === undefined) await Promise.all([$.state.set({ ...STATE, id }, 'idle'), $.state.set({ ...GATE, id }, null)])
   if (taken === mine) taken = undefined
   if (mine.typed) return logEvent($, 'dropped', p.tokens)
   await $.prompt.submit({ text: CONTINUE_TEXT })
