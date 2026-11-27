@@ -1,5 +1,6 @@
 // The /contextmon command: the status, on, off, and the 7 settings questions. The engine shows a command's
-// text under the plugin's name, so these texts carry no name of their own; a toast and a log line do.
+// text and a transcript log line under the plugin's name, so these carry no name of their own; a toast and a
+// debug line do.
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
@@ -87,7 +88,7 @@ async function configure($: EngineInterface): Promise<void> {
       $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
     }
   }
-  $.ui.log(`contextmon: ${await status($)}`)
+  $.ui.log(await status($))
 }
 
 export function registerCommand(on: On): void {

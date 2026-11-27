@@ -91,6 +91,9 @@ test('config_dialog_writes_each_answer', async ($, on) => {
   expect(b.open.length).toBe(7)
   expect(b.writes.length).toBe(7)
   expect(JSON.parse(b.writes[6]!)).toEqual({ enabled: false, thresholdPct: 30, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 0 })
+  // The engine draws the plugin's name before a log line: the line carries none of its own.
+  expect(b.logs.length).toBe(1)
+  expect(b.logs[0]!.startsWith('off. Threshold 30%')).toBe(true)
 })
 test('config_dialog_esc_keeps_earlier_answers', async ($, on) => {
   const b = await openConfig($, on)
