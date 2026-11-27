@@ -37,7 +37,7 @@ Built on Claude Code 2.1.332.
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
 
 - `<claude config dir>/contextmon/config.json`: settings. A missing or invalid value uses its default; changes take effect without a reload.
-- `<claude config dir>/contextmon/events.jsonl`: append-only events, one JSON object per line.
+- `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half.
 
 ## Stable interface
 

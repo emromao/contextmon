@@ -1,9 +1,22 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { claudeDir, DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
+
+test('claudeDir: resolves a relative dir against an absolute PWD', async () => {
+  for (const [dir, pwd, expected] of [
+    ['rel/dir', '/work', '/work/rel/dir'],
+    ['rel/dir', '/', '/rel/dir'],
+    ['/abs', '/work', '/abs'],
+    ['rel/dir', undefined, 'rel/dir'],
+  ]) {
+    const env: Record<string, string | undefined> = { CLAUDE_CONFIG_DIR: dir, PWD: pwd }
+    const $ = { env: { get: async (name: string) => env[name] } } as unknown as EngineInterface
+    expect(await claudeDir($)).toBe(expected)
+  }
+})
 
 test('parseConfig: no text, bad JSON and a non-object give the defaults', () => {
   for (const t of [undefined, '', '{', '[]', '"x"', 'null']) expect(parseConfig(t)).toEqual(DEFAULTS)
