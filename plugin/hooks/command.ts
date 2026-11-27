@@ -116,9 +116,14 @@ export function registerCommand(on: On): void {
       return { text: `could not save: ${message(err)}` }
     }
     if (action === 'on') {
-      const ref = { plugin: 'contextmon', key: 'ask', id: await $.session.id() } as const
-      const held = await $.state.get(ref)
-      if (held.value === 'off') await $.state.set(ref, 'idle', { ifVersion: held.version })
+      // The file is written: a failed state call must not turn the answer into an error.
+      try {
+        const ref = { plugin: 'contextmon', key: 'ask', id: await $.session.id() } as const
+        const held = await $.state.get(ref)
+        if (held.value === 'off') await $.state.set(ref, 'idle', { ifVersion: held.version })
+      } catch (err) {
+        logError($, `contextmon: could not clear this session's off choice: ${message(err)}`)
+      }
     }
     return { text: `${action}.` }
   })

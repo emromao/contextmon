@@ -42,7 +42,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 ## Stable interface
 
 - Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, and `workflowWaitPts`.
-- Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens` (context tokens), and `reason` on refusal. Event names: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused`, `compact`, `compact-failed`, and `dropped`.
+- Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens` (context tokens), and `reason` on 2 events: `refused` (`subagent`, `off`, `idle`, `busy`, `shape` or `gate`) and `compact-failed` (`veto` or `error`). Event names: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused`, `compact`, `compact-failed`, and `dropped`.
 - Compaction dialog header: `Compact`.
 
 ## Update

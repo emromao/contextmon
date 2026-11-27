@@ -145,7 +145,7 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   }
   if (o.kind === 'next') return say(NOT_NOW_TEXT)
   if (o.kind === 'off') {
-    await $.state.set({ ...STATE, id }, 'off')
+    await $.state.set({ ...STATE, id }, 'off').catch((err: unknown) => logError($, `contextmon: the compact suggestion's off mark: ${err}`))
     return say(OFF_CHOSEN_TEXT)
   }
   await setPending($, id, { instructions: o.instructions, tokens: ctx.tokens })
