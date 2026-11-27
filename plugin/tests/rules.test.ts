@@ -7,7 +7,7 @@ const Q = { question: 'Design done. Compact now?', header: 'Compact', options: O
 const INPUT = { questions: [Q] }
 const picked = (label: string, more: Record<string, unknown> = {}) => ({ result: { questions: [Q], answers: { [Q.question]: label }, ...more } })
 
-test('lineDue: past the row, then each 10 points from the last line', () => {
+test('lineDue: past the threshold, then each 10 points from the last line', () => {
   expect(lineDue('idle', 20, 20.1, 10)).toBe(true)
   expect(lineDue('idle', 20, 20, 10)).toBe(false)
   expect(lineDue({ armed: 23 }, 20, 32, 10)).toBe(false)
@@ -15,7 +15,7 @@ test('lineDue: past the row, then each 10 points from the last line', () => {
   expect(lineDue('off', 20, 50, 10)).toBe(false)
   expect(lineDue('idle', 0, 90, 10)).toBe(false)
 })
-test('rearm: armed at or under the row turns idle; off stays off', () => {
+test('rearm: armed at or under the threshold turns idle; off stays off', () => {
   const state = { armed: 24 }
   expect(rearm(state, 20, 15)).toBe('idle')
   expect(rearm(state, 20, 20)).toBe('idle')
@@ -36,7 +36,7 @@ test('reminderLine: names the rounded threshold and escalates above 20 and 40 po
   expect(reminderLine(60, 20, 20)).toContain("40 points past your compact threshold of 20%. Open the Compact dialog when the user's whole task is done")
   expect(reminderLine(61, 20, 20)).toContain("41 points past your compact threshold of 20%. Open the Compact dialog at the first point when the user's whole task is done")
 })
-test('gateDue: from 5 points under the row, once until +10, never off or with the row at 0', () => {
+test('gateDue: from 5 points under the threshold, once until +10, never off or with the threshold at 0', () => {
   expect(gateDue('idle', 20, 14.9, undefined, 5, 10)).toBe(false)
   expect(gateDue('idle', 20, 15, undefined, 5, 10)).toBe(true)
   expect(gateDue({ armed: 30 }, 20, 30, undefined, 5, 10)).toBe(true)
@@ -72,7 +72,7 @@ test('outcomeOf: isError, an empty response and a deny are esc', () => {
   expect(outcomeOf(INPUT, { result: { questions: [Q], answers: {}, response: '  ' } })).toEqual({ kind: 'esc' })
   expect(outcomeOf(INPUT, { deny: 'dismissed' })).toEqual({ kind: 'esc' })
 })
-test('deadlineMs: the earlier of the row minutes and the cache lifetime less the lead', () => {
+test('deadlineMs: the earlier of the threshold minutes and the cache lifetime less the lead', () => {
   const p = { openedAtMs: 10_000, lastRequestMs: 0 as number | undefined, timeoutMin: 10, ttlMs: 300_000, leadMs: 30_000 }
   expect(deadlineMs(p)).toBe(270_000)
   expect(deadlineMs({ ...p, timeoutMin: 0 })).toBe(270_000)

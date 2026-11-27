@@ -38,9 +38,16 @@ export function engine(
   const compacts: { instructions?: string }[] = []
   const prompts: Prompt[] = []
   const events: string[] = []
+  const writes: string[] = []
+  const toasts: string[] = []
+  const temporary = new Map<string, string>()
+  let saved: string | undefined
   const marks = o.marks ?? new Map<string, unknown>()
   on('ui.log', () => ({ value: undefined }) as never)
-  on('ui.toast', () => ({ value: undefined }) as never)
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   on('env.get', (_, e) => ({ value: (e as { name?: string }).name === 'HOME' ? '/h' : undefined }) as never)
   on('session.id', () => ({ value: s.id }) as never)
   on('session.usage', () => ({ value: { context: { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)
@@ -51,13 +58,22 @@ export function engine(
   on('settings.read', () => ({ value: {} }) as never)
   on('command.register', (_, e) => ({ value: { command: (e as { name?: string }).name } }) as never)
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
-  on('fs.exists', () => ({ value: false }) as never)
-  on('fs.read', (_, e) => ({ value: (e as { path: string }).path.endsWith('/contextmon/config.json') ? (o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
+  on('fs.exists', (_, e) => ({ value: e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined) }))
+  on('fs.read', (_, e) => ({ value: (e as { path: string }).path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
   on('fs.list', () => ({ value: [] }) as never)
-  on('fs.write', () => ({ value: undefined }) as never)
+  on('fs.write', (_, e) => {
+    temporary.set(e.path, e.text)
+    return { value: undefined }
+  })
   on('process.run', (_, e) => {
     const argv = (e as { argv: string[] }).argv
     const last = argv.at(-1) ?? ''
+    if (argv[0] === 'mv' && last.endsWith('/contextmon/config.json')) {
+      const path = argv.at(-2)!
+      saved = temporary.get(path)!
+      temporary.delete(path)
+      writes.push(saved)
+    }
     if (last.includes('"event":"')) events.push(String((JSON.parse(last) as { event?: string }).event))
     const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : ''
     return { value: { stdout, stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, interrupted: false } } as never
@@ -92,7 +108,8 @@ export function engine(
         header: q[0]!.header,
         aborted: false,
         answer: (label, more = {}) => resolve({ result: { questions: q, answers: { [q[0]!.question]: label }, ...more } } as never),
-        other: text => resolve({ result: { questions: q, answers: {}, response: text } } as never),
+        // ui.ask reads the question's answer; the model's Compact hook reads response instead.
+        other: text => resolve({ result: { questions: q, answers: q[0]!.header === 'contextmon' ? { [q[0]!.question]: text } : {}, response: text } } as never),
         fail: () => resolve({ isError: true, result: undefined, text: 'interrupted' } as never),
       }
       next.signal.addEventListener('abort', () => (d.aborted = true))
@@ -101,7 +118,7 @@ export function engine(
   })
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  return { s, open, compacts, prompts, events, marks, reminders, continues }
+  return { s, open, compacts, prompts, events, marks, writes, toasts, reminders, continues }
 }
 
 /**

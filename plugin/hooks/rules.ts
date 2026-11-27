@@ -32,9 +32,9 @@ export function lineDue(state: AskState, thresholdPct: number, pct: number, remi
   return thresholdPct > 0 && pct > thresholdPct && (state === 'idle' || (isArmed(state) && pct >= state.armed + remindEveryPts))
 }
 
-/** At or under the row, an armed state turns idle; off stays off. */
-export function rearm(state: AskState, rowPct: number, pct: number): AskState {
-  return isArmed(state) && pct <= rowPct ? 'idle' : state
+/** At or under the threshold, an armed state turns idle; off stays off. */
+export function rearm(state: AskState, thresholdPct: number, pct: number): AskState {
+  return isArmed(state) && pct <= thresholdPct ? 'idle' : state
 }
 
 const SHAPE_TAIL = 'call AskUserQuestion: header "Compact", question "<boundary, few words>. Compact now?", options exactly "Yes, compact" (description: the compact instructions, what to keep for the next step and what to drop), "Next boundary", "Not this session". Never in a reply that asks the user something.'
@@ -57,8 +57,8 @@ export function gateDue(state: AskState, thresholdPct: number, pct: number, gate
   return thresholdPct > 0 && workflowWaitPts > 0 && state !== 'off' && pct >= thresholdPct - workflowWaitPts && (gatedAt === undefined || pct >= gatedAt + remindEveryPts)
 }
 
-export function gateText(pct: number, rowPct: number): string {
-  return `contextmon: context at ${Math.round(pct)}%, near your compact threshold of ${Math.round(rowPct)}%. Before this Workflow starts, ${SHAPE_TAIL} Keep the exact Workflow call in the compact instructions. After the answer, make the same Workflow call again.`
+export function gateText(pct: number, thresholdPct: number): string {
+  return `contextmon: context at ${Math.round(pct)}%, near your compact threshold of ${Math.round(thresholdPct)}%. Before this Workflow starts, ${SHAPE_TAIL} Keep the exact Workflow call in the compact instructions. After the answer, make the same Workflow call again.`
 }
 
 function rec(v: unknown): Record<string, unknown> | undefined {
@@ -105,8 +105,8 @@ export function outcomeOf(input: unknown, result: unknown): Outcome {
 }
 
 /**
- * The Compact dialog's deadline (clock ms): the earlier of the row's minutes from its open (none for 0) and the
- * last model request (the open when none) plus the cache lifetime less the keepalive's lead.
+ * The Compact dialog's deadline (clock ms): the earlier of the configured minutes from its open (none for 0) and the
+ * last model request (the open when none) plus the cache lifetime less the lead before the cache deadline.
  */
 export function deadlineMs(p: { openedAtMs: number; lastRequestMs: number | undefined; timeoutMin: number; ttlMs: number; leadMs: number }): number {
   const cold = (p.lastRequestMs ?? p.openedAtMs) + p.ttlMs - p.leadMs
