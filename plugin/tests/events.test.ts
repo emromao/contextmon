@@ -30,6 +30,8 @@ test('logEvent: appends 1 JSON line with ts, session, event, tokens and reason',
   await logEvent($, 'refused', 1234, 'first\nsecond')
   expect(runs).toHaveLength(1)
   const { argv, timeoutMs } = runs[0]!
+  expect(argv.slice(0, 2)).toEqual(['sh', '-c'])
+  expect(argv[2]).toContain('>> "$1/events.jsonl"')
   expect(argv.slice(3, 5)).toEqual(['sh', '/config dir/contextmon'])
   expect(timeoutMs).toBe(5000)
   expect(argv[5]).toBe('{"ts":"1970-01-01T00:00:01.000Z","session":"abc-1","event":"refused","tokens":1234,"reason":"first\\nsecond"}')

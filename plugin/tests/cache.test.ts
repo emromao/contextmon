@@ -13,7 +13,7 @@ test('ttlOf: the last row with a cache write decides; a 5 min write wins', () =>
   expect(ttlOf(['garbage', '"cache_creation":{}'])).toBe('5m')
 })
 
-function transcriptEngine(stdout?: string) {
+function transcriptEngine(stdout?: string, exitCode = 0) {
   const runs: { argv: readonly string[]; timeoutMs?: number }[] = []
   const $ = {
     env: { get: async (name: string) => (name === 'HOME' ? '/h' : undefined) },
@@ -21,7 +21,7 @@ function transcriptEngine(stdout?: string) {
       run: async (argv: readonly string[], init?: { timeoutMs?: number }) => {
         runs.push({ argv, timeoutMs: init?.timeoutMs })
         if (stdout === undefined) throw new Error('process failed')
-        return { stdout, exitCode: 0, stderr: '' }
+        return { stdout, exitCode, stderr: '' }
       },
     },
   } as unknown as EngineInterface
@@ -44,9 +44,10 @@ ${row(900, 0)}
   expect(runs[0]!.timeoutMs).toBe(5000)
 })
 
-test('sessionTtl: a throw or an empty output is 5m', async () => {
+test('sessionTtl: a throw, an empty output or a failed script is 5m', async () => {
   expect(await sessionTtl(transcriptEngine().$, 'abc-1')).toBe('5m')
   expect(await sessionTtl(transcriptEngine('').$, 'abc-1')).toBe('5m')
+  expect(await sessionTtl(transcriptEngine(row(900, 0), 1).$, 'abc-1')).toBe('5m')
 })
 
 test('registerCache: a main step sets lastRequestMs, a subagent step does not', async ($, on) => {
