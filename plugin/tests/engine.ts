@@ -1,0 +1,124 @@
+// The core beneath contextmon for the compact suggestion's flow tests (flow.test.ts, timeout.test.ts, settings.test.ts).
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+import { mock } from 'claude-code/testing'
+
+import type { Config } from '../hooks/config'
+
+// `aborted`: contextmon settled the dialog above it (its deadline).
+export type Dialog = { header: string; aborted: boolean; answer: (label: string, more?: Record<string, unknown>) => void; other: (text: string) => void; fail: () => void }
+type Prompt = { text: string; context?: readonly string[]; origin?: { kind?: string } }
+
+export const BASH_OK = { stdout: 'ran', stderr: '', interrupted: false }
+export const WORKFLOW_OK = { taskId: 'w1' }
+const KEYS = new Set(['ask', 'pending', 'gate'])
+const markOf = (r: { key: string; id?: string }) => (r.key === 'pending' ? `pending:${r.id!}` : r.key === 'gate' ? `gate:${r.id!}` : r.id!)
+const OPTS = [{ label: 'Yes, compact', description: 'keep the spec path; drop the discussion' }, { label: 'Next boundary' }, { label: 'Not this session' }]
+const QUESTION = { question: 'Design done. Compact now?', header: 'Compact', options: OPTS, multiSelect: false }
+
+/** The model's Compact dialog call; `q` changes its 1 question, `more` the input. */
+export const compactCall = (q: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
+  ({ tool: 'AskUserQuestion', questions: [{ ...QUESTION, ...q }], ...more }) as never
+export const workflow = (more: Record<string, unknown> = {}) => ({ tool: 'Workflow', scriptPath: '/w/run.js', ...more }) as never
+export const bash = (command: string, agentId?: string) => ({ tool: 'Bash', command, ...(agentId === undefined ? {} : { agentId }) }) as never
+export const typed = (text = 'go') => ({ text, wait: false, origin: { kind: 'composer' } }) as never
+export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 1000, isAborted: reason === 'aborted', reason }) as never
+
+/**
+ * Core beneath contextmon at context `pct` percent: records dialogs, compactions, prompts and the events log's
+ * event names. `marks` stands for contextmon's $.state, which a reload keeps. `config` is the config file's
+ * content, read on every use, so a test may change it later; `configText` wins over it.
+ */
+export function engine(
+  on: On,
+  o: { pct?: number; agents?: unknown[]; marks?: Map<string, unknown>; config?: Partial<Config>; configText?: string; cacheLines?: string; compactFails?: boolean; compactSkips?: boolean } = {},
+) {
+  const s = { pct: o.pct ?? 30, id: 'ca-1' }
+  const open: Dialog[] = []
+  const compacts: { instructions?: string }[] = []
+  const prompts: Prompt[] = []
+  const events: string[] = []
+  const marks = o.marks ?? new Map<string, unknown>()
+  on('ui.log', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('env.get', (_, e) => ({ value: (e as { name?: string }).name === 'HOME' ? '/h' : undefined }) as never)
+  on('session.id', () => ({ value: s.id }) as never)
+  on('session.usage', () => ({ value: { context: { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)
+  on('session.model', () => ({ value: 'm' }) as never)
+  on('session.version', () => ({ value: { version: '2.1.325' } }) as never)
+  on('session.messages', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: (e as { cwd?: string }).cwd }) as never)
+  on('settings.read', () => ({ value: {} }) as never)
+  on('command.register', (_, e) => ({ value: { command: (e as { name?: string }).name } }) as never)
+  on('agent.list', () => ({ value: o.agents ?? [] }) as never)
+  on('fs.exists', () => ({ value: false }) as never)
+  on('fs.read', (_, e) => ({ value: (e as { path: string }).path.endsWith('/contextmon/config.json') ? (o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
+  on('fs.list', () => ({ value: [] }) as never)
+  on('fs.write', () => ({ value: undefined }) as never)
+  on('process.run', (_, e) => {
+    const argv = (e as { argv: string[] }).argv
+    const last = argv.at(-1) ?? ''
+    if (last.includes('"event":"')) events.push(String((JSON.parse(last) as { event?: string }).event))
+    const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : ''
+    return { value: { stdout, stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, interrupted: false } } as never
+  })
+  on('state.get', (_, e, next) => {
+    const r = e as { key: string; id?: string }
+    // The pending compaction (pending) and the Workflow gate (gate) sit in the same map under `pending:<id>` and `gate:<id>`.
+    return KEYS.has(r.key) ? ({ value: { value: marks.get(markOf(r)), version: marks.has(markOf(r)) ? 1 : 0 } } as never) : next(e)
+  })
+  on('state.set', (_, e, next) => {
+    const r = e as { key: string; id?: string; value: unknown }
+    if (!KEYS.has(r.key)) return next(e)
+    marks.set(markOf(r), r.value)
+    return { value: { isSet: true, version: 2 } } as never
+  })
+  // The kit fills no messages for a plugin compaction: the compaction is faked here, its instructions kept.
+  on('session.compact', (_, e) => {
+    compacts.push(e as never)
+    if (o.compactFails) throw new Error('compaction failed')
+    if (o.compactSkips) return { skip: 'veto' } as never
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never
+  })
+  on('prompt.submit', (_, e) => (prompts.push(e as never), { text: '' }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
+  on('turn.start', (_, e) => ({ turnId: (e as { turnId?: string }).turnId ?? 't' }) as never)
+  on('tool.call', { tool: 'Bash' }, () => ({ result: BASH_OK }) as never)
+  on('tool.call', { tool: 'Workflow' }, () => ({ result: WORKFLOW_OK }) as never)
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e, next) => {
+    const q = (e as unknown as { questions: { question: string; header: string }[] }).questions
+    return new Promise(resolve => {
+      const d: Dialog = {
+        header: q[0]!.header,
+        aborted: false,
+        answer: (label, more = {}) => resolve({ result: { questions: q, answers: { [q[0]!.question]: label }, ...more } } as never),
+        other: text => resolve({ result: { questions: q, answers: {}, response: text } } as never),
+        fail: () => resolve({ isError: true, result: undefined, text: 'interrupted' } as never),
+      }
+      next.signal.addEventListener('abort', () => (d.aborted = true))
+      open.push(d)
+    })
+  })
+  const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
+  const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
+  return { s, open, compacts, prompts, events, marks, reminders, continues }
+}
+
+/**
+ * `mock.clock` with the polls (an `every`, an `after` of 1 s or less) asked at 1 min: unslowed, a 5 min
+ * advance runs past the 10 s real budget of the dialog hook beneath.
+ */
+export function slowPollClock(on: On) {
+  const slowed = ((event: string, hook: (...a: unknown[]) => unknown) =>
+    (on as unknown as (event: string, hook: unknown) => unknown)(event, ($: unknown, e: { ms: number }, next: unknown) =>
+      hook($, event === 'clock.every' || (event === 'clock.after' && e.ms <= 1_000) ? { ...e, ms: Math.max(e.ms, 60_000) } : e, next),
+    )) as unknown as On
+  return mock.clock(slowed)
+}
+
+/** Starts an interactive session and sends 1 typed prompt. */
+export async function start($: Engine, clock: { settle: () => Promise<void> }) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit(typed())
+  await clock.settle()
+}
