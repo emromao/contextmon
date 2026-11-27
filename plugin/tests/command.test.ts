@@ -30,7 +30,7 @@ test('valueFrom: labels, numbers in range, nothing else', () => {
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
   const text = statusText(DEFAULTS, 33.6, '1h')
-  expect(text.startsWith('contextmon: on.')).toBe(true)
+  expect(text.startsWith('on. Threshold 20%')).toBe(true)
   for (const part of ['20%', '34%', '10 min', '1h', 'nothing', '10 points', '20 points', '5 points']) expect(text).toContain(part)
   expect(statusText({ ...DEFAULTS, enabled: false, workflowWaitPts: 0 }, 1, '5m')).toContain('Workflow wait off')
 })
@@ -48,8 +48,8 @@ test('command_registers_at_session_start', async ($, on) => {
 test('on_and_off_write_enabled', async ($, on) => {
   const b = engine(on)
   await bind($)
-  expect(await run($, 'off')).toEqual({ text: 'contextmon: off.' })
-  expect(await run($, 'on')).toEqual({ text: 'contextmon: on.' })
+  expect(await run($, 'off')).toEqual({ text: 'off.' })
+  expect(await run($, 'on')).toEqual({ text: 'on.' })
   expect(b.writes.map(text => JSON.parse(text))).toEqual([{ enabled: false }, { enabled: true }])
 })
 test('on_clears_this_sessions_off_state', async ($, on) => {
@@ -76,7 +76,7 @@ async function openConfig($: Engine, on: On) {
   const clock = mock.clock(on)
   const b = engine(on)
   await bind($)
-  expect(await run($, 'config')).toEqual({ text: 'contextmon: the config dialog opens.' })
+  expect(await run($, 'config')).toEqual({ text: 'the config dialog opens.' })
   await clock.settle()
   return { ...b, settle: clock.settle }
 }

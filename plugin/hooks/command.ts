@@ -1,3 +1,5 @@
+// The /contextmon command: the status, on, off, and the 7 settings questions. The engine shows a command's
+// text under the plugin's name, so these texts carry no name of their own; a toast and a log line do.
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
@@ -5,7 +7,7 @@ import { type Config, checked, readConfig, writeKey } from './config'
 import { logError } from './events'
 import type { Ttl } from './rules'
 
-export const HELP_TEXT = 'contextmon: use /contextmon, /contextmon on, /contextmon off or /contextmon config.'
+export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off or /contextmon config.'
 
 export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'help' {
   const arg = args.trim().toLowerCase()
@@ -15,7 +17,7 @@ export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'h
 
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
   const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
-  return `contextmon: ${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}.`
+  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}.`
 }
 
 export const QUESTIONS: readonly { key: keyof Config; question: string }[] = [
@@ -85,7 +87,7 @@ async function configure($: EngineInterface): Promise<void> {
       $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
     }
   }
-  $.ui.log(await status($))
+  $.ui.log(`contextmon: ${await status($)}`)
 }
 
 export function registerCommand(on: On): void {
@@ -106,18 +108,18 @@ export function registerCommand(on: On): void {
       $.clock.after(0, () => {
         void configure($).catch(err => logError($, `contextmon: the config dialog failed: ${message(err)}`))
       })
-      return { text: 'contextmon: the config dialog opens.' }
+      return { text: 'the config dialog opens.' }
     }
     try {
       await writeKey($, 'enabled', action === 'on')
     } catch (err) {
-      return { text: `contextmon: could not save: ${message(err)}` }
+      return { text: `could not save: ${message(err)}` }
     }
     if (action === 'on') {
       const ref = { plugin: 'contextmon', key: 'ask', id: await $.session.id() } as const
       const held = await $.state.get(ref)
       if (held.value === 'off') await $.state.set(ref, 'idle', { ifVersion: held.version })
     }
-    return { text: `contextmon: ${action}.` }
+    return { text: `${action}.` }
   })
 }

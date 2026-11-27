@@ -72,7 +72,7 @@ test('outcomeOf: isError, an empty response and a deny are esc', () => {
   expect(outcomeOf(INPUT, { result: { questions: [Q], answers: {}, response: '  ' } })).toEqual({ kind: 'esc' })
   expect(outcomeOf(INPUT, { deny: 'dismissed' })).toEqual({ kind: 'esc' })
 })
-test('deadlineMs: the earlier of the threshold minutes and the cache lifetime less the lead', () => {
+test('deadlineMs: the earlier of the timeout minutes and the cache lifetime less the lead', () => {
   const p = { openedAtMs: 10_000, lastRequestMs: 0 as number | undefined, timeoutMin: 10, ttlMs: 300_000, leadMs: 30_000 }
   expect(deadlineMs(p)).toBe(270_000)
   expect(deadlineMs({ ...p, timeoutMin: 0 })).toBe(270_000)
