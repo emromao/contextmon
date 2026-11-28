@@ -66,3 +66,10 @@ test('shortText', () => {
   expect(s('AskUserQuestion', { questions: [{ question: 'q'.repeat(300) }] }, { text: 'a' }).length).toBe(200)
   expect(s('Agent', { description: 'scan logs' }, { agentId: 'a1' })).toBe('scan logs (agent a1)')
 })
+test('planPrune: a result whose call is outside the run keeps its text in the file', () => {
+  const p = planPrune([res('t0', 'lost\ntext', 'h0'), a('ok', 'h1')], O)!
+  expect(p.fileText).toBe(['# contextmon prune p1 · session s1 · 2026-11-28T00:00:00.000Z', '', '## r1 (result without its call)', 'output:', 'lost', 'text', ''].join('\n'))
+  expect(p.messages[0]!.text).toContain('r1 L3-6 (result without its call)')
+  expect(p.calls).toBe(1)
+  expect(p.tokens).toBe(3)
+})

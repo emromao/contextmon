@@ -52,8 +52,17 @@ export function planPrune(messages: readonly SessionMessage[], o: { file: string
       for (const result of removed.toolResults ?? []) results.set(result.tool_use_id, result.text)
     }
 
+    const called = new Set(run.flatMap(removed => removed.toolUses.map(use => use.tool_use_id)))
     const notes: string[] = []
     const prompts: SessionMessage[] = []
+    const section = (label: string, input: string | undefined, result: string): void => {
+      const id = `r${++calls}`
+      const first = lines.length + 1
+      lines.push(`## ${id} ${label}`, ...(input === undefined ? [] : [`input: ${input}`]), 'output:', ...result.split('\n'))
+      notes.push(`${id} L${first}-${lines.length} ${label}`)
+      lines.push('')
+      chars += (input?.length ?? 0) + result.length
+    }
     for (const removed of run) {
       chars += removed.text.length
       if (removed.text) {
@@ -63,20 +72,14 @@ export function planPrune(messages: readonly SessionMessage[], o: { file: string
       }
       if (removed.role === 'user') {
         if (removed.text) prompts.push({ role: 'user', text: removed.text, toolUses: [] })
+        // A result whose call sits outside the run (cut off by the engine's row limit): its text goes to the file too.
+        for (const result of removed.toolResults ?? []) if (!called.has(result.tool_use_id)) section('(result without its call)', undefined, result.text)
         continue
       }
       for (const use of removed.toolUses) {
         const result = use.text ?? results.get(use.tool_use_id) ?? ''
-        const input = JSON.stringify(use.input)
-        chars += input.length + result.length
         const short = shortText(use, result)
-        const label = short ? `${use.tool}: ${short}` : use.tool
-        const id = `r${++calls}`
-        const first = lines.length + 1
-        lines.push(`## ${id} ${label}`, `input: ${input}`, 'output:')
-        for (const line of result.split('\n')) lines.push(line)
-        notes.push(`${id} L${first}-${lines.length} ${label}`)
-        lines.push('')
+        section(short ? `${use.tool}: ${short}` : use.tool, JSON.stringify(use.input), result)
       }
     }
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
