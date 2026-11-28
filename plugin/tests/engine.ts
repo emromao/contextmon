@@ -31,7 +31,20 @@ export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 10
  */
 export function engine(
   on: On,
-  o: { pct?: number; agents?: unknown[]; marks?: Map<string, unknown>; config?: Partial<Config>; configText?: string; cacheLines?: string; compactFails?: boolean; compactSkips?: boolean } = {},
+  o: {
+    pct?: number
+    agents?: unknown[]
+    marks?: Map<string, unknown>
+    config?: Partial<Config>
+    configText?: string
+    cacheLines?: string
+    compactFails?: boolean
+    compactSkips?: boolean
+    noReading?: boolean
+    listed?: string[]
+    writeFails?: boolean
+    commandFails?: boolean
+  } = {},
 ) {
   const s = { pct: o.pct ?? 30, id: 'ca-1' }
   const open: Dialog[] = []
@@ -41,14 +54,16 @@ export function engine(
   const writes: string[] = []
   const toasts: string[] = []
   const logs: string[] = []
-  const temporary = new Map<string, string>()
+  const files = new Map<string, string>()
+  const runs: string[][] = []
+  const commands: string[] = []
   let saved: string | undefined
   const marks = o.marks ?? new Map<string, unknown>()
   const versions = new Map<string, number>()
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, reminders, continues, onSet: undefined as ((mark: string) => void) | undefined }
+  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, onSet: undefined as ((mark: string) => void) | undefined }
   // Transcript lines only: a debug line is not what the user reads.
   on('ui.log', (_, e) => {
     if ((e as { to?: string }).to !== 'debug') logs.push((e as { text: string }).text)
@@ -60,7 +75,7 @@ export function engine(
   })
   on('env.get', (_, e) => ({ value: (e as { name?: string }).name === 'HOME' ? '/h' : undefined }) as never)
   on('session.id', () => ({ value: s.id }) as never)
-  on('session.usage', () => ({ value: { context: { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)
+  on('session.usage', () => ({ value: { context: o.noReading ? { window: 100 } : { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)
   on('session.model', () => ({ value: 'm' }) as never)
   on('session.version', () => ({ value: { version: '2.1.325' } }) as never)
   on('session.messages', () => ({ value: [] }))
@@ -70,18 +85,20 @@ export function engine(
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
   on('fs.exists', (_, e) => ({ value: e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined) }))
   on('fs.read', (_, e) => ({ value: (e as { path: string }).path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
-  on('fs.list', () => ({ value: [] }) as never)
+  on('fs.list', () => ({ value: (o.listed ?? []).map(name => ({ name, kind: 'file', size: 1 })) }) as never)
   on('fs.write', (_, e) => {
-    temporary.set(e.path, e.text)
+    if (o.writeFails) throw new Error('write failed')
+    files.set(e.path, e.text)
     return { value: undefined }
   })
   on('process.run', (_, e) => {
     const argv = (e as { argv: string[] }).argv
+    runs.push(argv)
     const last = argv.at(-1) ?? ''
     if (argv[0] === 'mv' && last.endsWith('/contextmon/config.json')) {
       const path = argv.at(-2)!
-      saved = temporary.get(path)!
-      temporary.delete(path)
+      saved = files.get(path)!
+      files.delete(path)
       writes.push(saved)
     }
     if (last.includes('"event":"')) events.push(String((JSON.parse(last) as { event?: string }).event))
@@ -112,6 +129,11 @@ export function engine(
     if (o.compactFails) throw new Error('compaction failed')
     if (o.compactSkips) return { skip: 'veto' } as never
     return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never
+  })
+  on('command.run', { command: 'compact' }, (_, e) => {
+    commands.push((e as { args: string }).args)
+    if (o.commandFails) throw new Error('command failed')
+    return { text: '' } as never
   })
   on('prompt.submit', (_, e) => (prompts.push(e as never), { text: '', context: e.context }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
