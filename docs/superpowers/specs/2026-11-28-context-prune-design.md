@@ -413,4 +413,4 @@ the PreCompact command matches the marker without a new dependency.
 
 ## Version
 
-0.2.0. Ship as CLAUDE.md says.
+0.2.0 for the release. The measurement build of "Measure first" ships as 0.1.3. Ship as CLAUDE.md says.

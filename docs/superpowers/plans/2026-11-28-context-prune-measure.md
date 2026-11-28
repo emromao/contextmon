@@ -67,7 +67,7 @@ export const MAX_MESSAGES = 4096
 export const NOTE_ROLE: 'user' | 'assistant' = 'user'
 export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n</system-reminder>`
 export function isToolMessage(m: SessionMessage): boolean
-export function shortText(use: ToolUseSummary): string
+export function shortText(use: ToolUseSummary, resultText?: string): string
 export type PrunePlan = { messages: SessionMessage[]; fileText: string; calls: number; tokens: number }
 /** undefined when no message is a tool message. */
 export function planPrune(messages: readonly SessionMessage[], o: { file: string; name: string; sessionId: string; iso: string }): PrunePlan | undefined
@@ -76,7 +76,7 @@ export function planPrune(messages: readonly SessionMessage[], o: { file: string
 Rules the tests pin:
 
 - `isToolMessage`: an assistant message with 1 or more `toolUses`, or a user message with 1 or more `toolResults`.
-- `shortText`: `input.description` when it is a string; else the first string value among `file_path`, `path`, `pattern`, `command`, `url`, `query`, in that order; else `''`. Whitespace runs become 1 space; cut to 80 characters, no ellipsis. Tool `AskUserQuestion`: `"<input.questions[0].question>" -> <result text>`, cut to 200. When `use.result` is an object with a string `agentId`: the text, after its cut, plus ` (agent <id>)`.
+- `shortText`: `input.description` when it is a string; else the first string value among `file_path`, `path`, `pattern`, `command`, `url`, `query`, in that order; else `''`. Whitespace runs become 1 space; cut to 80 characters, no ellipsis. Tool `AskUserQuestion`: `"<input.questions[0].question>" -> <result text>`, cut to 200; the result text is `resultText ?? use.text ?? ''`, and `planPrune` passes the call's result text. When `use.agentId` is set (the engine sets it on an Agent call): the text, after its cut, plus ` (agent <id>)`.
 - A call's result text: `use.text`, else the `text` of the `toolResults` entry with the same `tool_use_id` in the run, else `''`.
 - `planPrune` walks the messages in order. A message that is not a tool message is pushed as received. Each longest run of neighbouring tool messages becomes 1 built message `{ role: NOTE_ROLE, text: wrapNote(note), toolUses: [] }`; after it, 1 built `{ role: 'user', text, toolUses: [] }` for each removed user message whose `text` is not empty.
 - The file text: line 1 `# contextmon prune <name> · session <sessionId> · <iso>`, line 2 empty. Then, per removed message in order, each section followed by 1 empty line (build an array of lines, push `''` after each section, join with `\n`): `## text` and the text, for a removed assistant message with text; then per tool call `## r<N> <tool>: <short>` (`## r<N> <tool>` when the short text is empty), `input: <JSON.stringify(input)>`, `output:`, the result text; `## user text` and the text, for a removed user message with text. `N` counts from 1 across the whole file.
@@ -147,7 +147,7 @@ test('shortText', () => {
   expect(s('X', { n: 1, description: 7 })).toBe('')
   expect(s('AskUserQuestion', { questions: [{ question: 'Which directory?' }] }, { text: 'answered:\nabc' })).toBe('"Which directory?" -> answered: abc')
   expect(s('AskUserQuestion', { questions: [{ question: 'q'.repeat(300) }] }, { text: 'a' }).length).toBe(200)
-  expect(s('Agent', { description: 'scan logs' }, { result: { agentId: 'a1' } })).toBe('scan logs (agent a1)')
+  expect(s('Agent', { description: 'scan logs' }, { agentId: 'a1' })).toBe('scan logs (agent a1)')
 })
 ```
 
@@ -183,19 +183,20 @@ git commit -m "feat: the pure prune: tool messages to notes and a file text"
 - Modify: `plugin/tests/engine.ts` (`engine`)
 - Test: `plugin/tests/pruneflow.test.ts` (new)
 
-Live facts: `claude plugin test` on a scratch plugin, 2.1.332 -> a hook's `{ messages }` answer reaches the test's `$.session.compact({ trigger: 'manual', instructions, messages })` call with each `handle` kept; a hook that throws is answered by its `.catch` handler, and `{ skip }` from it is the call's result; `on(...)` returns the object that has `.catch`.
+Live facts: `claude plugin test` on a scratch plugin, 2.1.332 -> a hook's `{ messages }` answer reaches the test's `$.session.compact({ trigger: 'manual', instructions, messages })` call with each `handle` kept; a hook that throws is answered by its `.catch` handler, and `{ skip }` from it is the call's result; `on(...)` returns the object that has `.catch`. `claude plugin validate` on that plugin -> the line `./register.ts gating hook with .catch: session.compact`.
 
 **Interfaces:**
 - Consumes: `MARKER`, `MAX_MESSAGES`, `isToolMessage`, `planPrune` from Task 1; `claudeDir`, `RUN` from `./config`; `logEvent`, `logError` from `./events`.
 - Produces, in `pruneflow.ts`:
 
 ```ts
-export type SkipReason = 'nothing' | 'pending' | 'busy' | 'size' | 'error' | 'budget'
+export type SkipReason = 'nothing' | 'pending' | 'busy' | 'size' | 'write' | 'error' | 'budget'
 export const SKIP_TEXT: Record<SkipReason, string> = {
   nothing: 'nothing to prune',
   pending: 'prune skipped: a compaction of the compact suggestion is pending',
   busy: 'prune skipped: an agent is running',
   size: 'prune skipped: the conversation has 4,096 entries or more',
+  write: 'prune skipped: the prune file could not be written',
   error: 'prune skipped: an error, see the debug log',
   budget: 'prune skipped: the hook failed or ran out of time',
 }
@@ -222,11 +223,9 @@ export function abandonPrune($: EngineInterface): SessionCompactSkipped
 9. `$.fs.write(file, plan.fileText)`, the last step that can fail.
 10. `logEvent($, 'prune', plan.tokens)`, 1 debug line `contextmon: prune hook: trigger=<e.trigger> messages=<count> calls=<plan.calls> ms=<elapsed>` (M1, M7, M13 read it), return `{ messages: plan.messages }`.
 
-A skip: `logEvent($, 'prune-skip', 0, reason)` and `{ skip: SKIP_TEXT[reason] }`. The catch: a debug line with the error, `['rm', '-f', '--', file]` when the path was built (its own failure ignored), then skip `error`. `abandonPrune` logs `prune-skip` with `budget` and returns that skip. It removes no file:
+A skip: `logEvent($, 'prune-skip', 0, reason)` and `{ skip: SKIP_TEXT[reason] }`. Steps 6, 7 and 9 have a try of their own: a failure there writes a debug line, runs `['rm', '-f', '--', file]` when the path was built (its own failure ignored), and skips `write`. The outer catch: a debug line with the error, then skip `error`.
 
-```ts
-// shortcut: a prune file written before the budget ran out stays on disk, remove it here if M7 shows overruns.
-```
+1 module variable holds the file path of the run: cleared in the first statement of `answerPrune`, before any await, and set when the path is built. `abandonPrune` runs the same `rm` for it without awaiting, logs `prune-skip` with `budget` and returns that skip: a prune the engine did not take leaves no file. No test of the kit reaches `.catch` after a write; M4 and M7 show it live.
 
 `flow.ts`:
 
@@ -302,7 +301,7 @@ test('a_running_agent_skips', async ($, on) => {
 test('a_failed_write_skips_and_removes_the_file', async ($, on) => {
   mock.clock(on)
   const b = engine(on, { writeFails: true })
-  expect(await prune($)).toEqual({ skip: SKIP_TEXT.error })
+  expect(await prune($)).toEqual({ skip: SKIP_TEXT.write })
   expect(ran(b, `rm -f -- ${DIR}/p1.md`)).toBe(true)
   expect(b.compacts).toEqual([])
 })
@@ -373,9 +372,9 @@ export const PRUNE_TEXT = {
 export function startPrune($: EngineInterface, suggestionBusy: () => Promise<boolean>): Promise<string>
 ```
 
-`startPrune`: 1 module flag `inFlight`. Set: answer `inFlight`. Else `suggestionBusy()`: `pending`. Else a `running` or `pending` agent (`$.agent.list().catch(() => [])`): `busy`. Else set the flag and, from `$.clock.after(0, ...)`: 1 debug line `contextmon: prune start: rows=<count> toolRows=<count of isToolMessage> readMs=<ms>` from 1 `$.session.messages()` read (M12 reads it; a failed read logs and goes on), then `$.command.run({ command: 'compact', args: MARKER })`. When it settles: clear the flag and write 1 debug line `contextmon: prune command settled ms=<ms>` (M1). A rejection also logs `logEvent($, 'prune-skip', 0, 'rejected')`. `answerPrune` and `abandonPrune` clear the flag too. Answer `queued`.
+`startPrune`: 1 module flag `inFlight`. Set: answer `inFlight`. Else `suggestionBusy()`: `pending`. Else a `running` or `pending` agent (`$.agent.list().catch(() => [])`): `busy`. Else set the flag and, from `$.clock.after(0, ...)`: 1 debug line `contextmon: prune start: rows=<count> toolRows=<count of isToolMessage> readMs=<ms>` from 1 `$.session.messages()` read (M12 reads it; a failed read logs and goes on), then `$.command.run({ command: 'compact', args: MARKER })`. When it settles: clear the flag and write 1 debug line `contextmon: prune command settled ms=<ms>` (M1). A rejection also logs `logEvent($, 'prune-skip', 0, 'rejected')`. `answerPrune` and `abandonPrune` clear the flag too. Answer `queued`. When the command's promise settles is M1's question: if it settles at queue time, a second `/contextmon prune` can queue a second run, and that run ends in skip `nothing`; that is accepted.
 
-`command.ts`: `parseArgs` returns `'prune'` for `prune`; `HELP_TEXT` is `'use /contextmon, /contextmon on, /contextmon off, /contextmon config or /contextmon prune.'`; `argumentHint` is `'[on|off|config|prune]'`; the handler answers `{ text: await startPrune($, () => suggestionBusy($)) }`.
+`command.ts`: `parseArgs` returns `'prune'` for `prune`; `HELP_TEXT` is `'use /contextmon, /contextmon on, /contextmon off, /contextmon config or /contextmon prune.'`; `argumentHint` is `'[on|off|config|prune]'`; the command's `description` is `'Compact suggestion (status, on, off, config) and prune'`; the handler answers `{ text: await startPrune($, () => suggestionBusy($)) }`.
 
 - [ ] **Step 1: Write the failing tests** (add to `command.test.ts`, with `import { PRUNE_TEXT } from '../hooks/pruneflow'`; extend the `parseArgs` test with `' Prune '` -> `'prune'`)
 
@@ -440,7 +439,9 @@ git commit -m "feat: /contextmon prune starts 1 prune"
 - Create: `plugin/hooks/precompact.sh`, `plugin/tests/precompact.test.sh`
 - Modify: `plugin/hooks/hooks.json`, `tools/test.sh`, `plugin/.claude-plugin/plugin.json` (`version`), `README.md` (Commands, Files, Stable interface; new section "Prune (experimental)")
 
-Live facts: `claude plugin validate` on a scratch plugin, 2.1.332 -> a `hooks.json` with `modules` and `hooks.PreCompact` passes, and lists `hooks: PreCompact command "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/precompact.sh\""`. The public hooks reference -> a `PreCompact` command gets JSON on stdin with `trigger` and `custom_instructions`; exit code 2 blocks the compaction and, for a manual `/compact`, shows the stderr text; on exit 0 its stdout becomes instructions for the summary, so the script prints nothing on stdout.
+Live facts: `claude plugin validate` on a scratch plugin, 2.1.332 -> a `hooks.json` with `modules` and `hooks.PreCompact` passes, and lists `hooks: PreCompact command "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/precompact.sh\""`. The public hooks reference -> a `PreCompact` command gets JSON on stdin with `trigger` and `custom_instructions`; exit code 2 blocks the compaction and, for a manual `/compact`, shows the stderr text; on exit 0 its stdout becomes instructions for the summary, so the script prints nothing on stdout. `claude plugin test` on a scratch plugin with both keys -> the module loads and the tests run; the classic command does not run under the test kit, so only the shell test covers it.
+
+Assumption, checked in Task 5 Step 1: a `/compact` that `$.command.run` starts gives the command the bare args text in `custom_instructions`, as a typed `/compact` does.
 
 **Interfaces:**
 - Produces: `hooks.json`:
@@ -462,7 +463,7 @@ Live facts: `claude plugin validate` on a scratch plugin, 2.1.332 -> a `hooks.js
 contextmon: the prune did not run: its hook is not in the chain (README, "Prune"). Nothing was compacted.
 ```
 
-- [ ] **Step 1: Write the failing test** `plugin/tests/precompact.test.sh`: a bash script (`set -Eeuo pipefail`, the header fields of `tools/test.sh`) with 1 function `check <name> <expected exit> <stdin text>` that runs `sh plugin/hooks/precompact.sh`, compares the exit code, requires an empty stdout, and requires a non-empty stderr exactly when the code is 2. It exits 1 at the first difference. Cases:
+- [ ] **Step 1: Write the failing test** `plugin/tests/precompact.test.sh`: a bash script (`set -Eeuo pipefail`, the header fields of `tools/test.sh`) with 1 function `check <name> <expected exit> <stdin text>` that runs `sh "$HOOK"` (`HOOK`: `precompact.sh` in `../hooks`, resolved from the test script's own directory), compares the exit code, requires an empty stdout, and requires a non-empty stderr exactly when the code is 2. It exits 1 at the first difference. Cases:
 
 | stdin | exit |
 | --- | --- |
@@ -486,7 +487,7 @@ Expected: FAIL, `precompact.sh` does not exist.
 
 - [ ] **Step 4: Bump and document**
 
-`plugin.json`: `"version": "0.1.3"`. `README.md`: a Commands line for `/contextmon prune`; a Files line for `<claude config dir>/contextmon/prune/<session id>/p<N>.md`; the event names `prune` and `prune-skip` with its reasons (`nothing`, `pending`, `busy`, `size`, `error`, `budget`, `rejected`) in "Stable interface"; a section "Prune (experimental)" of 6 lines at most: what the command does, that prompts and answers stay, that the removed text is in the file, that an image in a removed result is not saved, and that the prune needs contextmon in the `append` or `prepend` tier of the hook chain (`appendPlugins` or `prependPlugins`: managed settings, or user settings on a machine without managed settings); without that seat nothing is compacted and 1 line says so.
+`plugin.json`: `"version": "0.1.3"` (the measurement build; the spec's 0.2.0 is the release of part 2). `README.md`: a Commands line for `/contextmon prune`; a Files line for `<claude config dir>/contextmon/prune/<session id>/p<N>.md`; the event names `prune` and `prune-skip` with its reasons (`nothing`, `pending`, `busy`, `size`, `write`, `error`, `budget`, `rejected`) in "Stable interface"; a section "Prune (experimental)" of 6 lines at most: what the command does, that prompts and answers stay, that the removed text is in the file, that an image in a removed result is not saved, and that the prune needs contextmon in the `append` or `prepend` tier of the hook chain (`appendPlugins` or `prependPlugins`: managed settings, or user settings on a machine without managed settings); without that seat nothing is compacted and 1 line says so.
 
 - [ ] **Step 5: Run every check**
 
@@ -510,9 +511,9 @@ This task belongs to the session that runs the plan, not to a coder. It needs 2 
 - Create: `docs/superpowers/specs/2026-11-28-context-prune-measurements.md`
 - Modify: `docs/superpowers/specs/2026-11-28-context-prune-design.md` (the status line, the facts C1 to C13 that a result changes)
 
-- [ ] **Step 1: Measure G3 before the install (M5, second and third part).** A scratch plugin with only `hooks.json` (the `hooks` key of Task 4, no `modules`) and `precompact.sh`, loaded with `claude --debug --plugin-dir <scratch>` in a throwaway session whose contextmon is still 0.1.2. Type `/compact contextmon-prune`: expected, the stderr line and an unchanged conversation. Replace the script by `exit 1` and repeat: record whether core compacts.
+- [ ] **Step 1: Measure G3 before the install (M5, second and third part).** A scratch plugin with only `hooks.json` (the `hooks` key of Task 4, no `modules`) and `precompact.sh`, loaded with `claude --debug --plugin-dir <scratch>` in a throwaway session whose contextmon is still 0.1.2. Type `/compact contextmon-prune`: expected, the stderr line and an unchanged conversation. Give the scratch plugin 1 module with 1 command that calls `$.command.run({ command: 'compact', args: 'contextmon-prune' })` from `$.clock.after(0, ...)`, and run it: expected, the same block. Replace the script by `exit 1` and repeat: record whether core compacts.
 - [ ] **Step 2: Ship as CLAUDE.md says:** PR, both checks, merge, tag `v0.1.3`. **Owner's yes 1:** push to the public copy.
-- [ ] **Step 3: Owner's yes 2:** update the installed plugin on a machine where contextmon is seated, by that machine's own route. Verify: `/contextmon x` answers the new help text; the debug log names contextmon in the `append` or `prepend` tier.
+- [ ] **Step 3: Owner's yes 2:** update the installed plugin on a machine where contextmon is seated, by that machine's own route. Verify: `/contextmon x` answers the new help text. The seat itself is M1: the hook answers, or it does not.
 - [ ] **Step 4: Run the session script below** with `claude --debug` in a scratch folder, with the machine's usual MCP servers loaded. Take numbers from the transcript's `usage` rows, the debug log and `events.jsonl`.
 
 ```text
@@ -536,7 +537,7 @@ T7  prompt: open 1 section of p1.md with the line range of a note        <- the 
 | M4 | T3 answers with no API error; how the model reads the note | no: flip `NOTE_ROLE` or `wrapNote`, release 0.1.4, repeat |
 | M5 | P1 shows no line of `precompact.sh`; Step 1's results | all 3 parts recorded |
 | M6 | the screen after P1: the `/compact` line, notices, scrollback | a text capture for the owner |
-| M7 | `ms=` of the debug line, at the largest context the window allows | under 10,000; else a size limit goes into part 2 |
+| M7 | `ms=` of the debug line (wall time, so an upper bound of the hook's own time), at the largest context the window allows | under 10,000 and no `prune-skip` with `budget`; else a size limit goes into part 2 |
 | M8 | session id and transcript path before P1 and after | same or changed |
 | M9 | `/contextmon` after P1 (context percent); T3 carries no reminder line | recorded |
 | M10 | T4's edit | works, or the error text |
