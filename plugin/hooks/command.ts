@@ -6,14 +6,16 @@ import type { EngineInterface, On } from 'claude-code'
 import { sessionTtl } from './cache'
 import { type Config, checked, readConfig, writeKey } from './config'
 import { logError } from './events'
+import { suggestionBusy } from './flow'
+import { startPrune } from './pruneflow'
 import type { Ttl } from './rules'
 
-export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off or /contextmon config.'
+export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon config or /contextmon prune.'
 
-export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'help' {
+export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'prune' | 'help' {
   const arg = args.trim().toLowerCase()
   if (arg === '') return 'status'
-  return arg === 'on' || arg === 'off' || arg === 'config' ? arg : 'help'
+  return arg === 'on' || arg === 'off' || arg === 'config' || arg === 'prune' ? arg : 'help'
 }
 
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
@@ -94,7 +96,7 @@ async function configure($: EngineInterface): Promise<void> {
 export function registerCommand(on: On): void {
   on('session.start', async ($, e, next) => {
     try {
-      await $.command.register({ name: 'contextmon', description: 'Compact suggestion: status, on, off, config', argumentHint: '[on|off|config]' })
+      await $.command.register({ name: 'contextmon', description: 'Compact suggestion (status, on, off, config) and prune', argumentHint: '[on|off|config|prune]' })
     } catch (err) {
       logError($, `contextmon: could not register the command: ${message(err)}`)
     }
@@ -105,6 +107,7 @@ export function registerCommand(on: On): void {
     const action = parseArgs(e.args)
     if (action === 'status') return { text: await status($) }
     if (action === 'help') return { text: HELP_TEXT }
+    if (action === 'prune') return { text: await startPrune($, () => suggestionBusy($)) }
     if (action === 'config') {
       $.clock.after(0, () => {
         void configure($).catch(err => logError($, `contextmon: the config dialog failed: ${message(err)}`))

@@ -20,6 +20,15 @@ export const SKIP_TEXT: Record<SkipReason, string> = {
 
 // The prune file of the current run, so the .catch handler can remove a file the engine did not take.
 let runFile: string | undefined
+// Set while a /contextmon prune has queued its /compact and the command has not settled.
+let inFlight = false
+
+export const PRUNE_TEXT = {
+  queued: 'the prune is queued.',
+  inFlight: 'no prune: one is already queued.',
+  pending: 'no prune: a compaction of the compact suggestion is pending.',
+  busy: 'no prune: an agent is running.',
+} as const
 
 export function isPruneRun(e: SessionCompactInput): boolean {
   return e.agentId === undefined && e.instructions?.trim() === MARKER
@@ -33,6 +42,7 @@ function skip($: EngineInterface, reason: SkipReason): SessionCompactSkipped {
 /** The marker branch of the session.compact hook. Never rejects, never calls next. */
 export async function answerPrune($: EngineInterface, e: SessionCompactInput, suggestionBusy: () => Promise<boolean>): Promise<SessionCompactResult> {
   runFile = undefined
+  inFlight = false
   try {
     const startMs = await $.clock.now()
     if (await suggestionBusy()) return skip($, 'pending')
@@ -70,6 +80,41 @@ export async function answerPrune($: EngineInterface, e: SessionCompactInput, su
 
 /** The .catch handler's answer for a marker run. */
 export function abandonPrune($: EngineInterface): SessionCompactSkipped {
+  inFlight = false
   if (runFile !== undefined) void $.process.run(['rm', '-f', '--', runFile], RUN).catch(() => undefined)
   return skip($, 'budget')
+}
+
+/** Checks the 3 conditions, queues 1 /compact with the marker from a timer, and returns the command's text. */
+export async function startPrune($: EngineInterface, suggestionBusy: () => Promise<boolean>): Promise<string> {
+  if (inFlight) return PRUNE_TEXT.inFlight
+  if (await suggestionBusy()) return PRUNE_TEXT.pending
+  const agents = await $.agent.list().catch(() => [])
+  if (agents.some(a => a.status === 'running' || a.status === 'pending')) return PRUNE_TEXT.busy
+  inFlight = true
+  // A /compact run from inside a hook the turn waits on rejects: the timer lets this hook end first.
+  $.clock.after(0, () => {
+    void (async () => {
+      const readStart = await $.clock.now()
+      try {
+        const rows = await $.session.messages()
+        logError($, `contextmon: prune start: rows=${rows.length} toolRows=${rows.filter(isToolMessage).length} readMs=${(await $.clock.now()) - readStart}`)
+      } catch (err) {
+        logError($, `contextmon: prune start: the messages read failed: ${err}`)
+      }
+      const start = await $.clock.now()
+      try {
+        await $.command.run({ command: 'compact', args: MARKER })
+      } catch (err) {
+        logError($, `contextmon: prune command: ${err}`)
+        void logEvent($, 'prune-skip', 0, 'rejected')
+      }
+      inFlight = false
+      logError($, `contextmon: prune command settled ms=${(await $.clock.now()) - start}`)
+    })().catch(err => {
+      inFlight = false
+      logError($, `contextmon: prune start: ${err}`)
+    })
+  })
+  return PRUNE_TEXT.queued
 }
