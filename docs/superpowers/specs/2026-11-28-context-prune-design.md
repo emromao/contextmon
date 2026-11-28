@@ -1,6 +1,7 @@
 # Context prune: design
 
-Status: draft for approval. Built on Claude Code 2.1.332. Two critics read the
+Status: the operator approved the "Measure first" step on 2026-11-28; the rest
+waits for its results. Built on Claude Code 2.1.332. Two critics read the
 first draft on 2026-11-28; their findings are folded in.
 
 ## Intent
@@ -179,6 +180,13 @@ compaction.
 A person who types `/compact contextmon-prune` gets a prune now, under the
 threshold too. That is accepted, not a feature to document.
 
+### The manual command
+
+`/contextmon prune` starts 1 prune now: conditions 2 to 4 above, no threshold,
+no `pruneEnabled`. It is the only trigger of the measurement build, so a session
+where nobody types it behaves as 0.1.2. It stays in the released version
+(designer's call).
+
 ### What the hook answers
 
 The existing `session.compact` hook gets a first branch: main loop, `trigger` not
@@ -318,15 +326,17 @@ sessions with a full compaction later read their own transcript.
 
 ## Measure first
 
-The first task of the plan builds the marker branch, the trigger and guards G1 to
-G4 behind `pruneEnabled` (default off) and measures, on a machine where contextmon
-is seated, with `claude --debug`. Nothing is released before the rules below are
-applied.
+The first part of the plan builds the marker branch, guards G1 to G3 and the
+manual command `/contextmon prune`: no automatic trigger and no setting yet. It
+measures on a machine where contextmon is seated, with `claude --debug`. A seat
+is given to the installed plugin only, so this build is installed the normal
+way (Ship in CLAUDE.md). The automatic trigger, the settings and G4 are the
+second part, planned after the rules below are applied.
 
 | | Question | Rule |
 | --- | --- | --- |
 | M1 | Does contextmon's own hook answer a compaction it started with `$.command.run`? Which `trigger` does it see? When does `$.command.run` settle against the compaction (G4 needs it)? | No answer: approach B |
-| M2 | After a prune, does the next request read the kept prefix from the cache? Measure the 1st and the 2nd prune of a session, with MCP servers and on-demand tools loaded. | Cold: **stop**. The turn-end trigger is not released; return to the operator with the numbers and the two fallbacks (prune at cache expiry; a rule on removed against kept tokens) |
+| M2 | After a prune, does the next request read the kept prefix from the cache? Measure the 1st and the 2nd prune of a session, with MCP servers and on-demand tools loaded. | Cold: **stop**. The second part is not built; return to the operator with the numbers. The operator's order of fallbacks (2026-11-28): first the engine's rewind, if a plugin can drive it; then a prune at cache expiry |
 | M3 | How many tokens does the engine add after a hook-answered compaction (session-start hooks with source `compact`, re-attached files, reminders made again)? | Set the default so that a prune removes at least 4 times that |
 | M4 | Which note shape does the engine accept, and does the next request succeed (two neighbouring messages of one role, a kept answer whose tool steps are gone)? | Pick the accepted shape |
 | M5 | Does G3 stay silent when the module answers, block when the module is skipped (load the build unseated once), and what happens when its command fails? | G3 must hold before release |
