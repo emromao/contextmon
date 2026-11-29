@@ -1,4 +1,4 @@
-import { isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
+import { estimate, isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
 import type { Flag } from './prunestate'
 
 export type Turn = Span & { finished: boolean; runs: Span[] }
@@ -14,9 +14,17 @@ export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: Readonly
     return runs.length ? runs : turns.length > 1 ? 'nothing' : 'norun'
   }
 
+  if (fresh) return 'turn'
+  const kept = keptStart(messages, last)
+  if (typeof kept !== 'number') return kept
+  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes)]
+  return runs.length ? runs : 'norun'
+}
+
+function keptStart(messages: readonly BodyMessage[], last: Span): number | 'turn' | 'few' | 'thinking' {
   const part = messages.slice(last.start, last.end)
   const end = part.findLast(m => !isRider(m))
-  if (fresh || end?.role !== 'user' || !isToolMessage(end)) return 'turn'
+  if (end?.role !== 'user' || !isToolMessage(end)) return 'turn'
   const tools = part.flatMap((m, i) => isToolMessage(m) ? [last.start + i] : [])
   if (tools.length < 6) return 'few'
   let kept = tools.length - 4
@@ -25,6 +33,32 @@ export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: Readonly
     while (kept >= 0 && !startsWithThinking(messages[tools[kept]!]!)) kept--
     if (kept < 0) return 'thinking'
   }
-  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: tools[kept]! }, notes)]
-  return runs.length ? runs : 'norun'
+  return tools[kept]!
+}
+
+export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
+export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
+
+export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean): AutoPick {
+  const last = turns.at(-1)
+  if (!last) return 'turn'
+  const finished = turns.slice(0, -1).filter(t => t.finished)
+  const tokens = (part: readonly BodyMessage[]) => estimate(part, { start: 0, end: part.length })
+  const runTokens = (runs: Span[]) => tokens(runs.flatMap(run => messages.slice(run.start, run.end).filter(m => !isRider(m))))
+  if (isFresh(messages, last)) {
+    const runs = finished.slice(0, Math.max(0, finished.length - rules.keepTurns)).flatMap(t => t.runs)
+    if (!runs.length) return 'norun'
+    const w = runTokens(runs)
+    if (rules.idle && idleGap && w >= 1000) return { runs, reason: 'idle' }
+    return w >= rules.thresholdTokens ? { runs, reason: 'turn-end' } : 'under'
+  }
+
+  if (!rules.insideTurn) return 'turn'
+  const kept = keptStart(messages, last)
+  if (typeof kept !== 'number') return kept
+  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes)]
+  if (!runs.length) return 'norun'
+  const w = runTokens(runs)
+  const s = tokens(messages.slice(kept, last.end).filter(isToolMessage))
+  return w >= 2000 && w >= 8 * s ? { runs, reason: 'inside' } : 'under'
 }
