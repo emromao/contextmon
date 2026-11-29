@@ -1,0 +1,219 @@
+export type Block = { type: string; [key: string]: unknown }
+export type BodyMessage = { role: string; content: string | Block[]; [key: string]: unknown }
+export type Body = { messages: BodyMessage[]; [key: string]: unknown }
+/** Message indexes, end exclusive. */
+export type Span = { start: number; end: number }
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function parseBody(text: string): Body | undefined {
+  try {
+    const body: unknown = JSON.parse(text)
+    if (isObject(body) && Array.isArray(body.messages) && body.messages.every(m =>
+      isObject(m) && typeof m.role === 'string' && (typeof m.content === 'string' || Array.isArray(m.content)))) {
+      return body as Body
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function blocksOf(m: BodyMessage): Block[] {
+  return typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content
+}
+
+export function isToolMessage(m: BodyMessage): boolean {
+  const type = m.role === 'assistant' ? 'tool_use' : m.role === 'user' ? 'tool_result' : undefined
+  return type !== undefined && blocksOf(m).some(b => b?.type === type)
+}
+
+export function isRider(m: BodyMessage): boolean {
+  if (m.role === 'system') return true
+  if (m.role !== 'user') return false
+  const blocks = blocksOf(m)
+  return blocks.length > 0 && blocks.every(b =>
+    b?.type === 'text' && typeof b.text === 'string' && b.text.trimStart().startsWith('<system-reminder>'))
+}
+
+function isThinking(type: string | undefined): boolean {
+  return type === 'thinking' || type === 'redacted_thinking'
+}
+
+export function startsWithThinking(m: BodyMessage): boolean {
+  return m.role === 'assistant' && isThinking(blocksOf(m)[0]?.type)
+}
+
+export function turnsOf(messages: readonly BodyMessage[], notes: ReadonlySet<number>): Span[] {
+  const turns: Span[] = []
+  let start: number | undefined
+  for (const [i, m] of messages.entries()) {
+    if (m.role !== 'user' || notes.has(i) || isToolMessage(m) || isRider(m)) continue
+    if (start !== undefined) turns.push({ start, end: i })
+    start = i
+  }
+  if (start !== undefined) turns.push({ start, end: messages.length })
+  return turns
+}
+
+export function isFinished(messages: readonly BodyMessage[], turn: Span): boolean {
+  for (let i = turn.end - 1; i >= turn.start; i--) {
+    const m = messages[i]!
+    if (isRider(m)) continue
+    return m.role === 'assistant' && !isToolMessage(m) && blocksOf(m).some(b =>
+      b?.type === 'text' && typeof b.text === 'string' && b.text.trim() !== '')
+  }
+  return false
+}
+
+export function isFresh(messages: readonly BodyMessage[], turn: Span): boolean {
+  return messages.slice(turn.start + 1, turn.end).every(isRider)
+}
+
+function isPairedRun(messages: readonly BodyMessage[], span: Span): boolean {
+  const calls = new Set<string>()
+  const results = new Set<string>()
+  for (let i = span.start; i < span.end; i++) {
+    const m = messages[i]!
+    if (isRider(m)) continue
+    if (!isToolMessage(m)) return false
+    for (const b of blocksOf(m)) {
+      if (b?.type === 'text') continue
+      if (m.role === 'assistant') {
+        if (isThinking(b?.type)) continue
+        if (b?.type !== 'tool_use' || typeof b.id !== 'string') return false
+        calls.add(b.id)
+      } else {
+        if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') return false
+        results.add(b.tool_use_id)
+      }
+    }
+  }
+  return calls.size === results.size && [...calls].every(id => results.has(id))
+}
+
+export function runsIn(messages: readonly BodyMessage[], span: Span, notes: ReadonlySet<number>): Span[] {
+  const runs: Span[] = []
+  for (let i = span.start; i < span.end;) {
+    const m = messages[i]!
+    if (notes.has(i) || m.role !== 'assistant' || !isToolMessage(m)) {
+      i++
+      continue
+    }
+    const start = i++
+    let end = start
+    for (; i < span.end && !notes.has(i); i++) {
+      const next = messages[i]!
+      if (isRider(next)) {
+        if (end === i) end++
+      } else if (!isToolMessage(next)) {
+        break
+      } else if (next.role === 'user') {
+        end = i + 1
+      }
+    }
+    if (end > start && isPairedRun(messages, { start, end })) runs.push({ start, end })
+  }
+  return runs
+}
+
+export function findRun(messages: readonly BodyMessage[], first: string, last: string): Span | undefined {
+  const start = messages.findIndex(m => m.role === 'assistant' && blocksOf(m).some(b => b?.type === 'tool_use' && b.id === first))
+  const coreEnd = messages.findIndex(m => m.role === 'user' && blocksOf(m).some(b => b?.type === 'tool_result' && b.tool_use_id === last))
+  if (start < 0 || start >= coreEnd) return undefined
+  let end = coreEnd + 1
+  while (end < messages.length && isRider(messages[end]!)) end++
+  if (isPairedRun(messages, { start, end })) return { start, end }
+}
+
+export function keptBlocks(messages: readonly BodyMessage[], run: Span): Block[] {
+  return messages.slice(run.start, run.end).filter(m => m.role === 'user' && isToolMessage(m))
+    .flatMap(m => blocksOf(m).filter(b => b?.type === 'text').map(b => ({ type: 'text', text: b.text })))
+}
+
+export function ridersOf(messages: readonly BodyMessage[], run: Span): BodyMessage[] {
+  return messages.slice(run.start, run.end).filter(isRider)
+}
+
+export function estimate(messages: readonly BodyMessage[], span: Span): number {
+  return Math.ceil(messages.slice(span.start, span.end).reduce((chars, m) => chars + JSON.stringify(m).length, 0) / 2.6)
+}
+
+function hasMark(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, 'cache_control')
+}
+
+function marksIn(value: unknown): number {
+  return Array.isArray(value) ? value.filter(hasMark).length : 0
+}
+
+export function countMarks(body: Body): number {
+  return Number(hasMark(body)) + marksIn(body.system) + marksIn(body.tools)
+    + body.messages.reduce((count, m) => count + marksIn(blocksOf(m)), 0)
+}
+
+export function engineMark(body: Body): unknown {
+  for (let i = body.messages.length - 1; i >= 0; i--) {
+    const blocks = blocksOf(body.messages[i]!)
+    for (let j = blocks.length - 1; j >= 0; j--) {
+      const b = blocks[j]!
+      if (hasMark(b)) return b.cache_control
+    }
+  }
+}
+
+function isMarkable(b: Block): boolean {
+  return typeof b?.type === 'string' && !isThinking(b.type) && !(b.type === 'text' && b.text === '')
+}
+
+export function markTarget(messages: readonly BodyMessage[], index: number): number | undefined {
+  for (let i = Math.min(index, messages.length - 1); i >= 0; i--) {
+    const content = messages[i]?.content
+    if (Array.isArray(content) && content.some(isMarkable)) return i
+  }
+}
+
+export function setMark(messages: BodyMessage[], index: number, mark: unknown): number | undefined {
+  const i = markTarget(messages, index)
+  if (i === undefined) return undefined
+  const m = messages[i]!
+  const content = blocksOf(m).slice()
+  const j = content.findLastIndex(isMarkable)
+  content[j] = { ...content[j]!, cache_control: mark }
+  messages[i] = { ...m, content }
+  return i
+}
+
+export function shapeOf(body: Body): { keys: string; roles: string; riders: string; blocks: string; marks: string; model: string; tools: string; system: string } {
+  let roles = ''
+  let riders = 0
+  let chars = 0
+  const blocks = new Map<string, number>()
+  const marks = [`s${marksIn(body.system)}`, `t${marksIn(body.tools)}`]
+  for (const [i, m] of body.messages.entries()) {
+    const rider = isRider(m)
+    if (rider) {
+      riders++
+      chars += JSON.stringify(m).length
+    }
+    if (m.role === 'system') roles += 's'
+    else if (m.role === 'user') roles += rider ? 'm' : isToolMessage(m) ? 'r' : 'u'
+    else if (m.role === 'assistant') roles += isToolMessage(m) ? (startsWithThinking(m) ? 'k' : 'c') : 'a'
+    else roles += '?'
+    for (const [j, b] of blocksOf(m).entries()) {
+      if (typeof b?.type === 'string') blocks.set(b.type, (blocks.get(b.type) ?? 0) + 1)
+      if (hasMark(b)) marks.push(`${i}.${j}`)
+    }
+  }
+  return {
+    keys: Object.keys(body).sort().join(','),
+    roles,
+    riders: `${riders}/${chars}`,
+    blocks: [...blocks.keys()].sort().map(type => `${type}:${blocks.get(type)}`).join(','),
+    marks: marks.join(','),
+    model: typeof body.model === 'string' ? body.model : '-',
+    tools: Array.isArray(body.tools) ? String(body.tools.length) : '-',
+    system: Array.isArray(body.system) ? String(body.system.length) : typeof body.system === 'string' ? 'str' : '-',
+  }
+}
