@@ -396,7 +396,7 @@ Rules:
 
 Live facts: `grep -n "tool_use_id: string" <types>/claude-code/index.d.ts` -> `BuiltinToolCallInputFallback` has `tool_use_id: string` ("The tool_use block's id: the same at every event of the call"); `grep -n "agentId" plugin/hooks/flow.ts` -> `e.agentId` is read on `tool.call` at line 220.
 
-- [ ] **Step 1: Write the failing tests** in `plugin/tests/fetchflow.test.ts`. Helpers: the message builders of Task 1's test; `MARK = { type: 'ephemeral', ttl: '1h' }`; `bodyOf(messages)` = `JSON.stringify({ model: 'm', system: [{ type: 'text', text: 's', cache_control: MARK }], messages: [...messages.slice(0, -1), withMark(messages.at(-1))] })` where `withMark` adds `cache_control: MARK` to the last block of the last message; `send($, messages)` calls `handleFetch($, { url: 'https://api.example/v1/messages?beta=true', init: { method: 'POST', headers: { a: 'b' }, body: bodyOf(messages) } }, { plugin: 'engine' }, next)` with a `next` that records its argument in `sent` and resolves `{ status: 200 }`; `out()` parses the last sent body. Every test starts with `mock.clock(on)`, `engine(on)` and `dropMemory()`.
+- [ ] **Step 1: Write the failing tests** in `plugin/tests/fetchflow.test.ts`. Helpers: the message builders of Task 1's test; `MARK = { type: 'ephemeral', ttl: '1h' }`; `bodyOf(messages)` = `JSON.stringify({ model: 'm', system: [{ type: 'text', text: 's', cache_control: MARK }], messages: [...messages.slice(0, -1), withMark(messages.at(-1))] })` where `withMark` adds `cache_control: MARK` to the last block of the last message; `send($, messages)` calls `handleFetch($, { url: 'https://api.example/v1/messages?beta=true', init: { method: 'POST', headers: { a: 'b' }, body: bodyOf(messages) } }, { plugin: 'engine' }, next)` with a `next` that records its argument in `sent` and resolves `{ status: 200 }`; `send` also records the event object it built in `given`, so `expect(sent[i]).toBe(given[i])` proves an untouched request; `out()` parses the body of the last entry of `sent`; `strip(message)` returns the message without any `cache_control` key in its blocks. Every test starts with `mock.clock(on)`, `const b = engine(on)` and `dropMemory()`, and with empty `sent` and `given`.
 
 ```ts
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
@@ -407,7 +407,7 @@ test('other_requests_pass_as_the_same_object', async ($, on) => {
 })
 test('with_no_run_and_no_flag_the_body_is_not_parsed', async ($, on) => {
   await send($, [...T1, u('p2')])
-  expect(sent[0]).toBe(firstEvent)            // the same object, so byte for byte
+  expect(sent[0]).toBe(given[0])              // the same object, so byte for byte
   expect(b.files.size).toBe(0)
 })
 test('the_flag_makes_one_jump_at_a_turn_start', async ($, on) => {
@@ -432,16 +432,16 @@ test('keep_1_leaves_the_newest_finished_turn_whole', async ($, on) => {
 test('the_flag_waits_while_a_turn_runs', async ($, on) => {
   await requestPrune($, 0)
   await send($, [...T1, u('p2'), call('t3'), res('t3')])
-  expect(sent[0]).toBe(firstEvent)
+  expect(sent[0]).toBe(given[0])
   expect((await loadState($)).flag).toEqual({ keep: 0 })
 })
 test('later_requests_get_the_same_bytes_for_a_stored_run', async ($, on) => {
   await requestPrune($, 0)
   await send($, [...T1, u('p2')])
-  const first = JSON.stringify(out().messages.slice(0, 3))
+  const first = JSON.stringify(out().messages.slice(0, 3).map(strip))
   dropMemory()                                 // a reload: the state comes from the file
   await send($, [...T1, u('p2'), call('t3'), res('t3')])
-  expect(JSON.stringify(out().messages.slice(0, 3).map(strip))).toBe(first)   // strip removes cache_control
+  expect(JSON.stringify(out().messages.slice(0, 3).map(strip))).toBe(first)
   expect(b.files.size).toBe(2)                 // p1.md and state.json: no second prune file
 })
 test('the_mark_sits_before_the_first_waiting_tool_message', async ($, on) => {
@@ -460,14 +460,15 @@ test('a_subagent_body_passes_and_keeps_the_flag', async ($, on) => {
   await requestPrune($, 0)
   noteSubagentCall('t3')
   await send($, [...T1, ...T2, u('p3')])
-  expect(sent[0]).toBe(firstEvent)
+  expect(sent[0]).toBe(given[0])
   expect((await loadState($)).flag).toEqual({ keep: 0 })
 })
 test('two_requests_at_once_make_one_jump', async ($, on) => {
   await requestPrune($, 0)
   await Promise.all([send($, [...T1, u('p2')]), send($, [...T1, u('p2')])])
   expect(b.events.filter(e => e === 'prune').length).toBe(1)
-  expect(JSON.stringify(JSON.parse(sent[0].init.body).messages)).toBe(JSON.stringify(JSON.parse(sent[1].init.body).messages))
+  const sentMessages = (i: number) => JSON.stringify(JSON.parse(sent[i].init.body).messages.map(strip))
+  expect(sentMessages(0)).toBe(sentMessages(1))     // the mark differs: only the change request carries it here
 })
 test('a_run_the_body_no_longer_holds_is_left_alone', async ($, on) => {
   // state file with a run of ids 'x1'..'x2'; body T1 + u('p2'): sent unchanged (no stored run found, no flag)
