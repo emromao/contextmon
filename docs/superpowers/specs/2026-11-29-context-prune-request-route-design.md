@@ -89,7 +89,9 @@ contextmon changes only what is sent.
    the body goes out as the engine wrote it. A change request may wait for 2
    file writes, and the first request of a process for 1 read of the state file
    and 1 of the settings file (later requests use the copy in memory, read
-   again in the background when it is older than 30 s);
+   again in the background when it is older than 30 s; a change through
+   `/contextmon` drops the copy, and an automatic jump reads the file once more
+   before it saves);
    no other request waits for the disk.
 2. A block before the prune point never changes again once it was sent.
 3. No jump without the cache mark of "The cache mark": without it the same
@@ -223,14 +225,17 @@ A new `http.fetch` hook. It returns `next(e)` untouched unless all of these hold
    with no stored run: a step of the main loop is in flight (`turn.step` with no
    `agentId`), and the body is a main-loop body. P2 (measured): the step signal
    alone is not enough, because the request of a subagent that runs beside a main
-   step shows it too. A main-loop body is one whose first `system` block holds
-   the engine's own request line with `cc_turn_index=` and without
-   `cc_is_subagent`, and that has no top-level `fallbacks` key (seen: a
-   subagent's line holds `cc_is_subagent` and no turn index; a compaction
-   request holds `fallbacks` and no turn index). A body with no such line never
-   jumps: the doubt rule of anti-goal 1. Stored runs are replaced in every body
-   that holds them, a fork's too: a fork carries the main conversation and reads
-   the same cached prefix.
+   step shows it too. The kind of a body comes from the engine's own request
+   line in its first `system` block: **other** when the line holds
+   `cc_is_subagent` or the body has a top-level `fallbacks` key (a compaction);
+   else **main** when the line holds `cc_turn_origin=`; else **unknown**. In
+   2,263 logged requests the turn origin stands on every main-loop turn request
+   and on no other one. The engine writes it on its first-party route only. An
+   automatic jump needs the kind main. The flag of `/contextmon prune` needs
+   main, or unknown in a process that saw no main body yet: so the manual prune
+   works on a route without the turn line, as in 0.1.5. Stored runs are replaced
+   in every body that holds them, a fork's too: a fork carries the main
+   conversation and reads the same cached prefix.
 
 The first request of a session, side requests without tool messages and
 requests of other plugins pass rule 2 or 3 with nothing to replace.
@@ -242,7 +247,8 @@ back as 1 cold request (the designer's call).
 ### State
 
 - A **stored run**: the id of its first tool call, the id of its last tool call,
-  and its note text, which names the prune file. A run is found in a body by those ids, so
+  its note text, which names the prune file, and the `kept` flag of "Shape of a
+  replacement". A run is found in a body by those ids, so
   the state fits every later body, whatever the engine did to other messages.
 - The list of stored runs lives in memory and in
   `<claude config dir>/contextmon/prune/<session id>/state.json`. A jump writes
@@ -293,17 +299,27 @@ Shape of a replacement:
   note is the same in the request of the jump and in every later request, and
   the note keeps its role.
 - **The first tool call of a body stays.** A run that starts at the first
-  assistant message of the body keeps that message whole and keeps the user
+  assistant message of the body, as the jump sees it, is stored with a `kept`
+  flag. Its replacement keeps that assistant message whole and keeps the user
   message of its results; the content of the first `tool_result` there becomes
-  the note, and the content of each other `tool_result` there becomes 1 fixed
-  line. No note message is added; the rest of the run leaves as above. Reason
-  (measured 2026-11-29, the follow-up probes of P3): when the first assistant
-  message of a body changes from a tool call to plain text, the API reads the
-  cache only through the `system` part and writes messages 0 and 1 again (about
-  20,500 tokens in the test sessions). The API docs do not name this case.
-- The first line of a note says that the calls ran and that their output was
-  read (2026-11-29: a session wrote that it had answered "without reading"
-  files whose calls a prune had removed).
+  the note (without the reminder tags), and the content of each other
+  `tool_result` there becomes 1 fixed line. No note message is added; the rest
+  of the run leaves as above. A stored run without the flag (a state of 0.1.5)
+  keeps the note shape. Reason (measured 2026-11-29, the follow-up probes and
+  the series of P3): with every tool call of the first turn removed, the API
+  reads the cache only through the `system` part and writes messages 0 and 1
+  again (about 20,500 tokens in the test sessions; cold in 5 of 5). With the
+  first call in place the change request was warm in 8 of 9 runs. The API docs
+  do not name this case.
+- **An error result keeps its tail.** For each `tool_result` of a removed run
+  with `is_error: true`, the note message (or the kept results message) holds 1
+  text block with the last 1,000 characters of that result. A refused tool call
+  is such a result, and the person's comment ends it (assumed; P16 did not
+  measure it, the second part checks it before the release).
+- The first line of a note says that the calls ran, that the model read their
+  output, and which file to read to get the text back (2026-11-29: a session
+  wrote that it had answered "without reading" files whose calls a prune had
+  removed).
 - A note message starts no turn. The hook knows the messages it put in, and the
   jump rules count turns as the engine sent them.
 - The note and the prune file are those of the 2026-11-28 design, built from the
@@ -330,7 +346,9 @@ measured that request as warm (read 56,088, wrote 1,092 with no prune). J2 runs 
 **J3, inside a running turn** (`pruneInsideTurn`). The body's last message is a
 tool result. W is the estimate of all waiting tool messages before the newest 4
 tool messages (2 exchanges) of the running turn; S is the estimate of those 4. When W is at or over 8 x S and at or over 2,000, the
-prune point jumps to the start of those 4. This jump also covers waiting tool
+prune point jumps to the start of those 4. The running turn must hold 6 tool
+messages or more, as for `/contextmon prune inside`: so a turn that
+`pruneKeepTurns` kept does not leave at the first tool step of the next turn. This jump also covers waiting tool
 messages of finished turns that `pruneKeepTurns` kept. When the running turn
 holds thinking blocks, the kept part starts at a tool-call message that begins
 with one (the API's rule for a tool loop); with none in reach there is no jump.
@@ -451,7 +469,8 @@ jump removed):
   from the body: the hook checks each new tool call of a main-loop body once (by
   its id). `prune-read`: the call's input names a path under
   `contextmon/prune/`. `prune-rerun`: the same tool and input as a removed call
-  (a set of hashes in memory, empty after a reload).
+  (the hash and the estimated tokens of each removed call stand in the state
+  file; the event carries those tokens).
 
 ## Measure first
 
@@ -489,8 +508,12 @@ planned after these rules are applied. The results stand in
 - Thinking blocks of removed steps are not saved.
 - The first tool call of a body stays in context with its input; only its
   result is replaced.
-- A body without the engine's request line (a route that does not send it)
-  never jumps.
+- The automatic jumps need the engine's turn line, which the engine writes on
+  its first-party route only. On another route only `/contextmon prune` jumps.
+- With the prune on, the engine counts the pruned size while its stored
+  conversation grows. When the prune stops applying (a lost or unreadable state
+  file), the full conversation is sent again; over the window that request
+  fails. Not measured.
 - A prune file is written in 1 piece, and the engine refuses a write over 4 MiB:
   a jump that large fails as a write failure. P9 notes the largest file.
 - Riders stay in context. P13 measures their share of the tokens; the second

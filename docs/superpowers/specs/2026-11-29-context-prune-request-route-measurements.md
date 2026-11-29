@@ -83,6 +83,14 @@ With 0.1.5:
 - Rule outcome: the gate stays as built; the gate on a body signal is the first
   task of the second part. Every jump case below ran in a session with no
   subagent beside the flagged request.
+- Follow-up (2026-11-29): the keys of the engine's request line in 2,263 logged
+  requests, headless and interactive. `cc_turn_origin=` stands on every
+  main-loop turn request (2,187 headless, 24 interactive, 2 started by a task
+  notification) and on no other one. `cc_turn_index=` is missing on 9
+  interactive main-loop requests after a compaction that a hook answered.
+  `cc_is_subagent` stands on the 32 subagent requests. 18 requests carry
+  neither (compactions and side requests). The engine's code writes the turn
+  keys on its first-party route only, and `cc_is_subagent` on every route.
 
 ### P3: cache numbers of a change request and of the 2 requests after it
 
@@ -152,6 +160,18 @@ With 0.1.5:
   effort, `tool_choice`, images. None changes in a jump. The reason inside the
   API is not known. Rule outcome: the first tool call of a body stays (design,
   "Shape of a replacement").
+- Series (2026-11-29, 20 sessions, 1 change request each):
+
+  | Turn 1 in the change request | warm runs | read | written |
+  | --- | --- | --- | --- |
+  | every tool pair removed | 0 of 5 | 32,208 | 23,595 to 24,037 |
+  | the first pair left whole | 5 of 5 | through the mark | 1,595 to 1,980 |
+  | the first call left, its result replaced by the note | 5 of 5 | through message 1 | 1,779 to 2,165 |
+  | the first 2 pairs removed, the third left | 5 of 5 | through message 1 | 1,928 to 2,636 |
+
+  3 single runs of the kept-call shape before the series: 2 warm (read through
+  message 1, wrote 2,196 and 12,019), 1 cold (read 32,208, wrote 24,321; cause
+  not found). With the first probe that shape is warm in 8 of 9 runs.
 
 ### P4: does a hook without a seat see the engine's requests?
 
