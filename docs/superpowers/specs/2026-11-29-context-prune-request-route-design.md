@@ -39,7 +39,8 @@ contextmon changes only what is sent.
 - **Turn, in a body**: it starts at a user message that holds no tool result and
   is not a note of contextmon, and it ends at the next such message. The last turn of a body is the **running turn**;
   a turn before it is a **finished turn** when its last message that is no rider
-  is an assistant message with no tool call.
+  is an assistant message with no tool call and with visible text (a turn that
+  ends in thinking alone, or in an empty message, is not finished).
 - **Rider**: a message that the harness put beside a tool step: a `system` role
   message, or a user message whose blocks are all `<system-reminder>` text.
 - **Run**: a longest sequence of tool messages and the riders between and right
@@ -297,10 +298,11 @@ holds thinking blocks, the kept part starts at a tool-call message that begins
 with one (the API's rule for a tool loop); with none in reach there is no jump.
 
 Order: J2, then J1, then J3; 1 jump in a request. No jump when the body already
-holds 4 cache marks, when a write failed, or when the body's shape is not the
-expected one (a role the code does not know inside the range). A sequence of
-tool messages that holds an unknown block type is no run: it stays in context,
-and that is no failure.
+holds 4 cache marks (a top-level `cache_control` counts as 1), when a write
+failed, or when the body does not parse as expected. A message of a role the
+code does not know ends a sequence, so it is never inside a run. A sequence of
+tool messages that holds an unknown block type is no run. Both stay in context,
+and that is no failure. A stored run is checked by the same rules in every body.
 
 `/contextmon prune [n]` stays as a command with a new meaning: it sets a flag,
 and the next qualifying request whose last message starts a turn jumps as J1
@@ -338,6 +340,13 @@ the first request); P3 measures a mark on one that is not the last message.
   The second part decides, from P3, if every session with `pruneEnabled` sets
   the mark from its first tool message, so that the first jump is warm too.
 - A body that already holds 4 marks gets none, and no jump.
+- A change request can leave with no answer: the API answers 429 or 529, the
+  person interrupts, or the hook passes its time budget after the state was
+  saved. The next body then holds the new notes and no waiting tool message
+  before them. Until a body that holds the jump's notes gets an answer under
+  400, the hook keeps the mark right before the jump's first note, so the next
+  request still reads the unchanged part. This is held in memory alone: after a
+  process end in that window, 1 request can be cold.
 
 ### Compactions
 
@@ -403,13 +412,13 @@ planned after these rules are applied.
 | | Question | Rule |
 | --- | --- | --- |
 | P1 | Does the API accept a body with whole runs removed and a note message in their place: in a finished turn, and inside a running turn with thinking on? Do the later responses still hold thinking blocks? | Refused: try the note as a text block of the message before it; still refused: keep the tool calls and replace only the result contents, and return to the owner with the lost saving |
-| P2 | Which stable signal tells a main-loop request from a subagent's or a fork's (a field of the body, the tool ids of `tool.call` events)? | Pick the most direct one; none: keep the rule of "Which requests" |
-| P3 | The read and write numbers of a change request and of the 2 requests after it, with the mark: for the first jump of a session, a later jump, a jump after a turn with no waiting tool message, a jump after a resume, a first jump in a session older than 1 hour, and a jump with 1 kept turn over several turns | A later jump that is cold: **stop**, return to the owner with the numbers |
+| P2 | Which stable signal tells a main-loop request from a subagent's or a fork's (a field of the body, the tool ids of `tool.call` events)? | Pick the most direct one, and add the check to the measurement build before P1, P3 and P8 (until then a subagent's request during a main step can take the manual flag); none: keep the rule of "Which requests" |
+| P3 | The read and write numbers of a change request and of the 2 requests after it, with the mark: for the first jump of a session, a later jump, a jump after a turn with no waiting tool message, a jump after a resume, a first jump in a session older than 1 hour, a jump with 1 kept turn over several turns, and a change request with no answer followed by the next request | A later jump that is cold: **stop**, return to the owner with the numbers |
 | P4 | Does a hook without a seat see the engine's requests? | Feeds the README's seat section |
 | P5 | Which requests of a compaction pass the hook, and do they qualify? What does a summary from a pruned view lose? | Report to the owner |
 | P6 | After a resume: the same session id, the state file read, every stored run found (R5), and is the first request cold with no prune? | A run not found: fix the matching before the second part. The request is warm: the resume clause leaves J2 |
 | P7 | Can the hook read the response status of a body it changed? What does the engine do after a 400? | Sets F2 |
-| P8 | Answers after a prune: a question whose answer stands only in a removed output; 3 arms (no prune, `/contextmon prune 0`, `/contextmon prune inside` in the middle of a task), 20 runs each, 3 kinds of question, 1 `ANSWER:` line compared as an exact string; count the reads of the prune file | The prune arm more than 10 points under the no-prune arm: return to the owner before the second part |
+| P8 | Answers after a prune: a question whose answer stands only in a removed output; 3 arms (no prune, `/contextmon prune 0`, `/contextmon prune inside` in the middle of a task), 3 kinds of question, 20 runs for each arm and kind, the fact placed where the arm's prune removes it, 1 `ANSWER:` line compared as an exact string; count the reads of the prune file | The prune arm more than 10 points under the no-prune arm: return to the owner before the second part |
 | P9 | The hook's own time on a body of 400,000 tokens, with the wait behind another request in the hook's queue (it counts against the hook's 10 s) | Over 200 ms: say so and look for the cause before the second part |
 | P10 | Do the engine's context reading and the compact suggestion follow the pruned size? | Feeds the README |
 | P11 | The estimate (characters / 2.6) against the real token growth | Off by more than 25%: change the divisor |
@@ -417,12 +426,15 @@ planned after these rules are applied.
 | P13 | Which roles and block types sit between and after the tool messages of real bodies (riders), with hooks of other plugins loaded and with none? | A kind that the rider rule misses: add it or keep it in context, and say which |
 | P14 | What happens when the prune turns off (F2) in a session whose full body is over the window? | Report to the owner, who decides if F2 may turn the prune off there |
 | P15 | After a prune that removes the result of a tool search, do the tools that it loaded stay callable? | No: a run that holds such a result is left out |
+| P16 | Where does a person's text inside a running turn sit in the body: the comment of a refused tool call, and a prompt sent while the turn runs? Does it stay in the sent body after `/contextmon prune inside`? | A text that leaves with a run: keep it in the note, or leave such a run out, and say which |
 
 ## Known limits
 
 - An image or document block in a removed tool result is not saved: the file
   holds text.
 - Thinking blocks of removed steps are not saved.
+- A prune file is written in 1 piece, and the engine refuses a write over 4 MiB:
+  a jump that large fails as a write failure. P9 notes the largest file.
 - Riders stay in context. P13 measures their share of the tokens; the second
   part decides if a kind of rider can leave with its run.
 - The note line of an agent call no longer carries the agent's id; the id is in
