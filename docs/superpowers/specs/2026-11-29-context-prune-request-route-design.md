@@ -39,7 +39,10 @@ contextmon changes only what is sent.
 - **Turn, in a body**: it starts at a user message that holds no tool result and
   is not a note of contextmon, and it ends at the next such message. The last turn of a body is the **running turn**;
   every turn before it is a **finished turn**.
-- **Run**: a longest sequence of neighbouring tool messages.
+- **Rider**: a message that the harness put beside a tool step: a `system` role
+  message, or a user message whose blocks are all `<system-reminder>` text.
+- **Run**: a longest sequence of tool messages and the riders between and right
+  after them. It starts at an assistant message with a tool call.
 - **Prune point**: 1 position in the conversation. Every tool message before it
   is replaced by notes; it only moves forward.
 - **Waiting tool message**: a tool message after the prune point.
@@ -240,8 +243,9 @@ Shape of a replacement:
 - A run starts at an assistant message with a tool call and ends at the user
   message that holds the results of its last call. A run is never cut inside a
   call and its result.
-- The run's messages leave the body whole: tool calls, tool results, the model's
-  text between steps and the thinking blocks of those messages.
+- The run's messages leave the body whole: tool calls, tool results, riders, the
+  model's text between steps and the thinking blocks of those messages. The
+  text of a rider goes to the prune file as `## system text`.
 - In their place stands 1 `user` message with 1 text block, the note. The text of
   a person inside a removed user message follows as further text blocks of that
   message, so it can move to the end of its run, as in the 2026-11-28 design.
@@ -292,7 +296,8 @@ In every qualifying request that holds a waiting tool message and at least 1
 stored run or a jump, the hook sets 1 cache mark: on the last block of the
 message right before the first waiting tool message, as that message stood
 before the jump of this request. The mark is a copy of the engine's own mark
-object on the last message.
+object on the last message. A message whose content is a string is never
+changed (R5): the mark then goes on the nearest earlier message with blocks.
 
 - Between jumps the first waiting tool message does not move, so the mark stays
   on 1 position and keeps that entry alive (R6).
@@ -339,9 +344,10 @@ functions that build notes and the prune file stay and take body messages.
 
 ### Failures
 
-F1. Everything before `next` runs in try/catch, and the hook has a `.catch`
-    handler; both end in `next(e)` with the engine's body. Once `next` was
-    called, the hook sends nothing a second time.
+F1. Everything before `next` runs in try/catch and ends in `next(e)` with the
+    engine's body. The hook has no `.catch` handler: a hook that still fails is
+    skipped by the engine and the request goes on (R4). The hook calls `next`
+    once and sends nothing a second time.
 F2. A response with status 400, 413 or 422 to a body the hook changed turns the
     prune off for the session at once, with 1 toast that names the status. The
     stored runs stay on disk and are no longer applied. (P7: can the hook read
@@ -382,12 +388,17 @@ planned after these rules are applied.
 | P10 | Do the engine's context reading and the compact suggestion follow the pruned size? | Feeds the README |
 | P11 | The estimate (characters / 2.6) against the real token growth | Off by more than 25%: change the divisor |
 | P12 | How many cache marks do bodies hold across models and request kinds? | 4 anywhere: report where; the "no jump" rule covers it |
+| P13 | Which roles and block types sit between and after the tool messages of real bodies (riders), with hooks of other plugins loaded and with none? | A kind that the rider rule misses: add it or keep it in context, and say which |
 
 ## Known limits
 
 - An image or document block in a removed tool result is not saved: the file
   holds text.
 - Thinking blocks of removed steps are not saved.
+- A rider leaves the context with its run: a reminder that a hook attached to a
+  tool step is gone after the prune (it is in the prune file).
+- The note line of an agent call no longer carries the agent's id; the id is in
+  the call's output in the prune file.
 - A person who exports or resumes a session gets the full text; only the model
   reads the pruned view.
 - A note can outlive its file (retention). The session then runs the tool again.
