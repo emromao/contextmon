@@ -8,6 +8,7 @@ import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-
 import { lastRequestMs, registerCache, sessionTtl } from './cache'
 import { type Config, readConfig } from './config'
 import { logError, logEvent } from './events'
+import { abandonPrune, afterPrune, answerPrune, isPruneRun } from './pruneflow'
 import {
   type AskState,
   type Outcome,
@@ -59,6 +60,11 @@ async function pendingOf($: EngineInterface, id: string): Promise<Pending | unde
 // The compaction taken at the turn end, until its continue prompt: `typed` once a main turn started meanwhile.
 let taken: { typed: boolean } | undefined
 
+/** True while the compact suggestion holds a compaction: pending, or taken until its continue prompt. */
+export async function suggestionBusy($: EngineInterface): Promise<boolean> {
+  return pending !== undefined || taken !== undefined || (await pendingOf($, await $.session.id())) !== undefined
+}
+
 /** The threshold's percent, 0 when the suggestion is disabled. */
 function thresholdOf(cfg: Config): number {
   return cfg.enabled ? cfg.thresholdPct : 0
@@ -68,17 +74,19 @@ function asState(v: unknown): AskState {
   return v === 'off' || isArmed(v) ? v : 'idle'
 }
 
-/** The context tokens and percent of the window, as the status line counts them. */
-async function context($: EngineInterface): Promise<{ tokens: number; pct: number }> {
+/** The context tokens and percent of the window, as the status line counts them; `known`: the usage has a reading. */
+async function context($: EngineInterface): Promise<{ tokens: number; pct: number; known: boolean }> {
   const c = (await $.session.usage()).context
   const tokens = c.tokens ?? 0
-  return { tokens, pct: c.percent ?? (c.window > 0 ? (100 * tokens) / c.window : 0) }
+  return { tokens, pct: c.percent ?? (c.window > 0 ? (100 * tokens) / c.window : 0), known: c.tokens !== undefined || c.percent !== undefined }
 }
 
 /** Rearms under the threshold or adds a reminder when the context has grown enough. */
 async function armLine($: EngineInterface): Promise<string | undefined> {
   const id = await $.session.id()
   const [cfg, ctx, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
+  // Right after a prune the usage has no reading: a 0 % would turn an armed state idle and send a fresh line.
+  if (afterPrune(ctx.known)) return undefined
   const threshold = thresholdOf(cfg)
   const state = asState(held.value)
   const next = rearm(state, threshold, ctx.pct)
@@ -194,6 +202,7 @@ export function registerFlow(on: On): void {
     return next(line === undefined ? e : { ...e, context: [...(e.context ?? []), line] })
   })
   on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {
+    if (isPruneRun(e)) return answerPrune($, e, () => suggestionBusy($))
     const done = await next(e)
     if (e.agentId === undefined && done.messages !== undefined) {
       try {
@@ -206,7 +215,7 @@ export function registerFlow(on: On): void {
       }
     }
     return done
-  })
+  }).catch(($, e, next) => (isPruneRun(e) ? abandonPrune($) : next(e)))
   // After a yes, the model's further calls in the turn are refused.
   on('tool.call', { tool: /(?:)/ }, async (_$, e, next) => (pending !== undefined && e.agentId === undefined ? { deny: END_TURN_TEXT } : next(e)))
   // Fails open: a gate error lets the Workflow start.
