@@ -1,11 +1,13 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { countMarks, engineMark, findRun, isFinished, isFresh, isRider, isToolMessage, markTarget, parseBody, runsIn, setMark, shapeOf, startsWithThinking, turnsOf, type BodyMessage, type Span } from './body'
+import { countMarks, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
 import { mainStep } from './cache'
 import { RUN } from './config'
 import { logError, logEvent } from './events'
-import { planJump, replacementFor } from './notes'
-import { ensureDir, loadState, nextFile, saveState, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
+import { jumpRuns } from './jumps'
+import { planJump } from './notes'
+import { ensureDir, loadState, nextFile, saveState, setMemory, writeState, type Flag, type PruneState } from './prunestate'
+import { replace, replaceStored } from './replace'
 
 export const FETCH_TEXT = {
   flagged: (flag: Flag) => ('keep' in flag ? `the next request that opens a turn prunes (${flag.keep} newest finished turns stay whole).` : 'the next request inside a running turn prunes (the newest 4 tool messages stay whole).'),
@@ -33,32 +35,6 @@ export function isModelRequest(origin: { plugin: string }, e: { url: string; ini
     && e.url.split('?', 1)[0]!.endsWith('/v1/messages') && typeof e.init.body === 'string'
 }
 
-type Replacement = { span: Span; run: StoredRun }
-
-function replace(messages: BodyMessage[], replacements: Replacement[]) {
-  const out: BodyMessage[] = []
-  const notes = new Map<BodyMessage, string>()
-  let at = 0
-  for (const { span, run } of replacements.sort((a, b) => a.span.start - b.span.start)) {
-    out.push(...messages.slice(at, span.start))
-    const replacement = replacementFor(messages, span, run.note, out.at(-1)?.role === 'system' ? 'system' : 'user')
-    notes.set(replacement[0]!, run.first)
-    out.push(...replacement)
-    at = span.end
-  }
-  out.push(...messages.slice(at))
-  return { messages: out, notes }
-}
-
-function replaceStored(messages: BodyMessage[], runs: StoredRun[]) {
-  const found: Replacement[] = []
-  for (const run of runs) {
-    const span = findRun(messages, run.first, run.last)
-    if (span && !found.some(r => r.span.start < span.end && span.start < r.span.end)) found.push({ span, run })
-  }
-  return replace(messages, found)
-}
-
 async function remember($: EngineInterface, state: PruneState): Promise<void> {
   await setMemory($, state)
   void writeState($, state).catch(() => undefined)
@@ -72,34 +48,6 @@ async function fail($: EngineInterface, state: PruneState, kind: 'shape' | 'writ
     void logEvent($, 'prune-off', 0, kind)
     $.ui.toast(`contextmon: the prune makes no new jump in this session: ${kind}.`)
   }
-}
-
-type Turn = Span & { finished: boolean; runs: Span[] }
-
-function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: ReadonlySet<number>, flag: Flag): Span[] | 'turn' | 'few' | 'thinking' | 'norun' | 'nothing' {
-  const last = turns.at(-1)
-  if (!last) return 'turn'
-  const fresh = isFresh(messages, last)
-  const finished = turns.slice(0, -1).filter(t => t.finished)
-  if ('keep' in flag) {
-    if (!fresh) return 'turn'
-    const runs = finished.slice(0, Math.max(0, finished.length - flag.keep)).flatMap(t => t.runs)
-    return runs.length ? runs : turns.length > 1 ? 'nothing' : 'norun'
-  }
-
-  const part = messages.slice(last.start, last.end)
-  const end = part.findLast(m => !isRider(m))
-  if (fresh || end?.role !== 'user' || !isToolMessage(end)) return 'turn'
-  const tools = part.flatMap((m, i) => isToolMessage(m) ? [last.start + i] : [])
-  if (tools.length < 6) return 'few'
-  let kept = tools.length - 4
-  if (messages[tools[kept]!]!.role === 'user') kept--
-  if (part.some(startsWithThinking)) {
-    while (kept >= 0 && !startsWithThinking(messages[tools[kept]!]!)) kept--
-    if (kept < 0) return 'thinking'
-  }
-  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: tools[kept]! }, notes)]
-  return runs.length ? runs : 'norun'
 }
 
 async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[]) {
