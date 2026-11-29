@@ -222,6 +222,8 @@ back as 1 cold request (the designer's call).
   the prune file and the state file before the changed body goes to `next`. A
   failed write means no jump.
 - After a reload or a resume the hook reads the state file at its first request.
+  The memory answers from then on; a failure count or an off switch holds in
+  memory also when the disk fails.
 - The time of the last qualifying request (for the idle jump) is kept in
   memory. A new process does not know it; J2 has its own clause for a resume.
 - The flag of `/contextmon prune` is stored in the state file, so it reaches the
@@ -283,7 +285,9 @@ messages of finished turns that `pruneKeepTurns` kept.
 
 Order: J2, then J1, then J3; 1 jump in a request. No jump when the body already
 holds 4 cache marks, when a write failed, or when the body's shape is not the
-expected one (a role or block type the code does not know inside the range).
+expected one (a role the code does not know inside the range). A sequence of
+tool messages that holds an unknown block type is no run: it stays in context,
+and that is no failure.
 
 `/contextmon prune [n]` stays as a command with a new meaning: it sets a flag,
 and the next qualifying request whose last message starts a turn jumps as J1

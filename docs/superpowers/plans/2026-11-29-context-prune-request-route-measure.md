@@ -4,7 +4,7 @@
 
 **Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` as the only trigger, and measure P1 to P13 of the design with it.
 
-**Architecture:** Pure functions read and rewrite the request body (`body.ts`) and build notes and the prune file (`prune.ts`). A small state module keeps the stored runs in memory and in a file (`prunestate.ts`). One hook module (`fetchflow.ts`) wires them: it replaces stored runs, makes at most 1 manual jump, sets 1 cache mark and passes the body on. The compaction route of 0.1.3 is removed.
+**Architecture:** Pure functions read and rewrite the request body (`body.ts`) and build notes and the prune file (`notes.ts`). A small state module keeps the stored runs in memory and in a file (`prunestate.ts`). One hook module (`fetchflow.ts`) wires them: it replaces stored runs, makes at most 1 manual jump, sets 1 cache mark and passes the body on. The compaction route of 0.1.3 is removed.
 
 **Tech Stack:** TypeScript 5.9.3, the Claude Code mod API (`claude-code`, `claude-code/testing`), `claude plugin test`.
 
@@ -70,13 +70,13 @@ Rules (each is 1 pure function, no `$`):
 - `isToolMessage`: role `assistant` with a block of type `tool_use`, or role `user` with a block of type `tool_result`.
 - `isRider`: role `system`; or role `user` with at least 1 block, where every block is of type `text` and its text starts with `<system-reminder>` after leading white space.
 - `turnsOf`: a turn starts at a message of role `user` that is no tool message, no rider and whose index is not in `notes`; it ends before the next turn start, the last one at `messages.length`. Messages before the first turn start are in no turn.
-- `runsIn`: inside `span`, each longest sequence that starts at an assistant tool message and continues over tool messages and riders. The sequence ends after its last user tool message plus the riders that directly follow it; assistant tool messages after that point are outside. A sequence is a run only when the set of its `tool_use` ids equals the set of its `tool_result` `tool_use_id` values; otherwise it is left out.
+- `runsIn`: inside `span`, each longest sequence that starts at an assistant tool message and continues over tool messages and riders. The sequence ends after its last user tool message plus the riders that directly follow it; assistant tool messages after that point are outside. A sequence is a run only when the set of its `tool_use` ids equals the set of its `tool_result` `tool_use_id` values; otherwise it is left out. A sequence that holds a block of a type outside this list is left out as well, so its text stays in context: `text`, `thinking`, `redacted_thinking` and `tool_use` in an assistant message; `tool_result` and `text` in a user message.
 - `findRun`: `start` is the index of the assistant message that holds a `tool_use` block with id `first`; the core end is the index of the user message that holds a `tool_result` with `tool_use_id` `last`; the end moves over the riders that directly follow. `undefined` when one id is missing, when `start` is not before the core end, or when a message in between is neither a tool message nor a rider.
 - `personBlocks`: for each user tool message in the run, in order, each text block that is text of a person, as `{ type: 'text', text }` (no other key).
 - `estimate`: `Math.ceil(sum of JSON.stringify(message).length / 2.6)` over the span.
 - `countMarks`: the count of blocks with an own `cache_control` key in `body.system` (when an array), `body.tools` (when an array) and every message's blocks (top level only).
 - `engineMark`: the `cache_control` value of the last block that has one in the last message; `undefined` when none.
-- `setMark`: from `index` down to 0, the first message whose content is an array with at least 1 block; that message and its last block are copied, the copy of the block gets `cache_control: mark`, and the copy replaces `messages[i]`. Returns `i`, or `undefined` when no such message exists. A string content is never changed.
+- `setMark`: from `index` down to 0, the first message whose content is an array with a markable block: a block that is not of type `thinking` or `redacted_thinking` and is not a `text` block with empty text (the API refuses a mark on those). That message and its last markable block are copied, the copy of the block gets `cache_control: mark`, and the copy replaces `messages[i]`. Returns `i`, or `undefined` when no such message exists. A string content is never changed.
 
 - [ ] **Step 1: Write the failing tests** in `plugin/tests/body.test.ts`, with these helpers and tests:
 
@@ -116,6 +116,10 @@ test('a_run_takes_its_riders_and_ends_after_the_last_result', () => {
 test('an_unpaired_sequence_is_no_run', () => {
   expect(runsIn([u('p'), call('t1'), res('t9'), a('A')], { start: 0, end: 4 })).toEqual([])
 })
+test('a_sequence_with_an_unknown_block_type_is_no_run', () => {
+  const odd: BodyMessage = { role: 'assistant', content: [{ type: 'server_tool_use', id: 's1', name: 'web_search', input: {} }, { type: 'tool_use', id: 't1', name: 'Bash', input: {} }] }
+  expect(runsIn([u('p'), odd, res('t1'), a('A')], { start: 0, end: 4 })).toEqual([])
+})
 test('find_run_by_its_first_and_last_id', () => {
   expect(findRun(MSGS, 't1', 't2')).toEqual({ start: 2, end: 8 })
   expect(findRun(MSGS, 't3', 't3')).toEqual({ start: 10, end: 12 })
@@ -141,6 +145,9 @@ test('set_mark_walks_back_over_string_content', () => {
   expect(setMark(msgs, 1, { type: 'ephemeral' })).toBe(0)
   expect(JSON.stringify(msgs[1])).toBe(before)
   expect((msgs[0]!.content as { cache_control?: unknown }[])[0]!.cache_control).toEqual({ type: 'ephemeral' })
+  const think: BodyMessage[] = [u('p'), { role: 'assistant', content: [{ type: 'text', text: 'A' }, { type: 'thinking', thinking: 't', signature: 's' }] }]
+  expect(setMark(think, 1, {})).toBe(1)
+  expect((think[1]!.content as { cache_control?: unknown }[])[0]!.cache_control).toEqual({})
   expect(setMark([sys('a')], 0, {})).toBeUndefined()
 })
 ```
@@ -164,18 +171,18 @@ git add plugin/hooks/body.ts plugin/tests/body.test.ts
 git commit -m "feat: read the shape of a model request body"
 ```
 
-### Task 2: Notes and the prune file from body runs (`prune.ts`)
+### Task 2: Notes and the prune file from body runs (`notes.ts`)
 
 **Files:**
-- Modify: `plugin/hooks/prune.ts` (the whole file: `planPrune`, `shortText`, `isToolMessage`, `MARKER`, `MAX_MESSAGES`, `NOTE_ROLE`)
-- Test: `plugin/tests/prune.test.ts` (rewritten)
+- Create: `plugin/hooks/notes.ts`
+- Test: `plugin/tests/notes.test.ts`
 
 **Interfaces:**
 - Consumes: `Block`, `BodyMessage`, `Span`, `blocksOf`, `isRider`, `personBlocks`, `estimate` from `./body`.
 - Produces:
 
 ```ts
-export const wrapNote: (text: string) => string            // unchanged from 0.1.3
+export const wrapNote: (text: string) => string            // the same text as in prune.ts of 0.1.3
 export type Call = { id: string; tool: string; input: Record<string, unknown>; result: string }
 export function shortText(call: Call): string
 export type RunPlan = { first: string; last: string; note: string }
@@ -184,13 +191,13 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
 export function noteMessage(note: string, person: readonly Block[]): BodyMessage
 ```
 
-`MARKER`, `MAX_MESSAGES`, `NOTE_ROLE`, `isToolMessage`, `planPrune` and `PrunePlan` leave the file. Until Task 5 removes `pruneflow.ts`, that file must still compile: in this task, move `MARKER` and `MAX_MESSAGES` into `pruneflow.ts` as local constants, and replace its 2 uses of `planPrune` and `isToolMessage` by a local copy of the old functions at the end of `pruneflow.ts` (cut and paste, no change). `plugin/tests/pruneflow.test.ts` stays green.
+`plugin/hooks/prune.ts` and its test stay untouched in this task: the compaction route uses them until Task 5 deletes both.
 
 Rules:
 
-- `shortText`: as today (`input.description`, else the first string among `file_path`, `path`, `pattern`, `command`, `url`, `query`; white space collapsed; 80 characters), and for `AskUserQuestion` `"<first question>" -> <result>` cut to 200. No agent suffix.
+- `shortText`: as `prune.ts` does today (`input.description`, else the first string among `file_path`, `path`, `pattern`, `command`, `url`, `query`; white space collapsed; 80 characters), and for `AskUserQuestion` `"<first question>" -> <result>` cut to 200. No agent suffix.
 - `planJump`: the file text starts with `# contextmon prune <name> · session <sessionId> · <iso>` and an empty line. Then, for each run in order and each message of the run in order:
-  - an assistant message: each text block gives `## text`, its lines, an empty line; a thinking block gives nothing; each `tool_use` block gives a section `## r<N> <label>`, `input: <JSON of input>`, `output:`, the result's lines, an empty line. `N` counts from 1 through the whole file. The label is `<name>: <shortText>`, or `<name>` when the short text is empty.
+  - an assistant message: each text block gives `## text`, its lines, an empty line; a `thinking` or `redacted_thinking` block gives nothing; each `tool_use` block gives a section `## r<N> <label>`, `input: <JSON of input>`, `output:`, the result's lines, an empty line. `N` counts from 1 through the whole file. The label is `<name>: <shortText>`, or `<name>` when the short text is empty.
   - the result of a call: the `tool_result` block with its id anywhere in the run; its text is the string content, or the text blocks of an array content joined with a line break, with `[<type>]` on a line of its own for each other block; an absent result is the empty string.
   - a user tool message: each text block that is text of a person gives `## user text`, its lines, an empty line.
   - a rider, and a `<system-reminder>` text block of a user tool message: `## system text`, its lines, an empty line.
@@ -199,7 +206,7 @@ Rules:
 - `calls` is the count of sections; `tokens` is the sum of `estimate` over the runs.
 - `noteMessage`: `{ role: 'user', content: [{ type: 'text', text: note }, ...person] }`.
 
-- [ ] **Step 1: Write the failing tests** in `plugin/tests/prune.test.ts` (replace the file; reuse the helpers `u`, `a`, `call`, `res`, `sys`, `rem` of Task 1's test, copied):
+- [ ] **Step 1: Write the failing tests** in `plugin/tests/notes.test.ts` (reuse the helpers `u`, `a`, `call`, `res`, `sys`, `rem` of Task 1's test, copied):
 
 ```ts
 const O = { file: '/c/contextmon/prune/s1/p1.md', name: 'p1', sessionId: 's1', iso: '2026-11-29T00:00:00.000Z' }
@@ -246,12 +253,12 @@ test('the_note_message_carries_the_person_text_after_the_note', () => {
 ```
 
 - [ ] **Step 2: Run the tests and see them fail** (`bash tools/test.sh`: `planJump` is not exported).
-- [ ] **Step 3: Rewrite `plugin/hooks/prune.ts`** by the rules above, and make the 2 moves into `pruneflow.ts`.
-- [ ] **Step 4: Run both checks** (`bash tools/test.sh && tsc --noEmit -p plugin/tsconfig.json`); every test passes, the old `pruneflow.test.ts` included.
+- [ ] **Step 3: Implement `plugin/hooks/notes.ts`** by the rules above.
+- [ ] **Step 4: Run both checks** (`bash tools/test.sh && tsc --noEmit -p plugin/tsconfig.json`); every test passes, the old tests included.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add plugin/hooks/prune.ts plugin/hooks/pruneflow.ts plugin/tests/prune.test.ts
+git add plugin/hooks/notes.ts plugin/tests/notes.test.ts
 git commit -m "feat: build notes and the prune file from body runs"
 ```
 
@@ -276,6 +283,8 @@ export async function loadState($: EngineInterface): Promise<PruneState>
 export async function saveState($: EngineInterface, state: PruneState): Promise<void>
 /** The first free p<N>.md of the directory. */
 export async function nextFile($: EngineInterface, dir: string): Promise<{ file: string; name: string }>
+/** Sets the memory alone: for a count or an off switch that must hold when the disk fails. */
+export async function setMemory($: EngineInterface, state: PruneState): Promise<void>
 /** Clears the memory (a test's stand-in for a reload). */
 export function dropMemory(): void
 ```
@@ -284,11 +293,12 @@ Rules:
 
 - The session id must match `/^[A-Za-z0-9_-]{1,128}$/` (as `cache.ts` and 0.1.3 check it).
 - Memory: a `Map` from session id to state, a module variable.
-- `loadState`: a missing file, an unreadable file, bad JSON, or a value without an array `runs` reads as `{ runs: [], fails: 0 }`. A run that lacks a string `first`, `last` or `note` is dropped. `flag.keep` is kept only as a whole number from 0 to 10. A failed `pruneDir` also reads as the empty state, held in no memory.
+- `loadState`: a missing file, an unreadable file, bad JSON, or a value without an array `runs` reads as `{ runs: [], fails: 0 }`. A run that lacks a string `first`, `last` or `note` is dropped. `flag.keep` is kept only as a whole number from 0 to 10. A failed `pruneDir` also reads as the empty state, held in no memory. A state read from the file goes into the memory, and the memory answers from then on: a later process reads the file; 2 processes that run 1 session at the same time are not supported.
+- `setMemory`: the session's memory entry becomes `state`; no file is touched.
 - `saveState`: `mkdir -p -m 700 -- <root> <dir>` through `$.process.run` (as 0.1.3's `answerPrune` does), `$.fs.write` of `<dir>/.state.json.<uuid>.tmp`, then `mv -f --` over `<dir>/state.json`; a non-zero exit rejects and removes the temp file. The memory changes only after the move.
 - `nextFile`: 1 plus the highest `N` among the `p<N>.md` names of `$.fs.list(dir)`; a failed list counts as an empty directory.
 
-- [ ] **Step 1: Write the failing tests** in `plugin/tests/prunestate.test.ts`. Use `engine(on, ...)` of `plugin/tests/engine.ts`. Its `fs.read` answers `''` for every path but the config file and its `fs.exists` knows only the config file: extend both in `engine.ts` with the option `stateText?: string`, which is the content of any path that ends in `/state.json` (exists when set). Its `process.run` handler must also move a temp file for a path that ends in `/state.json` (as it does for the config file), into `api.files`.
+- [ ] **Step 1: Write the failing tests** in `plugin/tests/prunestate.test.ts`. Use `engine(on, ...)` of `plugin/tests/engine.ts`. Its `fs.read` answers `''` for every path but the config file and its `fs.exists` knows only the config file: extend both in `engine.ts` with the option `stateText?: string`: a path that ends in `/state.json` reads as `api.files.get(path) ?? o.stateText` and exists when that value is defined. Its `process.run` handler must also move a temp file for a path that ends in `/state.json` (as it does for the config file), into `api.files`.
 
 ```ts
 const DIR = '/h/.claude/contextmon/prune/ca-1'
@@ -368,6 +378,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
 /** /contextmon prune [n]: stores the flag; returns the command's text. */
 export async function requestPrune($: EngineInterface, keep: number): Promise<string>
 export function registerFetch(on: On): void
+/** Clears the noted subagent ids and the queue of `rewrite` (for tests). */
+export function resetFetch(): void
 ```
 
 - `EventName` gains `'prune-off'`.
@@ -384,19 +396,20 @@ Rules:
   5. `waiting` = the index of the first tool message now, or -1. `markAt = waiting - 1`.
   6. The jump, only when `state.flag` is set and the last message is a turn start (`turnsOf(messages, notes)` ends with a turn that starts at the last index): the candidate turns are all turns but the last, without the newest `flag.keep` of them; `runs` = `runsIn` over each candidate turn, in order.
      - `countMarks(body) >= 4`: no jump, the flag stays, event `prune-skip` with reason `marks`.
-     - no run: the flag is cleared and saved, event `prune-skip` with reason `nothing`.
+     - no run in a body of 1 turn (a side request, a subagent's first request): nothing happens and the flag stays.
+     - no run in a body of 2 or more turns: the flag is cleared and saved, event `prune-skip` with reason `nothing`.
      - else: `dir = await pruneDir($)`, `nextFile`, `plan = planJump(messages, runs, { file, name, sessionId, iso })` (`iso` from `$.clock.now()`), `$.fs.write(file, plan.fileText)`, then `saveState` with the plan's runs added after the stored ones, the flag cleared and `fails: 0`. Then the spans are replaced as in step 4. Event `prune` with `plan.tokens` and reason `manual`. A throw between `nextFile` and the end of `saveState`: `rm -f --` the file, a failure of kind `write`, and the body continues without the jump.
   7. The mark, when (a stored run was found in step 4, or step 6 jumped) and `markAt >= 0` and `countMarks(body) < 4` and `engineMark(body) !== undefined`: `setMark(messages, markAt, engineMark(body))`. `markAt` was taken before the jump; the jump changes no message before it.
   8. Nothing replaced and no mark set: return `undefined`. Else `{ body: JSON.stringify(body) }`, with `messages` replaced in the parsed object and every other key as parsed.
   9. One debug line through `logError`: `contextmon: prune fetch: messages=<count> stored=<found>/<stored> jump=<plan.calls or 0> waiting=<index or -> mark=<index or -> marks=<count before> chars=<in>/<out> ms=<own time>`.
-- A failure of kind `k` (`shape`, `write`, `error`): event `prune-skip` with that reason; `fails + 1` is saved (best effort); at 2, `off: k` is saved, event `prune-off` with the reason, and 1 toast `contextmon: the prune is off for this session: <k>.`. A rewrite that changed the body saves `fails: 0` when it was above 0. Any throw inside `rewrite` is a failure of kind `error` and returns `undefined`.
-- `handleFetch`: not a model request: `return next(e)`. `r = await rewrite($, body)`; `undefined`: `return next(e)`. Else `res = await next({ ...e, init: { ...e.init, body: r.body } })`; when `res.status` is 400, 413 or 422: `off: 'status <n>'` is saved, event `prune-off`, 1 toast; `res` is returned as it came. `next` is called exactly once on every path.
+- A failure of kind `k` (`shape`, `write`, `error`): event `prune-skip` with that reason; the state with `fails + 1`, and at 2 with `off: k`, goes to `setMemory` first and then to `saveState`, whose rejection is ignored; at 2 also event `prune-off` with the reason and 1 toast `contextmon: the prune is off for this session: <k>.`. A rewrite that changed the body saves `fails: 0` when it was above 0. Any throw inside `rewrite` is a failure of kind `error` and returns `undefined`.
+- `handleFetch`: not a model request: `return next(e)`. `r = await rewrite($, body)`; `undefined`: `return next(e)`. Else `res = await next({ ...e, init: { ...e.init, body: r.body } })`; when `res.status` is 400, 413 or 422: the state with `off: 'status <n>'` goes to `setMemory` and then to `saveState` in the same way, with event `prune-off` and the same toast with `status <n>` as its `<k>`; `res` is returned as it came. `next` is called exactly once on every path.
 - `requestPrune`: `state.off`: `FETCH_TEXT.off(state.off)`. Else saves the state with `flag: { keep }`; a rejected save: `FETCH_TEXT.write`; else `FETCH_TEXT.flagged(keep)`.
 - `registerFetch`: `on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next))` with no `.catch` handler (a hook that fails is skipped by the engine and the request goes on), and `on('tool.call', { tool: /(?:)/ }, (_$, e, next) => { if (e.agentId !== undefined) noteSubagentCall(e.tool_use_id); return next(e) })`.
 
 Live facts: `grep -n "tool_use_id: string" <types>/claude-code/index.d.ts` -> `BuiltinToolCallInputFallback` has `tool_use_id: string` ("The tool_use block's id: the same at every event of the call"); `grep -n "agentId" plugin/hooks/flow.ts` -> `e.agentId` is read on `tool.call` at line 220.
 
-- [ ] **Step 1: Write the failing tests** in `plugin/tests/fetchflow.test.ts`. Helpers: the message builders of Task 1's test; `MARK = { type: 'ephemeral', ttl: '1h' }`; `bodyOf(messages)` = `JSON.stringify({ model: 'm', system: [{ type: 'text', text: 's', cache_control: MARK }], messages: [...messages.slice(0, -1), withMark(messages.at(-1))] })` where `withMark` adds `cache_control: MARK` to the last block of the last message; `send($, messages)` calls `handleFetch($, { url: 'https://api.example/v1/messages?beta=true', init: { method: 'POST', headers: { a: 'b' }, body: bodyOf(messages) } }, { plugin: 'engine' }, next)` with a `next` that records its argument in `sent` and resolves `{ status: 200 }`; `send` also records the event object it built in `given`, so `expect(sent[i]).toBe(given[i])` proves an untouched request; `out()` parses the body of the last entry of `sent`; `strip(message)` returns the message without any `cache_control` key in its blocks. Every test starts with `mock.clock(on)`, `const b = engine(on)` and `dropMemory()`, and with empty `sent` and `given`.
+- [ ] **Step 1: Write the failing tests** in `plugin/tests/fetchflow.test.ts`. Helpers: the message builders of Task 1's test; `MARK = { type: 'ephemeral', ttl: '1h' }`; `bodyOf(messages)` = `JSON.stringify({ model: 'm', system: [{ type: 'text', text: 's', cache_control: MARK }], messages: [...messages.slice(0, -1), withMark(messages.at(-1))] })` where `withMark` adds `cache_control: MARK` to the last block of the last message; `send($, messages)` calls `handleFetch($, { url: 'https://api.example/v1/messages?beta=true', init: { method: 'POST', headers: { a: 'b' }, body: bodyOf(messages) } }, { plugin: 'engine' }, next)` with a `next` that records its argument in `sent` and resolves `{ status: 200 }`; `send` also records the event object it built in `given`, so `expect(sent[i]).toBe(given[i])` proves an untouched request; `out()` parses the body of the last entry of `sent`; `strip(message)` returns the message without any `cache_control` key in its blocks. Every test starts with `const clock = mock.clock(on)`, `const b = engine(on)`, `dropMemory()` and `resetFetch()`, and with empty `sent` and `given`. `rewrite` does not await `logEvent`, so a test awaits `clock.settle()` before it reads `b.events`.
 
 ```ts
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
@@ -463,6 +476,16 @@ test('a_subagent_body_passes_and_keeps_the_flag', async ($, on) => {
   expect(sent[0]).toBe(given[0])
   expect((await loadState($)).flag).toEqual({ keep: 0 })
 })
+test('a_single_prompt_body_keeps_the_flag_and_two_turns_without_tools_clear_it', async ($, on) => {
+  await requestPrune($, 0)
+  await send($, [u('title?')])
+  expect(sent[0]).toBe(given[0])
+  expect((await loadState($)).flag).toEqual({ keep: 0 })
+  await send($, [u('p1'), a('A1'), u('p2')])
+  await clock.settle()
+  expect((await loadState($)).flag).toBeUndefined()
+  expect(b.events).toEqual(['prune-skip'])
+})
 test('two_requests_at_once_make_one_jump', async ($, on) => {
   await requestPrune($, 0)
   await Promise.all([send($, [...T1, u('p2')]), send($, [...T1, u('p2')])])
@@ -502,7 +525,7 @@ git commit -m "feat: replace stored runs of tool messages in each model request"
 **Depends on:** Task 4
 
 **Files:**
-- Delete: `plugin/hooks/pruneflow.ts`, `plugin/hooks/precompact.sh`, `plugin/tests/pruneflow.test.ts`, `plugin/tests/precompact.test.sh`
+- Delete: `plugin/hooks/pruneflow.ts`, `plugin/hooks/prune.ts`, `plugin/hooks/precompact.sh`, `plugin/tests/pruneflow.test.ts`, `plugin/tests/prune.test.ts`, `plugin/tests/precompact.test.sh`
 - Modify: `plugin/hooks/flow.ts` (the import of `./pruneflow`, `armLine`, the `session.compact` hook), `plugin/hooks/command.ts` (`parseArgs`, `HELP_TEXT`, the `command.run` hook, the `argumentHint`), `plugin/hooks/hooks.json`, `tools/test.sh`, `plugin/.claude-plugin/plugin.json`, `README.md`
 - Test: `plugin/tests/command.test.ts` (`parseArgs` test, the 3 tests named `prune_*` and `a_rejected_compact_command_*`), `plugin/tests/engine.ts` (the options `commandFails`, `compactSkips` stay; nothing to change unless `tsc` names it)
 
@@ -528,7 +551,7 @@ Rules:
 - `hooks.json` becomes `{ "modules": ["./register.ts"] }` (the file ends with a line break).
 - `tools/test.sh`: remove the line that runs `precompact.test.sh`; raise `# Version:` to 3 and set `# Last Changed:` to the day of the change.
 - `plugin.json`: `"version": "0.1.4"`.
-- `README.md`: the command list line for `/contextmon prune [n]`; the section "Prune (experimental)" rewritten in 5 to 8 lines: what the next request does (finished turns, `n` newest finished turns stay whole, notes, the prune file, the transcript stays whole), that the model alone reads the pruned view, the seat sentence, and that an image in a removed result is not saved; "Files" gains `<claude config dir>/contextmon/prune/<session id>/state.json`; the events line: `prune-skip` reasons become `nothing`, `marks`, `shape`, `write`, `error`, and `prune-off` joins the event names with its reasons (`shape`, `write`, `error`, `status <n>`).
+- `README.md`: the command list line for `/contextmon prune [n]`; the section "Prune (experimental)" rewritten in 5 to 8 lines: what the next request does (finished turns, `n` newest finished turns stay whole, notes, the prune file, the transcript stays whole), that the model alone reads the pruned view, the seat sentence, and that an image in a removed result is not saved; "Files" gains `<claude config dir>/contextmon/prune/<session id>/state.json`; the events line: `prune-skip` reasons become `nothing`, `marks`, `shape`, `write`, `error`, and `prune-off` joins the event names with its reasons (`shape`, `write`, `error`, `status <n>`). The stable interface line names the events with a `reason`: `refused`, `compact-failed`, `prune` (`manual`), `prune-skip` and `prune-off`, and says in 1 sentence that 0.1.4 changes the reasons of `prune-skip`.
 
 - [ ] **Step 1: Change the tests first** in `plugin/tests/command.test.ts`:
 
@@ -546,10 +569,10 @@ test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
 })
 ```
 
-The 3 old prune tests of that file (lines 122 to 151) and the import of `PRUNE_TEXT` leave.
+The 3 old prune tests of that file (lines 122 to 151) and the import of `PRUNE_TEXT` leave. The new test uses the file's `bind($)` and `run` helpers as its other tests do.
 
 - [ ] **Step 2: Run the tests and see them fail** (`bash tools/test.sh`).
-- [ ] **Step 3: Make the changes** listed under "Rules" and delete the 4 files.
+- [ ] **Step 3: Make the changes** listed under "Rules" and delete the 6 files.
 - [ ] **Step 4: Run both checks**; every test passes; `grep -rn "contextmon-prune\|pruneflow\|precompact" plugin tools README.md` prints nothing.
 - [ ] **Step 5: Commit**
 
@@ -566,8 +589,10 @@ git commit -m "feat: the prune runs on the request route; the compaction route l
 - Create: `docs/superpowers/specs/2026-11-29-context-prune-request-route-measurements.md`
 - Modify: `docs/superpowers/specs/2026-11-29-context-prune-request-route-design.md` (the status line; each rule that a result changes)
 
-- [ ] **Step 1:** Load the branch's build where contextmon has a seat: a private mount namespace with a variant of the managed settings that seats this checkout (the operator's recipe, kept outside this repository), with `claude --debug-file`. No installed plugin and no settings file of the machine changes.
-- [ ] **Step 2:** Run P1 to P13 of the design's "Measure first" table, each in small headless sessions (`claude -p`, `claude -p --resume <id>`). The numbers come from the `contextmon: prune fetch:` debug lines and from the transcript's `message.usage`.
+- [ ] **Step 1:** Load the branch's build where contextmon has a seat: a private mount namespace with a variant of the managed settings that seats this checkout (the operator's recipe, kept outside this repository), with `claude --debug-file`. No installed plugin and no settings file of the machine changes. The session that owns the plan runs this task: it holds the recipe. P4 uses the same variant with the checkout enabled and no seat entry.
+- [ ] **Step 2:** Run P1 to P13 of the design's "Measure first" table, each in small headless sessions (`claude -p`, `claude -p --resume <id>`). The numbers come from the `contextmon: prune fetch:` debug lines and from the transcript's `message.usage`. P9: a session on a model with a 1M window that reads large files until the context passes 400,000 tokens; with no such model, report the largest body measured and its `ms`.
+
+Live facts: `claude -p --resume <id> "/contextmon prune"` -> the command ran in a headless session (0.1.3, M15 of `2026-11-28-context-prune-measurements.md`); `requestPrune` awaits the state write before it answers, so the flag is on disk when the process ends.
 - [ ] **Step 3:** Write each result into the measurements file: the question, the setup, the numbers, the rule's outcome.
 - [ ] **Step 4:** Apply each rule to the design. A rule that says "stop" or "return to the owner" ends the plan here, with the numbers.
 - [ ] **Step 5:** Decide with the owner: the second part (the automatic jumps and the settings, 0.2.0) is planned from the amended design.
