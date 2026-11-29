@@ -511,10 +511,10 @@ This task belongs to the session that runs the plan, not to a coder. It needs 2 
 - Create: `docs/superpowers/specs/2026-11-28-context-prune-measurements.md`
 - Modify: `docs/superpowers/specs/2026-11-28-context-prune-design.md` (the status line, the facts C1 to C13 that a result changes)
 
-- [ ] **Step 1: Measure G3 before the install (M5, second and third part).** A scratch plugin with only `hooks.json` (the `hooks` key of Task 4, no `modules`) and `precompact.sh`, loaded with `claude --debug --plugin-dir <scratch>` in a throwaway session whose contextmon is still 0.1.2. Type `/compact contextmon-prune`: expected, the stderr line and an unchanged conversation. Give the scratch plugin 1 module with 1 command that calls `$.command.run({ command: 'compact', args: 'contextmon-prune' })` from `$.clock.after(0, ...)`, and run it: expected, the same block. Replace the script by `exit 1` and repeat: record whether core compacts.
-- [ ] **Step 2: Ship as CLAUDE.md says:** PR, both checks, merge, tag `v0.1.3`. **Owner's yes 1:** push to the public copy.
-- [ ] **Step 3: Owner's yes 2:** update the installed plugin on a machine where contextmon is seated, by that machine's own route. Verify: `/contextmon x` answers the new help text. The seat itself is M1: the hook answers, or it does not.
-- [ ] **Step 4: Run the session script below** with `claude --debug` in a scratch folder, with the machine's usual MCP servers loaded. Take numbers from the transcript's `usage` rows, the debug log and `events.jsonl`.
+- [x] **Step 1: Measure G3 before the install (M5, second and third part).** A scratch plugin with only `hooks.json` (the `hooks` key of Task 4, no `modules`) and `precompact.sh`, loaded with `claude --debug --plugin-dir <scratch>` in a throwaway session whose contextmon is still 0.1.2. Type `/compact contextmon-prune`: expected, the stderr line and an unchanged conversation. Give the scratch plugin 1 module with 1 command that calls `$.command.run({ command: 'compact', args: 'contextmon-prune' })` from `$.clock.after(0, ...)`, and run it: expected, the same block. Replace the script by `exit 1` and repeat: record whether core compacts.
+- [x] **Step 2: Ship as CLAUDE.md says:** PR, both checks, merge, tag `v0.1.3`. **Owner's yes 1:** push to the public copy. (The owner said no on 2026-11-28: the build stays off the public copy.)
+- [x] **Step 3: Owner's yes 2:** update the installed plugin on a machine where contextmon is seated, by that machine's own route. Verify: `/contextmon x` answers the new help text. The seat itself is M1: the hook answers, or it does not.
+- [x] **Step 4: Run the session script below** with `claude --debug` in a scratch folder, with the machine's usual MCP servers loaded. Take numbers from the transcript's `usage` rows, the debug log and `events.jsonl`.
 
 ```text
 T1  prompt: read 3 large files and run 2 long commands, then answer in 1 line
@@ -546,5 +546,5 @@ T7  prompt: open 1 section of p1.md with the line range of a note        <- the 
 | M13 | `messages=` of the debug line, only if a session past 4,096 entries exists | else the size skip stays |
 | M14 | a scratch plugin that writes 1 debug line per `turn.start` and `turn.complete`, loaded with `--plugin-dir` | lines during P1, or none |
 
-- [ ] **Step 5: Write the measurements file:** 1 row per M with the value, the evidence line and the rule's outcome from the spec's "Measure first" table. Update the spec's status line. Commit, PR, merge.
+- [x] **Step 5: Write the measurements file:** 1 row per M with the value, the evidence line and the rule's outcome from the spec's "Measure first" table. Update the spec's status line. Commit, PR, merge.
 - [ ] **Step 6: Decide with the owner.** M2 cold: stop; examine the engine's rewind first, then a prune at cache expiry. M2 warm and M1 yes: write the plan for part 2.
