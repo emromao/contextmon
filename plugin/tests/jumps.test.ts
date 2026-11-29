@@ -52,6 +52,8 @@ test('J2 needs the gap and the setting, and no threshold', () => {
   expect(pick(messages)).toBe('under')
   expect(pick([...finished(sizedPair('a', 999)), u('next')], {}, true)).toBe('under')
   expect(pick([...messages, ...tail()], {}, true)).toBe('few')
+  // 6 tool messages: only the fresh-turn rule keeps the idle jump away.
+  expect(pick([...messages, ...pair('d'), ...tail()], {}, true)).toBe('under')
 })
 
 test('J2 comes before J1', () => {
