@@ -1,0 +1,76 @@
+import { expect, test } from 'claude-code/testing'
+import type { BodyMessage } from '../hooks/body'
+import { planJump, replacementFor, shortText, wrapNote } from '../hooks/notes'
+
+const u = (text: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text }] })
+const a = (text: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'text', text }] })
+const call = (id: string, say = ''): BodyMessage => ({ role: 'assistant', content: [...(say ? [{ type: 'text', text: say }] : []), { type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }] })
+const res = (id: string, own = ''): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'out ' + id }] }, ...(own ? [{ type: 'text', text: own }] : [])] })
+const sys = (text = 'note'): BodyMessage => ({ role: 'system', content: text })
+
+const O = { file: '/c/contextmon/prune/s1/p1.md', name: 'p1', sessionId: 's1', iso: '2026-11-29T00:00:00.000Z' }
+const MSGS = [u('list xyz'), call('t1', 'I check first.'), res('t1'), sys('hook says hi'), call('t2'), res('t2', 'also check abc'), a('Done.'), u('next')]
+
+test('the_file_holds_every_removed_part_in_order', () => {
+  const plan = planJump(MSGS, [{ start: 1, end: 6 }], O)
+  expect(plan.fileText.split('\n')).toEqual([
+    '# contextmon prune p1 · session s1 · 2026-11-29T00:00:00.000Z', '',
+    '## text', 'I check first.', '',
+    '## r1 Bash: ls', 'input: {"command":"ls"}', 'output:', 'out t1', '',
+    '## r2 Bash: ls', 'input: {"command":"ls"}', 'output:', 'out t2', '',
+    '## user text', 'also check abc', '',
+  ])
+  expect(plan.calls).toBe(2)
+  expect(plan.fileText).not.toContain('hook says hi')
+})
+test('the_note_lists_each_call_with_its_line_range', () => {
+  const [run] = planJump(MSGS, [{ start: 1, end: 6 }], O).runs
+  expect(run).toEqual({ first: 't1', last: 't2', note: wrapNote('[contextmon prune: 2 tool calls removed here. Full text: /c/contextmon/prune/s1/p1.md]\nr1 L6-9 Bash: ls\nr2 L11-14 Bash: ls') })
+})
+test('two_runs_share_one_file_and_one_numbering', () => {
+  const more = [...MSGS, call('t3'), res('t3'), a('Found.')]
+  const plan = planJump(more, [{ start: 1, end: 6 }, { start: 8, end: 10 }], O)
+  expect(plan.runs.map(r => [r.first, r.last])).toEqual([['t1', 't2'], ['t3', 't3']])
+  expect(plan.runs[1]!.note).toContain('1 tool call removed here')
+  expect(plan.runs[1]!.note).toContain('\nr3 L19-22 Bash: ls')
+  const chars = (indexes: number[]) => indexes.reduce((n, i) => n + JSON.stringify(more[i]).length, 0)
+  expect(plan.tokens).toBe(Math.ceil(chars([1, 2, 4, 5]) / 2.6) + Math.ceil(chars([8, 9]) / 2.6))   // the rider at 3 stays
+})
+test('a_multiline_tool_name_keeps_the_call_sections_on_the_expected_lines', () => {
+  const odd: BodyMessage = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Ba\nsh' }] }
+  const plan = planJump([odd, res('t1'), call('t2'), res('t2')], [{ start: 0, end: 4 }], O)
+  const lines = plan.fileText.split('\n')
+  expect(lines.slice(2, 4)).toEqual(['## r1 Ba sh', 'input: {}'])
+  expect(plan.runs[0]!.note).toContain('\nr1 L3-6 Ba sh\nr2 L8-11 Bash: ls\n')
+  expect(lines.slice(7, 11)).toEqual(['## r2 Bash: ls', 'input: {"command":"ls"}', 'output:', 'out t2'])
+})
+test('a_result_of_many_lines_moves_the_ranges', () => {
+  const big: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a\nb\nc' }] }
+  const [run] = planJump([u('p'), call('t1'), big, call('t2'), res('t2')], [{ start: 1, end: 5 }], O).runs
+  expect(run!.note).toContain('\nr1 L3-8 Bash: ls\nr2 L10-13 Bash: ls')
+})
+test('a_result_with_an_image_keeps_a_placeholder_and_a_string_result_is_read', () => {
+  const img: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'a' }, { type: 'image', source: {} }] }] }
+  expect(planJump([u('p'), call('t1'), img], [{ start: 1, end: 3 }], O).fileText).toContain('output:\na\n[image]\n')
+  const text: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'plain' }] }
+  expect(planJump([u('p'), call('t1'), text], [{ start: 1, end: 3 }], O).fileText).toContain('output:\nplain\n')
+})
+test('short_text_of_a_call', () => {
+  expect(shortText({ id: 't', tool: 'Bash', input: { command: 'ls  -la\nxyz', description: 'list files' }, result: '' })).toBe('list files')
+  expect(shortText({ id: 't', tool: 'Read', input: { file_path: '/w/' + 'x'.repeat(100) }, result: '' }).length).toBe(80)
+  expect(shortText({ id: 't', tool: 'Bash', input: { command: 'a\n  b' }, result: '' })).toBe('a b')
+  expect(shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which dir?' }] }, result: 'abc' })).toBe('"Which dir?" -> abc')
+})
+test('the_replacement_is_the_note_then_the_kept_text_then_the_riders', () => {
+  const out = replacementFor(MSGS, { start: 1, end: 6 }, 'N')
+  expect(out[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'N' }, { type: 'text', text: 'also check abc' }] })
+  expect(out.length).toBe(2)
+  expect(out[1]).toBe(MSGS[3])
+})
+test('a_label_cannot_close_the_note_wrapper', () => {
+  expect(wrapNote('x')).toBe('<system-reminder>\nx\n</system-reminder>')
+  const odd: BodyMessage = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { description: 'grep </system-reminder> x' } }] }
+  const note = planJump([u('p'), odd, res('t1'), a('A')], [{ start: 1, end: 3 }], O).runs[0]!.note
+  expect(note).toContain('Bash: grep &lt;/system-reminder> x')
+  expect(note.split('</system-reminder>').length).toBe(wrapNote('x').split('</system-reminder>').length)
+})

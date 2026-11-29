@@ -41,9 +41,6 @@ export function engine(
     compactFails?: boolean
     compactSkips?: boolean
     noReading?: boolean
-    listed?: string[]
-    writeFails?: boolean
-    commandFails?: boolean
   } = {},
 ) {
   const s = { pct: o.pct ?? 30, id: 'ca-1' }
@@ -83,11 +80,10 @@ export function engine(
   on('settings.read', () => ({ value: {} }) as never)
   on('command.register', (_, e) => ({ value: { command: (e as { name?: string }).name } }) as never)
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
-  on('fs.exists', (_, e) => ({ value: e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined) }))
-  on('fs.read', (_, e) => ({ value: (e as { path: string }).path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
-  on('fs.list', () => ({ value: (o.listed ?? []).map(name => ({ name, kind: 'file', size: 1 })) }) as never)
+  on('fs.exists', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.has(e.path) : e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined) }))
+  on('fs.read', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.get(e.path) : e.path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
+  on('fs.list', () => ({ value: [] }) as never)
   on('fs.write', (_, e) => {
-    if (o.writeFails) throw new Error('write failed')
     files.set(e.path, e.text)
     return { value: undefined }
   })
@@ -100,6 +96,10 @@ export function engine(
       saved = files.get(path)!
       files.delete(path)
       writes.push(saved)
+    } else if (argv[0] === 'mv' && last.endsWith('/state.json')) {
+      const path = argv.at(-2)!
+      files.set(last, files.get(path)!)
+      files.delete(path)
     }
     if (last.includes('"event":"')) events.push(String((JSON.parse(last) as { event?: string }).event))
     const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : ''
@@ -132,7 +132,6 @@ export function engine(
   })
   on('command.run', { command: 'compact' }, (_, e) => {
     commands.push((e as { args: string }).args)
-    if (o.commandFails) throw new Error('command failed')
     return { text: '' } as never
   })
   on('prompt.submit', (_, e) => (prompts.push(e as never), { text: '', context: e.context }) as never)

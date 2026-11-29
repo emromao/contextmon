@@ -1,0 +1,85 @@
+import { expect, test } from 'claude-code/testing'
+
+import { dropMemory, loadState, nextFile, pruneDir, saveState, setMemory, writeState } from '../hooks/prunestate'
+import { fake } from './fake'
+
+const DIR = '/h/.claude/contextmon/prune/ca-1'
+const RUN1 = { first: 't1', last: 't2', note: 'N1' }
+
+test('an_absent_state_file_reads_as_empty', async () => {
+  dropMemory()
+  expect(await loadState(fake().$)).toEqual({ runs: [], fails: 0 })
+})
+test('a_saved_state_is_written_whole_and_read_from_memory', async () => {
+  dropMemory()
+  const f = fake()
+  await saveState(f.$, { runs: [RUN1], fails: 0, flag: { keep: 1 } })
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 0, flag: { keep: 1 } })
+  expect(f.runs.some(argv => argv.join(' ') === 'mkdir -p -m 700 -- /h/.claude/contextmon/prune ' + DIR)).toBe(true)
+  expect([...f.files.keys()]).toEqual([DIR + '/state.json'])
+  f.files.clear()
+  expect((await loadState(f.$)).runs).toEqual([RUN1])
+})
+test('a_reload_reads_the_file_and_drops_bad_parts', async () => {
+  dropMemory()
+  const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [RUN1, { first: 1 }], fails: 1, flag: { keep: 99 }, stopped: 'write', off: 3 }) } })
+  expect(await loadState(f.$)).toEqual({ runs: [RUN1], fails: 1, stopped: 'write' })
+})
+test('the_inside_flag_is_read', async () => {
+  dropMemory()
+  expect((await loadState(fake({ files: { [DIR + '/state.json']: '{"runs":[],"fails":0,"flag":{"inside":true}}' } }).$)).flag).toEqual({ inside: true })
+})
+test('a_broken_state_file_turns_the_prune_off', async () => {
+  dropMemory()
+  expect(await loadState(fake({ files: { [DIR + '/state.json']: '{"runs":' } }).$)).toEqual({ runs: [], fails: 0, off: 'state' })
+})
+test('an_unreadable_state_file_turns_the_prune_off_and_a_failed_move_rejects', async () => {
+  dropMemory()
+  expect((await loadState(fake({ files: { [DIR + '/state.json']: '{"runs":[],"fails":0}' }, fails: ['read'] }).$)).off).toBe('state')
+  dropMemory()
+  const f = fake({ fails: ['mv'] })
+  await expect(saveState(f.$, { runs: [RUN1], fails: 0 })).rejects.toThrow()
+  expect([...f.files.keys()]).toEqual([])
+  await expect(nextFile(fake({ fails: ['list'] }).$, DIR)).rejects.toThrow()
+})
+test('a_failed_write_rejects_and_keeps_the_memory_and_set_memory_holds', async () => {
+  dropMemory()
+  const f = fake({ writeFails: true })
+  await expect(saveState(f.$, { runs: [RUN1], fails: 0 })).rejects.toThrow()
+  expect((await loadState(f.$)).runs).toEqual([])
+  await setMemory(f.$, { runs: [], fails: 2, stopped: 'write' })
+  expect(await loadState(f.$)).toEqual({ runs: [], fails: 2, stopped: 'write' })
+  await expect(saveState(f.$, { runs: [RUN1], fails: 0 })).rejects.toThrow()
+  expect(await loadState(f.$)).toEqual({ runs: [], fails: 2, stopped: 'write' })
+})
+test('an_unfit_session_id_is_refused', async () => {
+  dropMemory()
+  const f = fake({ id: 'a/b' })
+  await expect(pruneDir(f.$)).rejects.toThrow()
+  expect(await loadState(f.$)).toEqual({ runs: [], fails: 0 })
+})
+test('state_writes_land_in_call_order_and_write_state_leaves_the_memory', async () => {
+  dropMemory()
+  const f = fake()
+  const first = writeState(f.$, { runs: [], fails: 1 })
+  const second = saveState(f.$, { runs: [RUN1], fails: 0 })
+  await Promise.all([first, second])
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 0 })
+  const names = f.runs.map(argv => argv[0])
+  expect(names.indexOf('mv')).toBeLessThan(names.lastIndexOf('mkdir'))      // the second write starts after the first one ends
+  await writeState(f.$, { runs: [], fails: 2 })
+  expect((await loadState(f.$)).runs).toEqual([RUN1])                       // the memory still holds the saved state
+})
+test('two_saves_at_once_leave_the_file_and_the_memory_on_the_last_one', async () => {
+  dropMemory()
+  const f = fake()
+  const first = saveState(f.$, { runs: [], fails: 1 })
+  const second = saveState(f.$, { runs: [RUN1], fails: 2 })
+  await Promise.all([first, second])
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 2 })
+  expect(await loadState(f.$)).toEqual({ runs: [RUN1], fails: 2 })
+})
+test('the_file_number_follows_the_highest_one', async () => {
+  dropMemory()
+  expect(await nextFile(fake({ listed: ['p1.md', 'p7.md', 'state.json'] }).$, DIR)).toEqual({ file: DIR + '/p8.md', name: 'p8' })
+})

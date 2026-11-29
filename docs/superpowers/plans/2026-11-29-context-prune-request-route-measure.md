@@ -258,7 +258,7 @@ Rules:
 
 - `shortText`: as `prune.ts` does today (`input.description`, else the first string among `file_path`, `path`, `pattern`, `command`, `url`, `query`; white space collapsed; 80 characters), and for `AskUserQuestion` `"<first question>" -> <result>` cut to 200. No agent suffix.
 - `planJump`: the file text starts with `# contextmon prune <name> · session <sessionId> · <iso>` and an empty line. Then, for each run in order and each message of the run in order:
-  - an assistant message: each text block gives `## text`, its lines, an empty line; a `thinking` or `redacted_thinking` block gives nothing; each `tool_use` block gives a section `## r<N> <label>`, `input: <JSON of input>`, `output:`, the result's lines, an empty line. `N` counts from 1 through the whole file. The label is `<name>: <shortText>`, or `<name>` when the short text is empty.
+  - an assistant message: each text block gives `## text`, its lines, an empty line; a `thinking` or `redacted_thinking` block gives nothing; each `tool_use` block gives a section `## r<N> <label>`, `input: <JSON of input>`, `output:`, the result's lines, an empty line. `N` counts from 1 through the whole file. The label is `<name>: <shortText>`, or `<name>` when the short text is empty; white space in the name is collapsed as in the short text, so a label is 1 line. A call with no `input` writes `input: {}`.
   - the result of a call: the `tool_result` block with its id anywhere in the run; its text is the string content, or the text blocks of an array content joined with a line break, with `[<type>]` on a line of its own for each other block; an absent result is the empty string.
   - a user tool message: each text block gives `## user text`, its lines, an empty line (the text also stays in context).
   - a rider gives nothing: it stays in context.
@@ -361,13 +361,13 @@ export async function pruneDir($: EngineInterface): Promise<string>
 export async function loadState($: EngineInterface): Promise<PruneState>
 /** Writes the state file whole (temp file, then mv), after every earlier state write of this process; the memory is left alone; rejects when the write fails. */
 export async function writeState($: EngineInterface, state: PruneState): Promise<void>
-/** writeState, then the memory; rejects when the write fails. */
+/** The same queued write, then the memory inside the same queued step; rejects when the write fails. */
 export async function saveState($: EngineInterface, state: PruneState): Promise<void>
 /** Sets the memory alone: for a count or a switch that must hold when the disk fails. */
 export async function setMemory($: EngineInterface, state: PruneState): Promise<void>
 /** mkdir -p -m 700 of the prune root and the session's directory; resolves the directory; rejects on a non-zero exit. */
 export async function ensureDir($: EngineInterface): Promise<string>
-/** The first free p<N>.md of the directory. */
+/** The next p<N>.md of the directory: 1 plus the highest N. */
 export async function nextFile($: EngineInterface, dir: string): Promise<{ file: string; name: string }>
 /** Clears the memory (a test's stand-in for a reload). */
 export function dropMemory(): void
@@ -386,7 +386,7 @@ Rules for `prunestate.ts`:
 - `loadState`: a missing file reads as `{ runs: [], fails: 0 }`. A file that exists and cannot be read, holds bad JSON or holds no array `runs` reads as `{ runs: [], fails: 0, off: 'state' }`, so that no jump writes over it. A run that lacks a string `first`, `last` or `note` is dropped. `flag` is kept only as `{ keep: <whole number 0 to 10> }` or `{ inside: true }`; `stopped` and `off` only as strings; `fails` only as a whole number from 0 up, else 0. A failed `pruneDir` reads as the empty state, held in no memory. Every other result, the empty state of a missing file included, goes into the memory, and the memory answers from then on: a later process reads the file; 2 processes that run 1 session at the same time are not supported.
 - `ensureDir`: `mkdir -p -m 700 -- <root> <dir>` through `$.process.run` (`<root>` is `<claude config dir>/contextmon/prune`).
 - `writeState`: `ensureDir`, `$.fs.write` of `<dir>/.state.json.<uuid>.tmp`, then `mv -f -- <temp> <dir>/state.json`; a non-zero exit rejects and removes the temp file with `rm -f --`. Keys with an `undefined` value are not written. One write runs at a time, in call order (a module-level promise chain, as `tail` in `events.ts`), and a rejected write does not stop the next one.
-- `saveState`: `await writeState($, state)`, then the memory, so the memory changes only after the move.
+- `saveState`: the same queued write, and the memory is set inside that queued step, right after the move, so 2 saves at once leave the file and the memory on the last one.
 - `setMemory`: the session's memory entry becomes `state`; no file is touched.
 - `nextFile`: 1 plus the highest `N` among the `p<N>.md` names of `$.fs.list(dir)`; a failed list rejects (the caller made the directory first).
 
@@ -459,7 +459,7 @@ test('state_writes_land_in_call_order_and_write_state_leaves_the_memory', async 
   await writeState(f.$, { runs: [], fails: 2 })
   expect((await loadState(f.$)).runs).toEqual([RUN1])                       // the memory still holds the saved state
 })
-test('the_file_number_is_the_first_free_one', async () => {
+test('the_file_number_follows_the_highest_one', async () => {
   expect(await nextFile(fake({ listed: ['p1.md', 'p7.md', 'state.json'] }).$, DIR)).toEqual({ file: DIR + '/p8.md', name: 'p8' })
 })
 ```
@@ -907,7 +907,7 @@ git commit -m "feat: the prune runs on the request route; the compaction route l
 
 - [ ] **Step 1:** Load the branch's build where contextmon has a seat: a private mount namespace with a variant of the managed settings that seats this checkout (the operator's recipe, kept outside this repository), with `claude --debug-file` and `CONTEXTMON_PRUNE_SHAPE=1`. No installed plugin and no settings file of the machine changes. The session that owns the plan runs this task: it holds the recipe. P4 uses the same variant with the checkout enabled and no seat entry.
 - [ ] **Step 2:** Run P1 to P16 of the design's "Measure first" table in small headless sessions. A case that needs 2 or more requests of 1 process (every jump case of P1, P3 and P8, apart from the resume cases) runs as 1 process with stream-json input (`claude -p --input-format stream-json --output-format stream-json --verbose`, each prompt and each `/contextmon prune ...` command as 1 input line). `claude -p --resume <id>` is for the resume cases alone: a resumed process sends message 1 as a string, and its first request can be cold with no prune. Order: P2, P5 and P13 first (the shape lines alone answer them), then Step 2a, then the others. The numbers come from the `contextmon: prune fetch:` and `contextmon: prune shape:` debug lines and from the transcript's `message.usage`.
-  - P1: both triggers. For `inside`, the prompt asks for 8 or more tool calls in 1 turn, with thinking on; count the responses with thinking blocks before and after the jump (thinking can switch off with no error). Build each note shape of the design's P1 rule by hand when the first one is refused.
+  - P1: both triggers. For `inside`, the prompt asks for 8 or more tool calls in 1 turn, with thinking on; count the responses with thinking blocks before and after the jump (thinking can switch off with no error). Build each note shape of the design's P1 rule by hand when the first one is refused. Also read from `blocks=` and `marks=` how the engine sends a prompt (a string or blocks): with no array content at or before the first waiting run the mark has no place, and every jump stops with `marks`.
   - P2 and P5: with a subagent, a fork, a compaction and a title request in the session, read which shape lines show `main=1`, and compare `step=` with the count of `roles=`. For P5 also interrupt 1 main step, when a headless session can: the next main request must show `main=1`; a higher count means that the `finally` of the `turn.step` hook did not run, and the count then needs a reset at `turn.start`. For the summary of P5: 2 sessions with the same seeded facts in tool outputs, 1 of them pruned before `/compact`; count the seeded facts in each summary (read from the transcript).
   - P3: 3 runs for each case, in 1 process (stream-json input); the resume case runs beside a control resume with no flag, because a resumed request can be cold with no prune. Also: a first jump in a session whose first tool call is older than 1 hour, a jump with 1 kept turn over 3 or more turns, a jump 2 turns after an interrupted turn, a first jump whose first tool call follows message 1 directly (the mark on a `system` message that is not last), and a session whose first turn calls no tool. Also a change request with no answer, when a headless session can interrupt one: the next fetch line must still show `mark=` before the first note, and that request must read the prefix; else the test `a_jump_with_no_answer_keeps_its_mark_until_an_answer_under_400` is the only proof, and the result says so.
   - P6: after `claude -p --resume <id>`, the fetch line shows `stored=<n>/<n>` (every stored run found) and the state path holds the same session id; the control resume with no state shows if that first request is cold with no prune.
