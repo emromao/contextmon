@@ -48,4 +48,6 @@ test('only the newest assistant message with calls is judged', () => {
   ]
   expect(checkCalls(body, removed)).toEqual({ reads: ['Read'], reruns: [] })
   expect(checkCalls(body, removed)).toEqual(EMPTY)
+  // The older call was not judged: as the newest call, its id still reports the rerun.
+  expect(checkCalls([call('old', 'Bash', input)], removed)).toEqual({ reads: [], reruns: [{ tool: 'Bash', tokens: 7 }] })
 })

@@ -15,7 +15,7 @@ test('a_saved_state_is_written_whole_and_read_from_memory', async () => {
   const f = fake()
   const state = { runs: [RUN1], fails: 0, flag: { keep: 1 }, calls: { ab12cd34: 7 } }
   await saveState(f.$, state)
-  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [{ first: 't1', last: 't2', note: 'N1' }], fails: 0, flag: { keep: 1 }, calls: { ab12cd34: 7 } })
   expect(f.runs.some(argv => argv.join(' ') === 'mkdir -p -m 700 -- /h/.claude/contextmon/prune ' + DIR)).toBe(true)
   expect([...f.files.keys()]).toEqual([DIR + '/state.json'])
   f.files.clear()
