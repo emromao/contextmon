@@ -322,7 +322,9 @@ what was removed, or of what waited):
 
 `prune-read` and `prune-rerun` together give the rate at which a session needs
 removed output again. The only number so far is weak: in the replay, 33 of 184
-sessions with a full compaction later read their own transcript.
+sessions with a full compaction later read their own transcript. Both events
+count only a session that asks for removed output. A model that does not know
+what it lost asks for nothing and answers worse, so M15 measures the answers.
 
 ## Measure first
 
@@ -349,6 +351,7 @@ second part, planned after the rules below are applied.
 | M12 | After a prune and after a full compaction, does `$.session.messages()` still return removed messages? What does the read cost at 400,000 tokens? | Yes, or slow: the estimate becomes the growth of `$.session.usage()` since a stored baseline |
 | M13 | Is `e.messages` limited to 4,096 entries? | Yes: the size skip stays; no: remove it |
 | M14 | Does the `/compact` run raise `turn.start` or `turn.complete` for contextmon's own hooks? | Yes: guard them against the marker run |
+| M15 | After a prune, does the model still answer a question whose answer stands only in a removed tool output? 2 arms (prune, no prune), 3 runs for each question, 1 `ANSWER:` line compared as an exact string; count the runs that read the prune file. | The prune arm is more than 10 points under the no-prune arm (designer's call): the second part is not built; return to the operator with the numbers. The candidates then: "the newest turn stays", or the removed text that matches the next prompt is added to that prompt |
 
 ## Expected gain
 
