@@ -3,7 +3,9 @@
 Status: approved by the owner, 2026-11-29; amended the same day after P1 (the
 note's role, the mark on a string message: build 0.1.5). Measured the same day:
 `2026-11-29-context-prune-request-route-measurements.md`; this file holds the
-rules that the results changed. It replaces the second part
+rules that the results changed. Amended again the same day for the second part:
+the gate on the body, the first tool call that stays, the mark with
+`pruneEnabled`, the settings copy in memory, the read and rerun events. It replaces the second part
 (the automatic trigger) of `2026-11-28-context-prune-design.md` and proposes to
 remove the compaction route that build 0.1.3 uses. Built on Claude Code 2.1.332.
 The intent, the terms, the note and the prune file of that design stay, except
@@ -85,7 +87,9 @@ contextmon changes only what is sent.
 
 1. A model request never fails or is refused because of the prune. On any doubt
    the body goes out as the engine wrote it. A change request may wait for 2
-   file writes, and the first request of a process for 1 read of the state file;
+   file writes, and the first request of a process for 1 read of the state file
+   and 1 of the settings file (later requests use the copy in memory, read
+   again in the background when it is older than 30 s);
    no other request waits for the disk.
 2. A block before the prune point never changes again once it was sent.
 3. No jump without the cache mark of "The cache mark": without it the same
@@ -176,8 +180,8 @@ All appear in `/contextmon config`, the status line of `/contextmon`, the README
 table and the stable interface. Build 0.1.3 has no prune setting; the 2026-11-28
 design named a threshold of 20000, and the replay sets 10000.
 
-The idle gap follows the session's cache lifetime (5 minutes or 1 hour, which
-`cache.ts` reads); the value below is the 1-hour case.
+The idle gap follows the session's cache lifetime (5 minutes or 1 hour, read
+from the engine's own mark in the body: `ttl` "1h", else 5 minutes); the value below is the 1-hour case.
 
 Fixed values, the designer's call from the replay, not settings: the inside-turn
 jump keeps the newest 4 tool messages (K) and needs waiting output of 8 times
@@ -215,13 +219,18 @@ A new `http.fetch` hook. It returns `next(e)` untouched unless all of these hold
 2. `next.origin.plugin` is "engine", the method is `POST`, the URL path ends in
    `/v1/messages`, and the body is text that parses to an object with a
    `messages` array.
-3. For a jump: a step of the main loop is in flight (`turn.step` with no
-   `agentId`). P2 (measured): that signal alone is not enough: the request of a
-   subagent that runs beside a main step shows it too. A subagent's body differs
-   from the main loop's in the count of `system` blocks and of tools; the gate
-   on a body signal is the first task of the second part. Stored runs are
-   replaced in every body that holds them, a fork's too: a fork carries the main
-   conversation and reads the same cached prefix.
+3. For a jump, for the flag of `/contextmon prune` and for the mark of a session
+   with no stored run: a step of the main loop is in flight (`turn.step` with no
+   `agentId`), and the body is a main-loop body. P2 (measured): the step signal
+   alone is not enough, because the request of a subagent that runs beside a main
+   step shows it too. A main-loop body is one whose first `system` block holds
+   the engine's own request line with `cc_turn_index=` and without
+   `cc_is_subagent`, and that has no top-level `fallbacks` key (seen: a
+   subagent's line holds `cc_is_subagent` and no turn index; a compaction
+   request holds `fallbacks` and no turn index). A body with no such line never
+   jumps: the doubt rule of anti-goal 1. Stored runs are replaced in every body
+   that holds them, a fork's too: a fork carries the main conversation and reads
+   the same cached prefix.
 
 The first request of a session, side requests without tool messages and
 requests of other plugins pass rule 2 or 3 with nothing to replace.
@@ -283,6 +292,18 @@ Shape of a replacement:
 - The jump rules take the oldest runs first, so the message before a stored
   note is the same in the request of the jump and in every later request, and
   the note keeps its role.
+- **The first tool call of a body stays.** A run that starts at the first
+  assistant message of the body keeps that message whole and keeps the user
+  message of its results; the content of the first `tool_result` there becomes
+  the note, and the content of each other `tool_result` there becomes 1 fixed
+  line. No note message is added; the rest of the run leaves as above. Reason
+  (measured 2026-11-29, the follow-up probes of P3): when the first assistant
+  message of a body changes from a tool call to plain text, the API reads the
+  cache only through the `system` part and writes messages 0 and 1 again (about
+  20,500 tokens in the test sessions). The API docs do not name this case.
+- The first line of a note says that the calls ran and that their output was
+  read (2026-11-29: a session wrote that it had answered "without reading"
+  files whose calls a prune had removed).
 - A note message starts no turn. The hook knows the messages it put in, and the
   jump rules count turns as the engine sent them.
 - The note and the prune file are those of the 2026-11-28 design, built from the
@@ -331,7 +352,8 @@ ratio, when that turn holds 6 tool messages or more.
 ### The cache mark
 
 In every qualifying request that holds a waiting tool message and at least 1
-stored run, a jump or the flag of `/contextmon prune`, the hook sets 1 cache mark: on the last block of the
+stored run, a jump, the flag of `/contextmon prune`, or `pruneEnabled` on in a
+main-loop body, the hook sets 1 cache mark: on the last block of the
 message right before the first waiting tool message, as that message stood
 before the jump of this request. The mark is a copy of the engine's own mark
 object on the last message. A message whose content is a string that is not
@@ -344,9 +366,9 @@ the first request); P3 measures a mark on one that is not the last message.
 
 P3 (measured): with the mark a later jump, a jump inside a running turn and a
 first jump after a first turn with no tool call read through the mark. The
-first jump that removes the first tool call of the session reads only through
-the first user message and writes message 1 again, once for each session; the
-cause is open.
+first jump that removed every tool call of the first turn read only through the
+`system` part; the rule "The first tool call of a body stays" avoids that
+("Shape of a replacement").
 
 - Between jumps the first waiting tool message does not move, so the mark stays
   on 1 position and keeps that entry alive (R6).
@@ -363,8 +385,9 @@ cause is open.
 - The first jump of a conversation has no earlier mark. It is warm when the
   first changed block is inside the lookup range of the engine's last-message
   entry, and cold otherwise (1 rewrite of the part before it; P3 measures it).
-  The second part decides, from P3, if every session with `pruneEnabled` sets
-  the mark from its first tool message, so that the first jump is warm too.
+  Decided for the second part: with `pruneEnabled` on, a main-loop body sets
+  the mark from its first waiting tool message, also with no stored run. The
+  mark keeps that entry alive (R6), so a first jump late in a session is warm.
 - A body that already holds 4 marks gets none, and no jump.
 - A change request can leave with no answer: the API answers 429 or 529, the
   person interrupts, or the hook passes its time budget after the state was
@@ -424,8 +447,11 @@ jump removed):
 - `prune`, with `reason` `turn-end`, `idle`, `inside` or `manual`.
 - `prune-skip`, with `reason` `nothing`, `marks`, `write`, `shape` or `error`.
 - `prune-off`, with the reason; also when F3 stops new jumps.
-- `prune-read` and `prune-rerun`, as in the 2026-11-28 design: built in the
-  second part.
+- `prune-read` and `prune-rerun`, with the meaning of the 2026-11-28 design, read
+  from the body: the hook checks each new tool call of a main-loop body once (by
+  its id). `prune-read`: the call's input names a path under
+  `contextmon/prune/`. `prune-rerun`: the same tool and input as a removed call
+  (a set of hashes in memory, empty after a reload).
 
 ## Measure first
 
@@ -461,6 +487,10 @@ planned after these rules are applied. The results stand in
 - An image or document block in a removed tool result is not saved: the file
   holds text.
 - Thinking blocks of removed steps are not saved.
+- The first tool call of a body stays in context with its input; only its
+  result is replaced.
+- A body without the engine's request line (a route that does not send it)
+  never jumps.
 - A prune file is written in 1 piece, and the engine refuses a write over 4 MiB:
   a jump that large fails as a write failure. P9 notes the largest file.
 - Riders stay in context. P13 measures their share of the tokens; the second
@@ -502,8 +532,7 @@ the session.
   its condition and not under it; 1 jump in a request; the state file written
   before `next`; a failed write gives no jump; F2 and F3 turn the prune off;
   `/contextmon prune` jumps once; a reload reads the state.
-- `settings.test.ts`, `config.test.ts`, `command.test.ts`: the 3 new keys and the
-  new default.
+- `settings.test.ts`, `config.test.ts`, `command.test.ts`: the 5 new keys.
 - The tests of the removed compaction route leave with it.
 
 ## Left to the builder

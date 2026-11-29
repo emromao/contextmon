@@ -117,10 +117,10 @@ With 0.1.5:
 - A change request with no answer: the next request still carries the mark
   (`mark=1`) and the note, as the rule for an unsent jump says.
 - **The first jump that removes the first tool call of the session reads only
-  through the first user message** (32,042 tokens) and writes message 1 again
+  through the `system` part** (32,042 tokens) and writes messages 0 and 1 again
   (about 20,500 tokens), with the mark on message 1 and with the same bytes
   before the mark. It happened in every such jump but 1 (more than 15 sessions), on 4
-  models, with and without other plugins. The cost is 1 write of message 1 for each session.
+  models, with and without other plugins. The cost is 1 write of messages 0 and 1 for each session.
   It did not happen: inside a running turn (read 52,698), when the first turn of
   the session called no tool (read 55,013), and in the session with an
   interrupted turn (read 52,581).
@@ -130,7 +130,28 @@ With 0.1.5:
   read 52,582; removing only the last pair of turn 1 read through the mark
   (55,425). A reading, not verified: the cache key of message 1 depends on the
   kind of the assistant message that follows the `system` messages after it.
-  The cause is open.
+  See the follow-up probes below.
+- Follow-up probes (2026-11-29, 1 change request each; the `system` part is
+  31,982 tokens in these sessions):
+
+  | Turn 1 in the change request | read | written |
+  | --- | --- | --- |
+  | every tool pair removed, note added, the mark on message 0 (marked in every earlier request too) | 31,982 | 24,245 |
+  | every tool pair removed, no note, 1 `system` message before the answer | 31,982 | 21,875 |
+  | every tool pair removed, the note and the riders in 1 `system` message | 31,982 | 24,288 |
+  | the first pair left, the others removed, the mark before the second pair | 54,874 | 1,668 |
+  | the first call left, its result replaced by the note, the other pairs removed | 44,536 | 12,009 |
+
+  The break starts at message 0. It happens when the first assistant message of
+  the body changes from a tool call to plain text; the note, its role and the
+  count of `system` messages play no part. With the first call in place the
+  request reads through the mark. In the last row the first request of the
+  session had written 44,536 tokens (a slow start put 7,900 tokens after the
+  first tool result), and the change request read that whole entry. The API
+  docs name 4 causes for "messages cold, `system` warm": thinking settings,
+  effort, `tool_choice`, images. None changes in a jump. The reason inside the
+  API is not known. Rule outcome: the first tool call of a body stays (design,
+  "Shape of a replacement").
 
 ### P4: does a hook without a seat see the engine's requests?
 
@@ -331,4 +352,4 @@ and its own compaction check stayed at level `ok`.
 - A body over the window (P14): no model with a small window was at hand.
 - A live body of 400,000 tokens (P9).
 - A refused tool call with a comment (P16).
-- The cause of the cold first jump (P3).
+- The reason inside the API for the cold first jump (P3); its trigger is measured.
