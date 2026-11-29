@@ -4,7 +4,7 @@ import { expect, mock, test, type Engine } from 'claude-code/testing'
 import { HELP_TEXT, NO_REQUEST_TEXT, QUESTIONS, optionsFor, parseArgs, pruneAnswer, registerCommand, sessionText, statusText, valueFrom } from '../hooks/command'
 import { DEFAULTS } from '../hooks/config'
 import { FETCH_TEXT, resetFetch, rewrite } from '../hooks/fetchflow'
-import { dropMemory } from '../hooks/prunestate'
+import { dropMemory, pruneDir } from '../hooks/prunestate'
 import { engine } from './engine'
 import { fake, settle } from './fake'
 
@@ -192,6 +192,29 @@ test('off and a config answer make the next rewrite reread settings', async () =
   expect(await command(f.$, { args: 'config' })).toEqual({ text: 'the config dialog opens.' })
   await settle()
   await expectReread()
+})
+
+test('the status answer reads the stored runs and the request counts', async () => {
+  resetFetch()
+  dropMemory()
+  const f = fake()
+  f.files.set((await pruneDir(f.$)) + '/state.json', JSON.stringify({
+    runs: [{ first: 't1', last: 't2', note: 'N1' }], fails: 0,
+  }))
+  f.$.session.usage = async () => ({ context: { window: 100 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
+  let command!: ($: EngineInterface, e: { args: string }) => Promise<{ text: string }>
+  registerCommand(((event: string, _: unknown, hook: typeof command) => {
+    if (event === 'command.run') command = hook
+  }) as On)
+  const body = JSON.stringify({
+    model: 'm',
+    system: [{ type: 'text', text: 'x; cc_turn_origin=human;' }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'p' }] }],
+  })
+  await rewrite(f.$, body)
+  await rewrite(f.$, body)
+  const { text } = await command(f.$, { args: '' })
+  expect(text.endsWith(' This session: 1 runs replaced; 2 model requests seen; 2 main-loop bodies of 2 checked.')).toBe(true)
 })
 
 test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
