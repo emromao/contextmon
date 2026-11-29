@@ -366,6 +366,37 @@ and its own compaction check stayed at level `ok`.
   A reading: the comment is the content of that call's `tool_result`, so it would
   leave with its run and stand in the prune file.
 
+## The guard: an error answer from the hook (second part)
+
+Question: what does the engine do when the hook answers a model request itself,
+with an error, and never calls `next`? 4 headless sessions on 2.1.332, with a
+test hook beside contextmon. The test hook answered 1 marked main-loop request:
+with `{ value }` of status 400 and an API error body (2 sessions), or with
+`{ deny: reason }` (2 sessions). The marked request was the first of a turn (2
+sessions) or the request after a tool result inside a running turn (2 sessions).
+
+- Retries: 0. The test hook saw the marked request 1 time in each session; each
+  debug file holds 1 API error line and no retry line.
+- What the person sees: 1 answer line, `A mod's http.fetch hook stopped this
+  request: <the reason>`. The line is the same for both answers. The turn ends
+  there (headless: `terminal_reason` `api_error`, no tokens used).
+- The engine's class of the error is `hook_denied` for both. `{ deny }` reads
+  as status 403 with the type `permission_error`; `{ value }` keeps its own
+  status and type (400, `invalid_request_error`).
+- No compaction followed: no compact boundary in the 4 transcripts.
+- The session goes on: the next prompt was sent and answered. The body of that
+  request holds the stopped prompt and the new one in 1 user message (the same
+  message count as the stopped request). After a stop inside a turn it also
+  holds the tool result that the stopped request carried, and the model used
+  it. The engine's error line is not in the body.
+- The cache stays: the request after the stop read the whole earlier prefix
+  (read 55,522 / wrote 817 after a stop at a turn start; read 55,238 / wrote
+  256 after a stop inside a turn).
+- Rule outcome: the guard answers with `{ deny }`. It is the documented form
+  of a refusal, and the engine treats both forms alike.
+- Not measured: the interactive screen (the headless answer line is the
+  reading), and a stop of a subagent's or a compaction's request.
+
 ## Not measured
 
 - A fork (P2), a title request (none was sent in headless sessions).

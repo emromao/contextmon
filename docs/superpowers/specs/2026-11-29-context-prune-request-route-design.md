@@ -5,7 +5,9 @@ note's role, the mark on a string message: build 0.1.5). Measured the same day:
 `2026-11-29-context-prune-request-route-measurements.md`; this file holds the
 rules that the results changed. Amended again the same day for the second part:
 the gate on the body, the first tool call that stays, the mark with
-`pruneEnabled`, the settings copy in memory, the read and rerun events. It replaces the second part
+`pruneEnabled`, the settings copy in memory, the read and rerun events. Amended again the
+same day after the owner's ruling on a hard guard and 1 critic read: "Guard",
+"Forks", F1, F2, F4, the events and the limits. It replaces the second part
 (the automatic trigger) of `2026-11-28-context-prune-design.md` and proposes to
 remove the compaction route that build 0.1.3 uses. Built on Claude Code 2.1.332.
 The intent, the terms, the note and the prune file of that design stay, except
@@ -72,7 +74,8 @@ contextmon changes only what is sent.
 4. No text is lost: the transcript stays whole, each jump writes the removed
    text to 1 readable file, and the context keeps 1 line for each removed call.
 5. The same replacement in every later request, also after a reload and a resume.
-6. A failure sends the request unchanged.
+6. A failure sends the request unchanged in a session that holds no stored run.
+   In a pruned session a failure stops the request ("Guard").
 7. The owner's settings (see "Settings").
 
 ## Non-goals (this version)
@@ -85,8 +88,11 @@ contextmon changes only what is sent.
 
 ## Anti-goals
 
-1. A model request never fails or is refused because of the prune. On any doubt
-   the body goes out as the engine wrote it. A change request may wait for 2
+1. In a session that holds no stored run, a model request never fails or is
+   refused because of the prune: on any doubt the body goes out as the engine
+   wrote it. In a pruned session the rule turns round (the owner's ruling,
+   2026-11-29, "Guard"): the engine's full body never goes out, and the hook
+   refuses a request that it cannot prune. A change request may wait for 2
    file writes, and the first request of a process for 1 read of the state file
    and 1 of the settings file (later requests use the copy in memory, read
    again in the background when it is older than 30 s; a change through
@@ -99,7 +105,9 @@ contextmon changes only what is sent.
 4. The hook reads and writes the body only. It never changes the URL, the method
    or a header, and never logs content or a header value.
 5. With `pruneEnabled` off and no `/contextmon prune` in the session, every
-   request leaves byte for byte as today.
+   request leaves byte for byte as today. The 1 exception: a session that holds
+   whole a stored run of another session (a fork, its parent, a sibling) takes
+   that run ("Forks").
 6. A prompt or a final answer is never changed, moved or dropped.
 7. contextmon names no other plugin, host, user, forge or home path (CLAUDE.md).
 
@@ -118,7 +126,13 @@ R3. Measured from a seat in the `append` tier. The types say: "Where the
     (measured): a hook in the `user` tier gets no engine request; a plugin that
     managed settings enable and no tier list names loaded in tier `prepend` and
     saw every request.
-R4. "A hook that fails is skipped and the request goes on" (types).
+R4. "A hook that fails is skipped and the request goes on" (types). A
+    registration can carry 1 `.catch` handler. The engine asks it when the hook
+    throws, returns a wrong value or passes its time budget (10 s for a
+    dispatch; the handler has 1 s, and its own engine calls are free in it).
+    The handler gets `($, e, next)`, and `next.called` says if the hook already
+    called `next`. It answers `{ value }`, `{ deny }`, or nothing: then the hook
+    counts as absent (types).
 R5. Message 1 of a body (the second) can be a `system` role message of about 21,800
     tokens. The first process sends its content as an array of 1 block, a resumed
     process as a string; the text is the same. Positions are compared by text.
@@ -137,6 +151,12 @@ R9. A compaction replaces the conversation; the ids of the old tool calls are
 R10. Price scale of the replay: cache read 0.05x of the input price (0.025x on
     one model), 1-hour cache write 2x. 1 rewritten token costs as much as 40
     cached reads.
+R11. A hook can answer a model request itself, without `next`. `{ deny: reason }`
+    reads as status 403. Measured: the engine sends 0 retries, shows 1 answer
+    line (`A mod's http.fetch hook stopped this request: <reason>`), starts no
+    compaction, and sends the next prompt as usual, with the cache intact.
+R12. An engine request can carry its body as `{ base64 }` when the bytes are
+    not UTF-8 (types). When the engine sends one to `/v1/messages`: not measured.
 
 ## Approaches
 
@@ -216,8 +236,9 @@ rewrites the kept turn at 2x: that is the -15.8% row. The README says both.
 
 A new `http.fetch` hook. It returns `next(e)` untouched unless all of these hold:
 
-1. `pruneEnabled` is true, or the session holds a stored run or the flag of
-   `/contextmon prune`; and the prune is not turned off for this session.
+1. `pruneEnabled` is true, or the session holds a stored run, the tag of
+   "Guard" or the flag of `/contextmon prune`, or another session holds a tag
+   ("Forks"); and the prune is not turned off for this session.
 2. `next.origin.plugin` is "engine", the method is `POST`, the URL path ends in
    `/v1/messages`, and the body is text that parses to an object with a
    `messages` array.
@@ -265,6 +286,8 @@ back as 1 cold request (the designer's call).
   memory. A new process does not know it.
 - The flag of `/contextmon prune` is stored in the state file, so it reaches the
   next request also from another process.
+- The **tag** of a pruned session is 1 small file outside the prune directory:
+  "Guard".
 
 ### The rewrite, in every request that qualifies
 
@@ -449,20 +472,133 @@ functions that build notes and the prune file stay and take body messages.
 
 ### Failures
 
-F1. Everything before `next` runs in try/catch and ends in `next(e)` with the
-    engine's body. The hook has no `.catch` handler: a hook that still fails is
-    skipped by the engine and the request goes on (R4). Apart from the one
-    resend of F2, the hook calls `next` once.
-F2. After a response with status 400, 413 or 422 to a body the hook changed, the
+F1. In a session that holds no stored run and no tag, everything before `next`
+    runs in try/catch and ends in `next(e)` with the engine's body, and a hook
+    that still fails counts as absent: the request goes on (R4). In a pruned
+    session "Guard" answers in place of that. Apart from the one resend of F2,
+    the hook calls `next` once.
+F2. After a response with status 400, 413 or 422 to a changed body of a session
+    that holds no stored run (the hook set the cache mark and nothing else), the
     hook sends the engine's own body once. When that one passes, the prune is
-    off for the session, with 1 toast that names the status: the stored runs stay
-    on disk and are no longer applied. When it fails too, the prune stays on.
-    (P7: can the hook read the status and send a second time?)
+    off for the session (`status <n>`), with 1 toast that names the status.
+    When it fails too, the prune stays on. In a session that holds a stored
+    run there is no resend: the response goes back to the engine, and 1 toast
+    in the session names the status and `/contextmon prune release`. That holds
+    for the change request of the first jump too: its state is saved before it
+    leaves, so the session is pruned. The hook decides the resend in its queue,
+    with the state of that moment: when another request stored a run in
+    between, there is no resend and no `off`.
+    (P7 measured the read of the status and the second send.)
 F3. 2 failures in a row of another kind (parse, write, an error) stop new jumps
     for the session, with 1 toast. The stored runs are still replaced: without
     them the full conversation would come back as 1 cold request.
-F4. A prune that is turned off (F2) sends full bodies again: 1 cold request, no
-    loss of text. P14 measures the case where that body is over the window.
+F4. A pruned session that the person releases (`/contextmon prune release`)
+    sends full bodies again: 1 cold request, no loss of text. P14 measures the
+    case where that body is over the window.
+
+### Guard (the owner's ruling, 2026-11-29)
+
+The owner: "if we trim once, then the session can only continue using the
+trimmed session. if something happens with the trimmer, the session is blocked
+until fixed."
+
+- A session is **pruned** when its state holds a stored run and no `off`, or
+  when its tag stands. A session that the person released is not pruned.
+- **The rule.** In a pruned session the engine's own body goes to `next` only
+  when it holds no stored run whole: a subagent's request, a side request, each
+  body after a compaction. Every other body leaves with each stored run that it
+  holds whole replaced, or it does not leave.
+- **The answer.** A request that may not leave gets `{ deny: text }` (R11). The
+  text names contextmon, the cause in 1 or 2 words, that the request was not
+  sent, and `/contextmon prune release`. It holds no wording by which the
+  engine knows a full window. Each refusal writes 1 `prune-block` event.
+- **The causes.**
+
+  | Cause | When |
+  | --- | --- |
+  | `state lost` | the tag stands, and the state file holds no run (the file or its directory is gone) |
+  | `state unreadable` | the tag stands, and the state file cannot be read or parsed |
+  | `tags unreadable` | the state file holds no run or cannot be read, and the tags directory exists and cannot be listed |
+  | `shape` | the body is no text (R12); or it does not parse and its text holds the first or the last id of a stored run; or it holds both ids of a stored run and that run cannot be replaced (its messages form no run any more, or 2 stored runs overlap) |
+  | `error` | the hook failed before it called `next` (a throw, a wrong return value, the time budget), and the body is no text or its text holds the first or the last id of a stored run; or it failed after this request saved a jump |
+
+  With `state lost`, `state unreadable` and `tags unreadable` the hook cannot
+  tell which body is free, so every model request of the session is refused, a
+  subagent's too. `tags unreadable` can refuse a session that never pruned, on
+  a machine where another session did: the owner's ruling goes before
+  anti-goal 1 there, and the release opens the session.
+- **The tag.** 1 file, `<claude config dir>/contextmon/tags/<session id>.<tool
+  call id>`, with the id of the first tool call of a stored run: for the first
+  stored run of the session, and for each later run that a jump stores when the
+  body holds no earlier stored run (after a compaction). A jump writes the
+  state file first and the tag second, both before the changed body leaves. So
+  a tag stands only for a session that holds a stored run on disk. A tag that
+  cannot be written does not stop the jump: the state holds the run, and each
+  later request of a session with a stored run and no tag writes the tag again.
+  The hook lists the tags 1 time for a session in a process. A directory that
+  does not exist is an empty list. A listing that fails is not kept: that
+  request does not know the tag (`tags unreadable` when the state holds no
+  run), and the next request lists again. A tool call id fits a
+  tag when it is 20 to 128 letters, digits, `_` or `-`; another id is written
+  as `-` (the session is tagged, and no other session finds it).
+- **The `.catch` handler.** The registration carries one (R4). When the hook
+  already called `next`, the handler returns that result. Else, for a model
+  request, it reads the state and the tags itself and applies the rule: the
+  refusal with the cause `error`, or nothing, and then the request goes on as
+  in F1. So the guard holds at the first request of a process too.
+- **The way out.** `/contextmon prune release`, the 1 command that opens a
+  pruned session. It sets `off` to `released` for the session in memory, saves
+  it in the state file, removes the session's tags, writes 1 `prune-release`
+  event, and answers that the next request sends the full conversation as 1
+  cold request. A state file that is unreadable is not written over: there the
+  command removes the tags alone. When the save or the removal fails, or the
+  state file is unreadable, the release still holds for this process, and the
+  answer says that a new process can be pruned again. The command sends no model request, so it runs in a blocked
+  session. The prune stays off for that session. With no stored run and no tag
+  it answers that there is nothing to release.
+- **What stays.** `pruneEnabled` turned off, and F3: the stored runs stay
+  replaced.
+- **What the guard does not hold** (the first 3 said to the owner):
+  the plugin disabled, removed, without a seat, or failing while the engine
+  loads it; a stored run that the body holds only in part (a rewind into a
+  pruned range: the part before the rewind point leaves in full); a request on
+  another route (a token count carries the conversation and reads no answer);
+  a request for which the engine gives the hook no session id; 2 processes on
+  1 session id (each trusts its memory).
+
+### Forks (the owner's decision, 2026-11-29)
+
+A fork is a copy of a conversation under a new session id. The engine names no
+parent (types). Without a rule the fork would hold no stored run and send the
+full text. The rule: a session takes the stored runs of other sessions that its
+body holds whole. No id tells a fork from its parent or from a sibling, so the
+rule holds for each of them.
+
+- The check runs for a session that has no stored run, no `off` and no tag,
+  when the tags directory holds a tag of another session. It reads each body
+  that is not of the kind other, until one holds a tool call. The hook looks
+  for tags of other sessions that end in the id of one of that body's tool
+  calls. No such tag: the check is closed for that session in that process.
+- For each session found, the hook reads its state file from disk. A state
+  that is gone, unreadable or `off` gives nothing. Of the others it takes each
+  stored run that forms a run in this body (the same test as for an own run)
+  and that an assistant message follows (R7: the model read the results): the
+  same run from 2 sessions 1 time, in the order of the body, and no run that
+  overlaps one already taken. No run: the check is closed.
+- The session saves those runs as its own state, then writes its tag, both
+  before the body leaves, and writes 1 `prune-adopt` event; the rewrite goes
+  on. So the first request of a fork leaves pruned and reads the cached prefix
+  of its parent. The prune files stay where the other session wrote them; the
+  notes name them. The rerun table is not taken. A state that cannot be saved
+  means no adoption: the body leaves as the engine wrote it, and the next
+  request checks again.
+- Cost: until the check closes, each body of such a session is parsed 1 more
+  time (58 ms for 4.7 MB, P9). With no tag of another session, nothing is
+  parsed.
+- A parent that is resumed after its fork pruned, and a sibling, take those
+  runs the same way: 1 request that writes that part again. With
+  `pruneEnabled` off this is the 1 way a session changes without a command of
+  its own (anti-goal 5).
 
 ### Events
 
@@ -478,6 +614,11 @@ jump removed):
   `contextmon/prune/`. `prune-rerun`: the same tool and input as a removed call
   (the hash and the estimated tokens of each removed call stand in the state
   file; the event carries those tokens).
+- `prune-block`, with the cause of "Guard" as `reason`: 1 for each refused
+  request.
+- `prune-release`: the person released the session.
+- `prune-adopt`, with the count of runs as `reason`: the session took stored
+  runs of another session. All 3 carry `tokens` 0.
 
 ## Measure first
 
@@ -519,9 +660,9 @@ planned after these rules are applied. The results stand in
   its first-party route only (not behind another base URL, not with the
   attribution opt-out). On another route only `/contextmon prune` jumps.
 - With the prune on, the engine counts the pruned size while its stored
-  conversation grows. When the prune stops applying (a lost or unreadable state
-  file), the full conversation is sent again; over the window that request
-  fails. Not measured.
+  conversation grows. A lost or unreadable state file blocks the session
+  ("Guard"). After `/contextmon prune release` the full conversation is sent
+  again; over the window that request fails. Not measured.
 - A prune file is written in 1 piece, and the engine refuses a write over 4 MiB:
   a jump that large fails as a write failure. P9 notes the largest file.
 - Riders stay in context. P13 measures their share of the tokens; the second
@@ -529,15 +670,28 @@ planned after these rules are applied. The results stand in
 - A compaction after a prune makes its summary from the pruned view: a fact that
   stood only in a removed result is not in it (P5: 0 of 3 against 3 of 3 with
   no prune). The summary names the prune file.
-- Turning the prune off (F2, or a state with `off`) sends the full conversation
+- A release (`/contextmon prune release`) sends the full conversation
   again as 1 cold request (P14: 347,838 tokens written in the test session).
 - The note line of an agent call no longer carries the agent's id; the id is in
   the call's output in the prune file.
 - A person who exports or resumes a session gets the full text; only the model
   reads the pruned view.
 - A note can outlive its file (retention). The session then runs the tool again.
-- A session that changes its id (a fork) starts with no stored runs: the full
-  text is sent again and the next jump prunes it.
+- A fork takes the stored runs of its parent ("Forks"). It takes none when the
+  parent's tag or state file is gone, when the parent was released, or when the
+  first tool call id of the run fits no tag: the full text is then sent again
+  and the next jump prunes it.
+- What the guard does not hold: the list in "Guard".
+- A blocked session with the cause `state lost` or `state unreadable` refuses
+  the requests of its subagents too. What the engine shows for a refused
+  subagent or compaction request: not measured before Task 11.
+- A released session stays unpruned to its end.
+- A refused first jump (the API answers 400 to the first pruned body) leaves a
+  pruned session that the person must release: F2 sends no full body there.
+- A tag leaves only by a release. A person who deletes a prune directory
+  deletes the tags of that session with it (`tags/<session id>.*`); else a
+  resume of that session is blocked with `state lost` until its release.
+- A fork does not log `prune-rerun` for the calls of the runs it took.
 - The replay does not model answer quality, subagents, or a miss that a prune
   causes after the change request.
 - The saving sits in long sessions: 10% of the sessions hold 86% to 89% of it.
@@ -564,6 +718,14 @@ the session.
   before `next`; a failed write gives no jump; F2 and F3 turn the prune off;
   `/contextmon prune` jumps once; a reload reads the state.
 - `settings.test.ts`, `config.test.ts`, `command.test.ts`: the 5 new keys.
+- The guard: for each cause the hook answers `{ deny }`, `next` is not called
+  and 1 `prune-block` event is written; a body with no stored run passes as the
+  same object; a session with no stored run and no tag is never refused
+  (apart from `tags unreadable`) and keeps F1 and F2; a jump of another request
+  stops the resend of F2; a failure after a saved jump is refused; a state write that fails leaves no tag; no resend after a
+  refused body in a pruned session; the `.catch` handler, and that the
+  registration carries it; `/contextmon prune release` in each state; a fork
+  takes the runs, and a lost state of the other session gives nothing.
 - The tests of the removed compaction route leave with it.
 
 ## Left to the builder
