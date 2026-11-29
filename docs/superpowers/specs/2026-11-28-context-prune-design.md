@@ -1,7 +1,8 @@
 # Context prune: design
 
-Status: the operator approved the "Measure first" step on 2026-11-28; the rest
-waits for its results. Built on Claude Code 2.1.332. Two critics read the
+Status: the "Measure first" step ran on 2026-11-29 with build 0.1.3; its results
+are in `2026-11-28-context-prune-measurements.md`. The second part waits for the
+operator's decision. Built on Claude Code 2.1.332. Two critics read the
 first draft on 2026-11-28; their findings are folded in.
 
 ## Intent
@@ -87,7 +88,8 @@ C7. A hook has 10 s of its own time per dispatch; `$` calls and `next` do not
     count. Past it, or when it throws, its `.catch` handler is asked (1 s), else
     `next(e)` runs in its place (types). For this hook, `next(e)` is the full
     compaction of anti-goal 1.
-C8. A headless session refuses `$.session.compact`. `$.command.run` there: unknown.
+C8. A headless session refuses `$.session.compact`. `$.command.run` works there:
+    a headless `/contextmon prune` pruned (measured, M15).
 C9. Core compaction is cold for the conversation: after one, cache read fell from
     56,420 to 16,071 tokens and the next request wrote 32,592. The 16,071 is the
     system prompt and tools, which stayed cached.
@@ -99,14 +101,17 @@ C11. After any compaction, `$.session.usage().context` has no `tokens` and no
     `percent` until the next response (types). contextmon's `context()` reads
     that as 0%.
 C12. `$.session.messages()` returns the newest 4,096 entries (types). Whether
-    `e.messages` of the hook has the same limit: unknown.
+    `e.messages` of the hook has the same limit: unknown. It also returns the
+    messages a prune removed (measured, M12).
 C13. The reference says of a compaction that "the prefix starts over", and that
-    tools loaded on demand stay declared "until a compaction".
+    tools loaded on demand stay declared "until a compaction". After a
+    hook-answered compaction a tool loaded on demand was called again with no
+    reload (measured, M11).
 
-Not measured yet (the first task of the plan measures them, see "Measure first"):
-whether the kept prefix stays in the prompt cache after a hook-answered
-compaction; what the engine adds to the conversation after one; how the screen
-shows one.
+Measured on 2026-11-29 (the measurements file): the first hook-answered
+compaction of a session is cold for the messages, as C9, and the second read the
+kept prefix from the cache; the engine adds about 400 tokens net; the screen
+shows the `/compact` line and a "Compacted" line.
 
 ## Approaches
 
