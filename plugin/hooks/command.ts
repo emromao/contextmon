@@ -1,6 +1,6 @@
-// The /contextmon command: the status, on, off, and the 7 settings questions. The engine shows a command's
-// text and a transcript log line under the plugin's name, so these carry no name of their own; a toast and a
-// debug line do.
+// The /contextmon command: status, on, off, the 7 settings questions, prune [n], and prune inside.
+// The engine shows a command's text and a transcript log line under the plugin's name, so these carry
+// no name of their own; a toast and a debug line do.
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'

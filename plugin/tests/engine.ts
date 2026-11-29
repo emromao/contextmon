@@ -41,9 +41,6 @@ export function engine(
     compactFails?: boolean
     compactSkips?: boolean
     noReading?: boolean
-    listed?: string[]
-    writeFails?: boolean
-    commandFails?: boolean
   } = {},
 ) {
   const s = { pct: o.pct ?? 30, id: 'ca-1' }
@@ -85,9 +82,8 @@ export function engine(
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
   on('fs.exists', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.has(e.path) : e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined) }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.get(e.path) : e.path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
-  on('fs.list', () => ({ value: (o.listed ?? []).map(name => ({ name, kind: 'file', size: 1 })) }) as never)
+  on('fs.list', () => ({ value: [] }) as never)
   on('fs.write', (_, e) => {
-    if (o.writeFails) throw new Error('write failed')
     files.set(e.path, e.text)
     return { value: undefined }
   })
@@ -136,7 +132,6 @@ export function engine(
   })
   on('command.run', { command: 'compact' }, (_, e) => {
     commands.push((e as { args: string }).args)
-    if (o.commandFails) throw new Error('command failed')
     return { text: '' } as never
   })
   on('prompt.submit', (_, e) => (prompts.push(e as never), { text: '', context: e.context }) as never)

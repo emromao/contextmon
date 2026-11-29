@@ -68,11 +68,11 @@ function asState(v: unknown): AskState {
   return v === 'off' || isArmed(v) ? v : 'idle'
 }
 
-/** The context tokens and percent of the window, as the status line counts them; `known`: the usage has a reading. */
-async function context($: EngineInterface): Promise<{ tokens: number; pct: number; known: boolean }> {
+/** The context tokens and percent of the window, as the status line counts them. */
+async function context($: EngineInterface): Promise<{ tokens: number; pct: number }> {
   const c = (await $.session.usage()).context
   const tokens = c.tokens ?? 0
-  return { tokens, pct: c.percent ?? (c.window > 0 ? (100 * tokens) / c.window : 0), known: c.tokens !== undefined || c.percent !== undefined }
+  return { tokens, pct: c.percent ?? (c.window > 0 ? (100 * tokens) / c.window : 0) }
 }
 
 /** Rearms under the threshold or adds a reminder when the context has grown enough. */

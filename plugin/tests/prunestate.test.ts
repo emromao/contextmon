@@ -79,7 +79,7 @@ test('two_saves_at_once_leave_the_file_and_the_memory_on_the_last_one', async ()
   expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 2 })
   expect(await loadState(f.$)).toEqual({ runs: [RUN1], fails: 2 })
 })
-test('the_file_number_is_the_first_free_one', async () => {
+test('the_file_number_follows_the_highest_one', async () => {
   dropMemory()
   expect(await nextFile(fake({ listed: ['p1.md', 'p7.md', 'state.json'] }).$, DIR)).toEqual({ file: DIR + '/p8.md', name: 'p8' })
 })
