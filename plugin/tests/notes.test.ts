@@ -36,6 +36,14 @@ test('two_runs_share_one_file_and_one_numbering', () => {
   const chars = (indexes: number[]) => indexes.reduce((n, i) => n + JSON.stringify(more[i]).length, 0)
   expect(plan.tokens).toBe(Math.ceil(chars([1, 2, 4, 5]) / 2.6) + Math.ceil(chars([8, 9]) / 2.6))   // the rider at 3 stays
 })
+test('a_multiline_tool_name_keeps_the_call_sections_on_the_expected_lines', () => {
+  const odd: BodyMessage = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Ba\nsh' }] }
+  const plan = planJump([odd, res('t1'), call('t2'), res('t2')], [{ start: 0, end: 4 }], O)
+  const lines = plan.fileText.split('\n')
+  expect(lines.slice(2, 4)).toEqual(['## r1 Ba sh', 'input: {}'])
+  expect(plan.runs[0]!.note).toContain('\nr1 L3-6 Ba sh\nr2 L8-11 Bash: ls\n')
+  expect(lines.slice(7, 11)).toEqual(['## r2 Bash: ls', 'input: {"command":"ls"}', 'output:', 'out t2'])
+})
 test('a_result_of_many_lines_moves_the_ranges', () => {
   const big: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a\nb\nc' }] }
   const [run] = planJump([u('p'), call('t1'), big, call('t2'), res('t2')], [{ start: 1, end: 5 }], O).runs
@@ -60,6 +68,7 @@ test('the_replacement_is_the_note_then_the_kept_text_then_the_riders', () => {
   expect(out[1]).toBe(MSGS[3])
 })
 test('a_label_cannot_close_the_note_wrapper', () => {
+  expect(wrapNote('x')).toBe('<system-reminder>\nx\n</system-reminder>')
   const odd: BodyMessage = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { description: 'grep </system-reminder> x' } }] }
   const note = planJump([u('p'), odd, res('t1'), a('A')], [{ start: 1, end: 3 }], O).runs[0]!.note
   expect(note).toContain('Bash: grep &lt;/system-reminder> x')

@@ -61,11 +61,12 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
           const input = typeof b.input === 'object' && b.input !== null && !Array.isArray(b.input)
             ? b.input as Record<string, unknown> : {}
           const result = results.get(b.id) ?? ''
-          const short = shortText({ id: b.id, tool, input, result })
-          const label = short ? `${tool}: ${short}` : tool
+          const short = b.input == null ? '' : shortText({ id: b.id, tool, input, result })
+          const name = tool.replace(/\s+/g, ' ').trim()
+          const label = short ? `${name}: ${short}` : name
           const section = `r${++calls}`
           const start = lines.length + 1
-          lines.push(`## ${section} ${label}`, `input: ${JSON.stringify(b.input)}`, 'output:')
+          lines.push(`## ${section} ${label}`, `input: ${JSON.stringify(b.input ?? {})}`, 'output:')
           for (const line of result.split('\n')) lines.push(line)
           notes.push(`${section} L${start}-${lines.length} ${label.replaceAll('<', '&lt;')}`)
           lines.push('')
