@@ -403,12 +403,13 @@ planned after these rules are applied.
 | P6 | After a resume: the same session id, the state file read, every stored run found (R5), and is the first request cold with no prune? | A run not found: fix the matching before the second part. The request is warm: the resume clause leaves J2 |
 | P7 | Can the hook read the response status of a body it changed? What does the engine do after a 400? | Sets F2 |
 | P8 | Answers after a prune: a question whose answer stands only in a removed output; 2 arms (`/contextmon prune 0` or `1`, no prune), 3 runs each, 1 `ANSWER:` line compared as an exact string; count the reads of the prune file | The prune arm more than 10 points under the no-prune arm: return to the owner before the second part |
-| P9 | The hook's own time on a body of 400,000 tokens | Over 200 ms: say so and look for the cause before the second part |
+| P9 | The hook's own time on a body of 400,000 tokens, with the wait behind another request in the hook's queue (it counts against the hook's 10 s) | Over 200 ms: say so and look for the cause before the second part |
 | P10 | Do the engine's context reading and the compact suggestion follow the pruned size? | Feeds the README |
 | P11 | The estimate (characters / 2.6) against the real token growth | Off by more than 25%: change the divisor |
 | P12 | How many cache marks do bodies hold across models and request kinds? | 4 anywhere: report where; the "no jump" rule covers it |
 | P13 | Which roles and block types sit between and after the tool messages of real bodies (riders), with hooks of other plugins loaded and with none? | A kind that the rider rule misses: add it or keep it in context, and say which |
 | P14 | What happens when the prune turns off (F2) in a session whose full body is over the window? | Report to the owner, who decides if F2 may turn the prune off there |
+| P15 | After a prune that removes the result of a tool search, do the tools that it loaded stay callable? | No: a run that holds such a result is left out |
 
 ## Known limits
 

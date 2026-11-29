@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Use the project's plan runner (recommended) or implement this plan task-by-task yourself. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` and `/contextmon prune inside` as the only triggers, and measure P1 to P14 of the design with it.
+**Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` and `/contextmon prune inside` as the only triggers, and measure P1 to P15 of the design with it.
 
 **Architecture:** Pure functions read and rewrite the request body (`body.ts`) and build notes and the prune file (`notes.ts`). A small state module keeps the stored runs in memory and in a file (`prunestate.ts`). One hook module (`fetchflow.ts`) wires them: it replaces stored runs, makes at most 1 manual jump, sets 1 cache mark and passes the body on. The compaction route of 0.1.3 is removed.
 
@@ -22,7 +22,7 @@
 
 > **For agentic workers:** Use the project's plan runner (recommended) or implement this plan task-by-task yourself. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` and `/contextmon prune inside` as the only triggers, and measure P1 to P14 of the design with it.
+**Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` and `/contextmon prune inside` as the only triggers, and measure P1 to P15 of the design with it.
 
 **Architecture:** Pure functions read and rewrite the request body (`body.ts`) and build notes and the prune file (`notes.ts`). A small state module keeps the stored runs in memory and in a file (`prunestate.ts`). One hook module (`fetchflow.ts`) wires them: it replaces stored runs, makes at most 1 manual jump, sets 1 cache mark and passes the body on. The compaction route of 0.1.3 is removed.
 
@@ -40,7 +40,7 @@
 
 > **For agentic workers:** Use the project's plan runner (recommended) or implement this plan task-by-task yourself. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` and `/contextmon prune inside` as the only triggers, and measure P1 to P14 of the design with it.
+**Goal:** Build 0.1.4: an `http.fetch` hook that replaces stored runs of tool messages in each model request, with `/contextmon prune [n]` and `/contextmon prune inside` as the only triggers, and measure P1 to P15 of the design with it.
 
 **Architecture:** Pure functions read and rewrite the request body (`body.ts`) and build notes and the prune file (`notes.ts`). A small state module keeps the stored runs in memory and in a file (`prunestate.ts`). One hook module (`fetchflow.ts`) wires them: it replaces stored runs, makes at most 1 manual jump, sets 1 cache mark and passes the body on. The compaction route of 0.1.3 is removed.
 
@@ -783,7 +783,7 @@ git add -A plugin tools README.md
 git commit -m "feat: the prune runs on the request route; the compaction route leaves (0.1.4)"
 ```
 
-### Task 6: Measure P1 to P14 (the main session, no coder)
+### Task 6: Measure P1 to P15 (the main session, no coder)
 
 **Depends on:** Task 5
 
@@ -792,13 +792,14 @@ git commit -m "feat: the prune runs on the request route; the compaction route l
 - Modify: `docs/superpowers/specs/2026-11-29-context-prune-request-route-design.md` (the status line; each rule that a result changes)
 
 - [ ] **Step 1:** Load the branch's build where contextmon has a seat: a private mount namespace with a variant of the managed settings that seats this checkout (the operator's recipe, kept outside this repository), with `claude --debug-file` and `CONTEXTMON_PRUNE_SHAPE=1`. No installed plugin and no settings file of the machine changes. The session that owns the plan runs this task: it holds the recipe. P4 uses the same variant with the checkout enabled and no seat entry.
-- [ ] **Step 2:** Run P1 to P14 of the design's "Measure first" table, each in small headless sessions (`claude -p`, `claude -p --resume <id>`). The numbers come from the `contextmon: prune fetch:` and `contextmon: prune shape:` debug lines and from the transcript's `message.usage`.
+- [ ] **Step 2:** Run P1 to P15 of the design's "Measure first" table, each in small headless sessions (`claude -p`, `claude -p --resume <id>`). The numbers come from the `contextmon: prune fetch:` and `contextmon: prune shape:` debug lines and from the transcript's `message.usage`.
   - P1: both triggers. For `inside`, the prompt asks for 8 or more tool calls in 1 turn, with thinking on; check that the responses after the jump still hold thinking blocks.
   - P2 and P5: with a subagent, a fork, a compaction and a title request in the session, read which shape lines show `main=1`, and compare `step=` with the count of `roles=`.
   - P3: also a first jump in a session whose first tool call is older than 1 hour, and a jump with 1 kept turn over 3 or more turns.
   - P9: a session on a model with a 1M window that reads large files until the context passes 400,000 tokens; with no such model, report the largest body measured and its `ms`.
   - P13: the token share of riders in the shape lines, with other plugins loaded and with none.
   - P14: turn the prune off by hand (a state file with `off`) in a session whose full body is over the window.
+  - P15: a turn that loads a tool through the tool search and calls it; prune that turn; call the tool again in the next turn.
 
 Live facts: `claude -p --resume <id> "/contextmon prune"` -> the command ran in a headless session (0.1.3, M15 of `2026-11-28-context-prune-measurements.md`); `requestPrune` awaits the state write before it answers, so the flag is on disk when the process ends.
 
