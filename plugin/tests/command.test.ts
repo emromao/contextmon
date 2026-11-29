@@ -14,6 +14,7 @@ const run = ($: Engine, args = '') => $.command.run({ command: 'contextmon', arg
 test('parseArgs', () => {
   expect([' ', 'on', ' OFF ', 'config', 'x', 'on off', ' Prune ', 'prune 3', 'prune INSIDE', 'prune 11', 'prune x', 'prune 1 2'].map(parseArgs))
     .toEqual(['status', 'on', 'off', 'config', 'help', 'help', { prune: { keep: 0 } }, { prune: { keep: 3 } }, { prune: { inside: true } }, 'help', 'help', 'help'])
+  expect(parseArgs('prune release')).toBe('release')
 })
 test('prune questions follow the compact settings', () => {
   expect(QUESTIONS.map(q => q.key).slice(-5)).toEqual(['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn'])
@@ -89,6 +90,18 @@ test('on_clears_this_sessions_off_state', async ($, on) => {
   expect(b.marks.get('ca-1')).toBe('idle')
   expect(b.marks.get('ca-2')).toBe('off')
 })
+test('prune_release_answers_without_writing_a_setting', async ($, on) => {
+  resetFetch()
+  dropMemory()
+  const b = engine(on)
+  await bind($)
+  const state = '/h/.claude/contextmon/prune/ca-1/state.json'
+  b.files.set(state, JSON.stringify({ runs: [{ first: 't1', last: 't1', note: 'N' }], fails: 0 }))
+  expect(await run($, 'prune release')).toEqual({ text: FETCH_TEXT.released })
+  expect(JSON.parse(b.files.get(state)!).off).toBe('released')
+  expect(b.writes).toEqual([])
+})
+
 test('unknown_argument_prints_the_help', async ($, on) => {
   engine(on)
   await bind($)

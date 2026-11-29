@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 export type Fake = { $: EngineInterface; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
-export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean; fails?: ('read' | 'list' | 'mv')[]; listed?: string[]; env?: Record<string, string> }): Fake {
+export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'mv')[]; listed?: string[]; env?: Record<string, string> }): Fake {
   const files = new Map(Object.entries(o?.files ?? {}))
   const runs: string[][] = []
   const events: string[] = []
@@ -16,18 +16,18 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
     session: { id: async () => s.id },
     clock: { now: async () => clock.ms },
     fs: {
-      exists: async (path: string) => files.has(path),
+      exists: async (path: string) => files.has(path) || [...files.keys()].some(file => file.startsWith(path + '/')),
       read: async (path: string) => {
         const text = files.get(path)
         if (o?.fails?.includes('read') || text === undefined) throw new Error('read failed')
         return text
       },
       write: async (path: string, text: string) => {
-        if (o?.writeFails) throw new Error('write failed')
+        if (o?.writeFails === true || o?.writeFails === path) throw new Error('write failed')
         files.set(path, text)
       },
       list: async (dir: string) => {
-        if (o?.fails?.includes('list')) throw new Error('list failed')
+        if (o?.listFails === dir || o?.fails?.includes('list')) throw new Error('list failed')
         const prefix = dir.replace(/\/$/, '') + '/'
         const names = o?.listed ?? [...files.keys()].filter(path => path.startsWith(prefix))
           .map(path => path.slice(prefix.length)).filter(name => name && !name.includes('/'))
@@ -43,7 +43,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
           if (text !== undefined) files.set(argv[4]!, text)
           files.delete(argv[3]!)
         }
-        if (argv[0] === 'rm') files.delete(argv[3]!)
+        if (argv[0] === 'rm') for (const path of argv.slice(3)) files.delete(path)
         try {
           const row = JSON.parse(argv.at(-1)!) as Record<string, unknown> | null
           if (typeof row?.event === 'string') {

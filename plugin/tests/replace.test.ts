@@ -22,3 +22,10 @@ test('a stored run with no kept flag at the first assistant message takes the no
   expect([...notes.keys()]).toEqual([out[2]])
   expect(out[2]).toEqual({ role: 'system', content: [{ type: 'text', text: run.note }, { type: 'text', text: 'own' }] })
 })
+
+test('a_stored_run_that_forms_no_run_counts_as_missed', () => {
+  const malformed = messages.slice()
+  malformed[3] = { role: 'user', content: [{ type: 'unknown' }] }
+  expect(replaceStored(malformed, [run])).toMatchObject({ messages: malformed, missed: 1 })
+  expect(replaceStored(messages.slice(0, 5), [run]).missed).toBe(0)
+})

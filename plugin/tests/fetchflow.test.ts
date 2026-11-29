@@ -3,6 +3,7 @@ import { expect } from 'claude-code/testing'
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { FETCH_TEXT, requestPrune, resetFetch } from '../hooks/fetchflow'
+import { DENY } from '../hooks/guard'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
 import { fake, settle } from './fake'
 import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
@@ -73,10 +74,11 @@ fetchTest('later_requests_get_the_same_bytes_for_a_stored_run', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [...T1, u('p2')])
   const first = JSON.stringify(out().messages.slice(0, 5).map(strip))
-  dropMemory()                                 // a reload: the state comes from the file
+  dropMemory()                                 // a reload: the state and tag come from disk
+  resetFetch()
   await send(f, [...T1, u('p2'), call('t3'), res('t3')])
   expect(JSON.stringify(out().messages.slice(0, 5).map(strip))).toBe(first)
-  expect([...f.files.keys()].sort()).toEqual([P1, STATE])
+  expect([...f.files.keys()].sort()).toEqual([P1, STATE, '/h/.claude/contextmon/tags/ca-1.-'])
 })
 fetchTest('the_mark_sits_before_the_first_waiting_run', async f => {
   await requestPrune(f.$, { keep: 0 })
@@ -213,14 +215,13 @@ fetchTest('stored_runs_are_replaced_outside_a_main_step', async f => {
   await send(f, [...AFTER_ANSWER, u('p2'), call('t3'), res('t3')], { main: false })
   expect(out().messages[4].content[0].text).toContain('2 tool calls ran here, and the model read the output.')
 })
-fetchTest('a_stored_run_that_overlaps_another_is_replaced_once', async f => {
+fetchTest('a_stored_run_that_overlaps_another_blocks', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [...T1, u('p2')])
   const state = await loadState(f.$)
   await setMemory(f.$, { ...state, runs: [...state.runs, { first: 't2', last: 't2', note: 'X' }] })
-  await send(f, [...T1, u('p2')])
-  expect(out().messages.length).toBe(6)        // p1, call t1, kept result, rider, A1, p2
-  expect(JSON.stringify(out().messages)).not.toContain('"X"')
+  expect(await send(f, [...T1, u('p2')])).toEqual({ deny: DENY('shape') })
+  expect(sent.length).toBe(1)
 })
 fetchTest('a_late_hook_sends_nothing', async f => {
   await requestPrune(f.$, { keep: 0 })
@@ -228,7 +229,8 @@ fetchTest('a_late_hook_sends_nothing', async f => {
   try { await send(f, [...T1, u('p2')], { main: true, aborted: true }) } catch { thrown = true }
   expect(thrown).toBe(true)
   expect(sent.length).toBe(0)
-  dropMemory()                                 // with no state the body would pass through: a late hook sends nothing there too
+  dropMemory()                                 // without state or a tag a late hook still sends nothing
+  resetFetch()
   f.files.clear()
   thrown = false
   try { await send(f, [u('p')], { main: true, aborted: true }) } catch { thrown = true }
@@ -240,7 +242,7 @@ fetchTest('the_fault_switch_adds_marks_up_to_5_and_no_resend_returns_the_400', a
   answers.push(400)
   const res = await send(f, [...T1, u('p2')])
   expect(countMarks(out())).toBe(5)
-  expect(res.value.status).toBe(400)
+  expect('deny' in res ? undefined : res.value.status).toBe(400)
   expect(sent.length).toBe(1)
   expect(f.logs.filter(line => line === 'contextmon: prune status: 400 again=-')).toHaveLength(1)
   expect((await loadState(f.$)).off).toBeUndefined()
@@ -285,22 +287,27 @@ fetchTest('a_failed_state_move_removes_the_prune_file_and_sends_no_note', async 
   expect(f.files.has(P1)).toBe(false)
   expect(out().messages.map(strip)).toEqual(messages)
 }, { fails: ['mv'] })
-fetchTest('a_400_sends_the_engines_body_once_and_turns_the_prune_off', async f => {
+fetchTest('a_400_on_a_change_request_does_not_resend_or_turn_prune_off', async f => {
   await requestPrune(f.$, { keep: 0 })
   answers.push(400, 200)
   const res = await send(f, [...T1, u('p2')])
-  expect(res.value!.status).toBe(200)
-  expect(sent.length).toBe(2)
-  expect(sent[1]).toBe(given[0])
-  expect((await loadState(f.$)).off).toBe('status 400')
+  expect('deny' in res ? undefined : res.value.status).toBe(400)
+  expect(sent.length).toBe(1)
+  expect((await loadState(f.$)).off).toBeUndefined()
   expect(f.toasts.length).toBe(1)
-  await send(f, [...T1, u('p2')])
-  expect(sent[2]).toBe(given[1])              // off: nothing is replaced
+  const again = await send(f, [...T1, u('p2')])
+  expect('deny' in again ? undefined : again.value.status).toBe(200)
+  expect(sent.length).toBe(2)
+  expect(sent[1]).not.toBe(given[1])
 })
-fetchTest('a_400_for_both_bodies_keeps_the_prune_on', async f => {
+fetchTest('a_second_400_still_does_not_resend_or_turn_prune_off', async f => {
   await requestPrune(f.$, { keep: 0 })
   answers.push(400, 400)
-  expect((await send(f, [...T1, u('p2')])).value!.status).toBe(400)
+  for (let i = 0; i < 2; i++) {
+    const res = await send(f, [...T1, u('p2')])
+    expect('deny' in res ? undefined : res.value.status).toBe(400)
+    expect(sent.length).toBe(i + 1)
+  }
   expect((await loadState(f.$)).off).toBeUndefined()
 })
 fetchTest('bad_json_is_a_shape_failure_and_the_request_goes_on', async f => {

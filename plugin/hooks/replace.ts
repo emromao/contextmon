@@ -1,4 +1,4 @@
-import { findRun, type BodyMessage, type Span } from './body'
+import { findRun, toolIds, type BodyMessage, type Span } from './body'
 import { replacementFor } from './notes'
 import type { StoredRun } from './prunestate'
 
@@ -21,9 +21,15 @@ export function replace(messages: BodyMessage[], replacements: Replacement[]) {
 
 export function replaceStored(messages: BodyMessage[], runs: StoredRun[]) {
   const found: Replacement[] = []
+  let ids: Set<string> | undefined
+  let missed = 0
   for (const run of runs) {
     const span = findRun(messages, run.first, run.last)
     if (span && !found.some(r => r.span.start < span.end && span.start < r.span.end)) found.push({ span, run })
+    else {
+      ids ??= new Set(toolIds(messages))
+      if (ids.has(run.first) && ids.has(run.last)) missed++
+    }
   }
-  return replace(messages, found)
+  return { ...replace(messages, found), missed }
 }

@@ -31,6 +31,15 @@ export function blocksOf(m: BodyMessage): Block[] {
   return typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content
 }
 
+export function toolIds(messages: BodyMessage[]): string[] {
+  const ids: string[] = []
+  for (const { content } of messages) {
+    if (!Array.isArray(content)) continue
+    for (const block of content) if (block?.type === 'tool_use' && typeof block.id === 'string') ids.push(block.id)
+  }
+  return ids
+}
+
 export function isToolMessage(m: BodyMessage): boolean {
   const type = m.role === 'assistant' ? 'tool_use' : m.role === 'user' ? 'tool_result' : undefined
   return type !== undefined && blocksOf(m).some(b => b?.type === type)

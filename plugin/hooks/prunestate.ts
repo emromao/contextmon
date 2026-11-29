@@ -11,10 +11,14 @@ export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stoppe
 const memory = new Map<string, PruneState>()
 let tail: Promise<void> = Promise.resolve()
 
-async function sessionId($: EngineInterface): Promise<string> {
+export async function sessionId($: EngineInterface): Promise<string> {
   const id = await $.session.id()
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('contextmon: invalid session id')
   return id
+}
+
+export async function tagsDir($: EngineInterface): Promise<string> {
+  return (await claudeDir($)) + '/contextmon/tags'
 }
 
 async function pruneRoot($: EngineInterface): Promise<string> {

@@ -1,4 +1,4 @@
-// The /contextmon command: status, on, off, the 12 settings questions, prune [n], and prune inside.
+// The /contextmon command: status, on, off, the 12 settings questions, prune [n], prune inside, and prune release.
 // The engine shows a command's text and a transcript log line under the plugin's name, so these carry
 // no name of their own; a toast and a debug line do.
 import type { EngineInterface, On } from 'claude-code'
@@ -6,16 +6,17 @@ import type { EngineInterface, On } from 'claude-code'
 import { sessionTtl } from './cache'
 import { type Config, checked, DEFAULTS, readConfig, writeKey } from './config'
 import { logError } from './events'
-import { dropSettings, requestPrune, requestsSeen } from './fetchflow'
+import { dropSettings, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { loadState, type Flag, type PruneState } from './prunestate'
 import type { Ttl } from './rules'
 
-export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon config, /contextmon prune [turns to keep] or /contextmon prune inside.'
+export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon config, /contextmon prune [turns to keep], /contextmon prune inside or /contextmon prune release.'
 
-export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'help' | { prune: Flag } {
+export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'help' | 'release' | { prune: Flag } {
   const arg = args.trim().toLowerCase()
   if (arg === '') return 'status'
   if (arg === 'prune') return { prune: { keep: 0 } }
+  if (arg === 'prune release') return 'release'
   if (arg === 'prune inside') return { prune: { inside: true } }
   if (/^prune (?:\d|10)$/.test(arg)) return { prune: { keep: Number(arg.slice(6)) } }
   return arg === 'on' || arg === 'off' || arg === 'config' ? arg : 'help'
@@ -123,7 +124,7 @@ async function configure($: EngineInterface): Promise<void> {
 export function registerCommand(on: On): void {
   on('session.start', async ($, e, next) => {
     try {
-      await $.command.register({ name: 'contextmon', description: 'Compact suggestion (status, on, off, config) and prune', argumentHint: '[on|off|config|prune [n|inside]]' })
+      await $.command.register({ name: 'contextmon', description: 'Compact suggestion (status, on, off, config) and prune', argumentHint: '[on|off|config|prune [n|inside|release]]' })
     } catch (err) {
       logError($, `contextmon: could not register the command: ${message(err)}`)
     }
@@ -141,6 +142,7 @@ export function registerCommand(on: On): void {
       })
       return { text: 'the config dialog opens.' }
     }
+    if (action === 'release') return { text: await requestRelease($) }
     try {
       await writeKey($, 'enabled', action === 'on')
       dropSettings()
