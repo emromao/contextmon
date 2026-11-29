@@ -361,7 +361,7 @@ export async function pruneDir($: EngineInterface): Promise<string>
 export async function loadState($: EngineInterface): Promise<PruneState>
 /** Writes the state file whole (temp file, then mv), after every earlier state write of this process; the memory is left alone; rejects when the write fails. */
 export async function writeState($: EngineInterface, state: PruneState): Promise<void>
-/** writeState, then the memory; rejects when the write fails. */
+/** The same queued write, then the memory inside the same queued step; rejects when the write fails. */
 export async function saveState($: EngineInterface, state: PruneState): Promise<void>
 /** Sets the memory alone: for a count or a switch that must hold when the disk fails. */
 export async function setMemory($: EngineInterface, state: PruneState): Promise<void>
@@ -386,7 +386,7 @@ Rules for `prunestate.ts`:
 - `loadState`: a missing file reads as `{ runs: [], fails: 0 }`. A file that exists and cannot be read, holds bad JSON or holds no array `runs` reads as `{ runs: [], fails: 0, off: 'state' }`, so that no jump writes over it. A run that lacks a string `first`, `last` or `note` is dropped. `flag` is kept only as `{ keep: <whole number 0 to 10> }` or `{ inside: true }`; `stopped` and `off` only as strings; `fails` only as a whole number from 0 up, else 0. A failed `pruneDir` reads as the empty state, held in no memory. Every other result, the empty state of a missing file included, goes into the memory, and the memory answers from then on: a later process reads the file; 2 processes that run 1 session at the same time are not supported.
 - `ensureDir`: `mkdir -p -m 700 -- <root> <dir>` through `$.process.run` (`<root>` is `<claude config dir>/contextmon/prune`).
 - `writeState`: `ensureDir`, `$.fs.write` of `<dir>/.state.json.<uuid>.tmp`, then `mv -f -- <temp> <dir>/state.json`; a non-zero exit rejects and removes the temp file with `rm -f --`. Keys with an `undefined` value are not written. One write runs at a time, in call order (a module-level promise chain, as `tail` in `events.ts`), and a rejected write does not stop the next one.
-- `saveState`: `await writeState($, state)`, then the memory, so the memory changes only after the move.
+- `saveState`: the same queued write, and the memory is set inside that queued step, right after the move, so 2 saves at once leave the file and the memory on the last one.
 - `setMemory`: the session's memory entry becomes `state`; no file is touched.
 - `nextFile`: 1 plus the highest `N` among the `p<N>.md` names of `$.fs.list(dir)`; a failed list rejects (the caller made the directory first).
 
