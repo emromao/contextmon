@@ -62,10 +62,18 @@ test('short_text_of_a_call', () => {
   expect(shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which dir?' }] }, result: 'abc' })).toBe('"Which dir?" -> abc')
 })
 test('the_replacement_is_the_note_then_the_kept_text_then_the_riders', () => {
-  const out = replacementFor(MSGS, { start: 1, end: 6 }, 'N')
+  const out = replacementFor(MSGS, { start: 1, end: 6 }, 'N', 'user')
   expect(out[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'N' }, { type: 'text', text: 'also check abc' }] })
   expect(out.length).toBe(2)
   expect(out[1]).toBe(MSGS[3])
+})
+test('a_system_note_holds_the_kept_text_and_the_user_rider_text', () => {
+  const r1 = '<system-reminder>\nR1\n</system-reminder>'
+  const messages = [u('p'), sys('S0'), call('t1'), res('t1', 'kept'), u(r1), sys('S1'), a('done')]
+  expect(replacementFor(messages, { start: 2, end: 6 }, 'NOTE', 'system')).toEqual([
+    { role: 'system', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] },
+    { role: 'system', content: 'S1' },
+  ])
 })
 test('a_label_cannot_close_the_note_wrapper', () => {
   expect(wrapNote('x')).toBe('<system-reminder>\nx\n</system-reminder>')

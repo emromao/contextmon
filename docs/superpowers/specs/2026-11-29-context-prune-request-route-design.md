@@ -1,6 +1,7 @@
 # Context prune on the request route: design
 
-Status: draft for the owner's approval, 2026-11-29. It replaces the second part
+Status: approved by the owner, 2026-11-29; amended the same day after P1 (the
+note's role, the mark on a string message: build 0.1.5). It replaces the second part
 (the automatic trigger) of `2026-11-28-context-prune-design.md` and proposes to
 remove the compaction route that build 0.1.3 uses. Built on Claude Code 2.1.332.
 The intent, the terms, the note and the prune file of that design stay, except
@@ -45,7 +46,8 @@ contextmon changes only what is sent.
   message, or a user message whose blocks are all `<system-reminder>` text.
 - **Run**: a longest sequence of tool messages and the riders between and right
   after them. It starts at an assistant message with a tool call. A prune removes
-  the tool messages of a run; its riders stay in context, after the note.
+  the tool messages of a run; its `system` riders stay in context, after the note,
+  and the text of a reminder-only user message joins the note message.
 - **Prune point**: 1 position in the conversation. Every run before it that a
   jump took is replaced by notes; it only moves forward. A run of a turn with
   no final answer stays where it is and does not hold the cache mark.
@@ -258,12 +260,22 @@ Shape of a replacement:
   call and its result.
 - The run's tool messages leave the body whole: tool calls, tool results, the
   model's text between steps and the thinking blocks of those messages. Its
-  riders stay, in their order, right after the note message: a rider can carry
-  a prompt that a person sent into a running turn.
-- In their place stands 1 `user` message with 1 text block, the note. The text of
-  a person inside a removed user message follows as further text blocks of that
-  message, so it can move to the end of its run, as in the 2026-11-28 design.
-  (P1 confirms the shape or picks another.)
+  `system` riders stay, in their order, right after the note message: a rider can
+  carry a prompt that a person sent into a running turn.
+- In their place stands 1 note message with 1 text block, the note. The note is a
+  `system` message when the message that stands directly before it in the sent
+  body is a `system` message, else a `user` message. P1 (measured 2026-11-29): the
+  API refuses a `user` message directly after a `system` message ("role 'system'
+  must precede an 'assistant' message or end the array"), the engine puts 1
+  `system` message before each assistant step, and the API accepts several
+  `system` messages in a row. The text of a person inside a removed user message
+  follows as further text blocks of the note message, so it can move to the end
+  of its run, as in the 2026-11-28 design. The text of a reminder-only user
+  message of the run follows the same way: as a message of its own it could
+  stand after a `system` message.
+- The jump rules take the oldest runs first, so the message before a stored
+  note is the same in the request of the jump and in every later request, and
+  the note keeps its role.
 - A note message starts no turn. The hook knows the messages it put in, and the
   jump rules count turns as the engine sent them.
 - The note and the prune file are those of the 2026-11-28 design, built from the
@@ -317,8 +329,11 @@ In every qualifying request that holds a waiting tool message and at least 1
 stored run, a jump or the flag of `/contextmon prune`, the hook sets 1 cache mark: on the last block of the
 message right before the first waiting tool message, as that message stood
 before the jump of this request. The mark is a copy of the engine's own mark
-object on the last message. A message whose content is a string is never
-changed (R5): the mark then goes on the nearest earlier message with blocks. A
+object on the last message. A message whose content is a string that is not
+empty takes the mark as 1 text block: the engine sends message 1 in both forms
+(R5) and the cache reads through it (P1, measured 2026-11-29: 52,582 of 56,024
+tokens read). An empty string is never changed: the mark then goes on the
+nearest earlier message that can hold it. A
 `system` role message with blocks can carry the mark (the engine marks one in
 the first request); P3 measures a mark on one that is not the last message.
 
@@ -479,4 +494,5 @@ how the body is walked without a second parse; the retention of state files
 
 ## Version
 
-0.1.4 for the measurement build, 0.2.0 for the release. Ship as CLAUDE.md says.
+0.1.4 for the measurement build, 0.1.5 for the note's role and the mark on a
+string message (after P1), 0.2.0 for the release. Ship as CLAUDE.md says.

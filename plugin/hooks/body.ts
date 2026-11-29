@@ -170,7 +170,7 @@ function isMarkable(b: Block): boolean {
 export function markTarget(messages: readonly BodyMessage[], index: number): number | undefined {
   for (let i = Math.min(index, messages.length - 1); i >= 0; i--) {
     const content = messages[i]?.content
-    if (Array.isArray(content) && content.some(isMarkable)) return i
+    if (Array.isArray(content) ? content.some(isMarkable) : content !== '' && content !== undefined) return i
   }
 }
 

@@ -1,4 +1,4 @@
-import { blocksOf, estimate, isRider, isToolMessage, keptBlocks, ridersOf, type Block, type BodyMessage, type Span } from './body'
+import { blocksOf, estimate, isRider, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
 
 export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n</system-reminder>`
 
@@ -80,6 +80,9 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }
 
-export function replacementFor(messages: readonly BodyMessage[], run: Span, note: string): BodyMessage[] {
-  return [{ role: 'user', content: [{ type: 'text', text: note }, ...keptBlocks(messages, run)] }, ...ridersOf(messages, run)]
+/** A user rider's text joins the note: a user message after a system message is refused. */
+export function replacementFor(messages: readonly BodyMessage[], run: Span, note: string, role: 'user' | 'system'): BodyMessage[] {
+  const riders = messages.slice(run.start, run.end).filter(isRider)
+  const userText = riders.filter(m => m.role === 'user').flatMap(m => blocksOf(m).map(b => ({ type: 'text', text: b.text })))
+  return [{ role, content: [{ type: 'text', text: note }, ...keptBlocks(messages, run), ...userText] }, ...riders.filter(m => m.role === 'system')]
 }

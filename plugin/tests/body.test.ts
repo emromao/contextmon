@@ -86,21 +86,29 @@ test('marks_are_counted_and_the_engine_mark_is_the_last_one', () => {
   expect(engineMark(body)).toEqual(mark)
   expect(engineMark({ messages: [u('p')] })).toBeUndefined()
 })
-test('set_mark_skips_string_content_thinking_and_empty_text_and_copies', () => {
+test('set_mark_skips_empty_string_content_thinking_and_empty_text_and_copies', () => {
   const blocks: BodyMessage = { role: 'system', content: [{ type: 'text', text: 'blocks' }] }
-  const msgs = [u('p'), blocks, sys('text only')]
+  const msgs = [u('p'), blocks, sys('')]
   expect(markTarget(msgs, 2)).toBe(1)
   expect(setMark(msgs, 2, { type: 'ephemeral' })).toBe(1)
-  expect(msgs[2]).toEqual(sys('text only'))
+  expect(msgs[2]).toEqual(sys(''))
   expect(msgs[1]).not.toBe(blocks)                       // a copy replaced the entry
   expect(blocks.content).toEqual([{ type: 'text', text: 'blocks' }])
   expect((msgs[1]!.content as { cache_control?: unknown }[])[0]!.cache_control).toEqual({ type: 'ephemeral' })
   const think: BodyMessage[] = [u('p'), { role: 'assistant', content: [{ type: 'text', text: 'A' }, { type: 'text', text: '' }, { type: 'thinking', thinking: 't', signature: 's' }] }]
   expect(setMark(think, 1, {})).toBe(1)
   expect((think[1]!.content as object[]).map(b => 'cache_control' in b)).toEqual([true, false, false])
-  expect(markTarget([sys('a')], 0)).toBeUndefined()
+  expect(markTarget([sys('')], 0)).toBeUndefined()
   expect(markTarget(msgs, -1)).toBeUndefined()
-  expect(setMark([sys('a')], 0, {})).toBeUndefined()
+  expect(setMark([sys('')], 0, {})).toBeUndefined()
+})
+test('a_string_message_can_hold_the_mark', () => {
+  const MARK = { type: 'ephemeral', ttl: '1h' }
+  const messages = [sys('S')]
+  expect(markTarget(messages, 0)).toBe(0)
+  setMark(messages, 0, MARK)
+  expect(messages[0]!.content).toEqual([{ type: 'text', text: 'S', cache_control: MARK }])
+  expect(markTarget([u('a'), sys('')], 1)).toBe(0)
 })
 test('the_shape_of_a_body_holds_names_and_counts_only', () => {
   const last: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'secret', cache_control: {} }] }

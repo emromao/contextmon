@@ -45,6 +45,8 @@ The prune needs contextmon in the `append` or `prepend` tier of the hook chain: 
 Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before.
 An image in a removed result is not saved.
 
+A note is a `system` message when a `system` message stands before the removed run, else a `user` message. The text of a reminder-only user message of the run joins the note.
+
 ## Files
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
