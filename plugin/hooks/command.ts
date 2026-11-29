@@ -1,10 +1,10 @@
-// The /contextmon command: status, on, off, the 7 settings questions, prune [n], and prune inside.
+// The /contextmon command: status, on, off, the 12 settings questions, prune [n], and prune inside.
 // The engine shows a command's text and a transcript log line under the plugin's name, so these carry
 // no name of their own; a toast and a debug line do.
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
-import { type Config, checked, readConfig, writeKey } from './config'
+import { type Config, checked, DEFAULTS, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { requestPrune } from './fetchflow'
 import type { Flag } from './prunestate'
@@ -23,7 +23,7 @@ export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'h
 
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
   const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
-  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}.`
+  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}.`
 }
 
 export const QUESTIONS: readonly { key: keyof Config; question: string }[] = [
@@ -34,22 +34,33 @@ export const QUESTIONS: readonly { key: keyof Config; question: string }[] = [
   { key: 'remindEveryPts', question: 'Remind again after how many points of context growth (5-50)?' },
   { key: 'urgencyStepPts', question: 'Make the wording stronger every how many points past the threshold (5-50)?' },
   { key: 'workflowWaitPts', question: 'A new Workflow waits for the dialog from how many points under the threshold?' },
+  { key: 'pruneEnabled', question: 'Prune: on or off?' },
+  { key: 'pruneThresholdTokens', question: 'Prune: how many tokens of waiting tool output start a jump at a turn end?' },
+  { key: 'pruneKeepTurns', question: 'Prune: how many of the newest finished turns stay whole?' },
+  { key: 'pruneIdle', question: 'Prune after an idle gap past the cache lifetime: on or off?' },
+  { key: 'pruneInsideTurn', question: 'Prune inside a long running turn: on or off?' },
 ]
 
+const ON_OFF = ['On', 'Off']
 const PRESETS: Record<keyof Config, readonly string[]> = {
-  enabled: ['On', 'Off'],
+  enabled: ON_OFF,
   thresholdPct: ['20', '30', '40'],
   answerTimeoutMin: ['5', '10', '20'],
   onTimeout: ['Nothing', 'Compact'],
   remindEveryPts: ['5', '10', '20'],
   urgencyStepPts: ['10', '20', '30'],
   workflowWaitPts: ['Off', '5', '10'],
+  pruneEnabled: ON_OFF,
+  pruneThresholdTokens: ['5000', '10000', '20000'],
+  pruneKeepTurns: ['0', '1', '2'],
+  pruneIdle: ON_OFF,
+  pruneInsideTurn: ON_OFF,
 }
 const NOW = ' (now)'
 
 export function optionsFor(key: keyof Config, cfg: Config): string[] {
-  let current = String(cfg[key])
-  if (key === 'enabled') current = cfg.enabled ? 'On' : 'Off'
+  const value = cfg[key]
+  let current = typeof value === 'boolean' ? (value ? 'On' : 'Off') : String(value)
   if (key === 'onTimeout') current = cfg.onTimeout === 'nothing' ? 'Nothing' : 'Compact'
   if (key === 'workflowWaitPts' && cfg.workflowWaitPts === 0) current = 'Off'
   return [current + NOW, ...PRESETS[key].filter(label => label !== current)]
@@ -57,7 +68,7 @@ export function optionsFor(key: keyof Config, cfg: Config): string[] {
 
 export function valueFrom(key: keyof Config, answer: string): Config[keyof Config] | undefined {
   const label = answer.endsWith(NOW) ? answer.slice(0, -NOW.length) : answer
-  if (key === 'enabled') return label === 'On' ? true : label === 'Off' ? false : undefined
+  if (typeof DEFAULTS[key] === 'boolean') return label === 'On' ? true : label === 'Off' ? false : undefined
   if (key === 'onTimeout') return label === 'Nothing' ? 'nothing' : label === 'Compact' ? 'compact' : undefined
   if (key === 'workflowWaitPts' && label === 'Off') return 0
   return /^\d+$/.test(label) ? checked(key, Number(label)) : undefined

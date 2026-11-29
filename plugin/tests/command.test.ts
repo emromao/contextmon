@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
-import { HELP_TEXT, optionsFor, parseArgs, statusText, valueFrom } from '../hooks/command'
+import { HELP_TEXT, QUESTIONS, optionsFor, parseArgs, statusText, valueFrom } from '../hooks/command'
 import { DEFAULTS } from '../hooks/config'
 import { FETCH_TEXT } from '../hooks/fetchflow'
 import { dropMemory } from '../hooks/prunestate'
@@ -14,9 +14,15 @@ test('parseArgs', () => {
   expect([' ', 'on', ' OFF ', 'config', 'x', 'on off', ' Prune ', 'prune 3', 'prune INSIDE', 'prune 11', 'prune x', 'prune 1 2'].map(parseArgs))
     .toEqual(['status', 'on', 'off', 'config', 'help', 'help', { prune: { keep: 0 } }, { prune: { keep: 3 } }, { prune: { inside: true } }, 'help', 'help', 'help'])
 })
+test('prune questions follow the compact settings', () => {
+  expect(QUESTIONS.map(q => q.key).slice(-5)).toEqual(['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn'])
+})
 test('optionsFor: the current value first, 4 labels at most', () => {
   expect(optionsFor('thresholdPct', DEFAULTS)).toEqual(['20 (now)', '30', '40'])
   expect(optionsFor('thresholdPct', { ...DEFAULTS, thresholdPct: 25 })).toEqual(['25 (now)', '20', '30', '40'])
+  expect(optionsFor('pruneThresholdTokens', { ...DEFAULTS, pruneThresholdTokens: 15000 })).toEqual(['15000 (now)', '5000', '10000', '20000'])
+  expect(optionsFor('pruneKeepTurns', DEFAULTS)).toEqual(['1 (now)', '0', '2'])
+  expect(optionsFor('pruneEnabled', DEFAULTS)).toEqual(['Off (now)', 'On'])
   expect(optionsFor('enabled', DEFAULTS)).toEqual(['On (now)', 'Off'])
   expect(optionsFor('workflowWaitPts', DEFAULTS)).toEqual(['5 (now)', 'Off', '10'])
   expect(optionsFor('onTimeout', DEFAULTS)).toEqual(['Nothing (now)', 'Compact'])
@@ -27,12 +33,15 @@ test('valueFrom: labels, numbers in range, nothing else', () => {
   expect(valueFrom('onTimeout', 'Compact')).toBe('compact')
   expect(valueFrom('workflowWaitPts', 'Off')).toBe(0)
   expect(valueFrom('workflowWaitPts', '7')).toBeUndefined()
+  expect(valueFrom('pruneThresholdTokens', '20000')).toBe(20000)
+  expect(valueFrom('pruneKeepTurns', '0')).toBe(0)
   expect(valueFrom('thresholdPct', '30')).toBe(30)
   expect(valueFrom('answerTimeoutMin', '0')).toBe(0)
   for (const bad of ['abc', '-5', '1e9', '20.5', '0', '']) expect(valueFrom('thresholdPct', bad)).toBeUndefined()
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
   const text = statusText(DEFAULTS, 33.6, '1h')
+  expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on.')).toBe(true)
   expect(text.startsWith('on. Threshold 20%')).toBe(true)
   for (const part of ['20%', '34%', '10 min', '1h', 'nothing', '10 points', '20 points', '5 points']) expect(text).toContain(part)
   expect(statusText({ ...DEFAULTS, enabled: false, workflowWaitPts: 0 }, 1, '5m')).toContain('Workflow wait off')
@@ -86,14 +95,17 @@ async function openConfig($: Engine, on: On) {
 
 test('config_dialog_writes_each_answer', async ($, on) => {
   const b = await openConfig($, on)
-  for (const [i, label] of ['Off', '30', '5', 'Compact', '5', '10', 'Off'].entries()) {
+  for (const [i, label] of ['Off', '30', '5', 'Compact', '5', '10', 'Off', 'On', '20000', '0', 'Off', 'Off'].entries()) {
     expect(b.open[i]?.header).toBe('contextmon')
     b.open[i]!.answer(label)
     await b.settle()
   }
-  expect(b.open.length).toBe(7)
-  expect(b.writes.length).toBe(7)
-  expect(JSON.parse(b.writes[6]!)).toEqual({ enabled: false, thresholdPct: 30, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 0 })
+  expect(b.open.length).toBe(12)
+  expect(b.writes.length).toBe(12)
+  expect(JSON.parse(b.writes[11]!)).toEqual({
+    enabled: false, thresholdPct: 30, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 0,
+    pruneEnabled: true, pruneThresholdTokens: 20000, pruneKeepTurns: 0, pruneIdle: false, pruneInsideTurn: false,
+  })
   // The engine draws the plugin's name before a log line: the line carries none of its own.
   expect(b.logs.length).toBe(1)
   expect(b.logs[0]!.startsWith('off. Threshold 30%')).toBe(true)

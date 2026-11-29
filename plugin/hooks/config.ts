@@ -1,12 +1,18 @@
 // contextmon's settings: one JSON file under the Claude config dir, read on every use.
 import type { EngineInterface } from 'claude-code'
 
-export type Config = { enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: 0 | 5 | 10 }
+export type Config = {
+  enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: 0 | 5 | 10
+  pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean
+}
 
-export const DEFAULTS: Config = { enabled: true, thresholdPct: 20, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 5 }
+export const DEFAULTS: Config = {
+  enabled: true, thresholdPct: 20, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 5,
+  pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true,
+}
 
 /** The whole-number keys' ranges, both ends in. */
-const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50] } as const
+const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -14,7 +20,7 @@ export const RUN = { cwd: '/', timeoutMs: 5000 }
 /** `raw` as a valid value of `key`, a range key's number rounded to a whole one; undefined when it is not one. */
 export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K] | undefined {
   const value = ((): unknown => {
-    if (key === 'enabled') return typeof raw === 'boolean' ? raw : undefined
+    if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
     if (key === 'onTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
     if (key === 'workflowWaitPts') return raw === 0 || raw === 5 || raw === 10 ? raw : undefined
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
