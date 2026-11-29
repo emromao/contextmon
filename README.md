@@ -96,7 +96,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A note for an agent call omits the agent ID; the ID is in the call's output in the prune file.
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
-- A fork with a new session ID has no stored runs. It sends the full conversation until the next jump.
+- A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied.
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 

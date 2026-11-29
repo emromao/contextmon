@@ -11,9 +11,11 @@ export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stoppe
 const memory = new Map<string, PruneState>()
 let tail: Promise<void> = Promise.resolve()
 
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
+
 export async function sessionId($: EngineInterface): Promise<string> {
   const id = await $.session.id()
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('contextmon: invalid session id')
+  if (!SESSION_ID.test(id)) throw new Error('contextmon: invalid session id')
   return id
 }
 
@@ -41,23 +43,29 @@ function whole(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
-async function readState($: EngineInterface, path: string): Promise<PruneState> {
+async function readState($: EngineInterface, path: string): Promise<PruneState | undefined> {
+  if (!(await $.fs.exists(path))) return undefined
+  const raw = JSON.parse(await $.fs.read(path)) as Record<string, unknown> | null
+  if (!Array.isArray(raw?.runs)) throw new Error('contextmon: invalid prune state')
+  const state: PruneState = { runs: raw.runs.filter(isRun), fails: whole(raw.fails) ? raw.fails : 0 }
+  const flag = raw.flag as { keep?: unknown; inside?: unknown } | null | undefined
+  if (whole(flag?.keep) && flag.keep <= 10) state.flag = { keep: flag.keep }
+  else if (flag?.inside === true) state.flag = { inside: true }
+  if (typeof raw.stopped === 'string') state.stopped = raw.stopped
+  if (typeof raw.off === 'string') state.off = raw.off
+  if (raw.calls && typeof raw.calls === 'object' && !Array.isArray(raw.calls)) {
+    state.calls = Object.fromEntries(Object.entries(raw.calls).filter(([, tokens]) => whole(tokens)))
+  }
+  return state
+}
+
+/** Reads another session's state without consulting memory. */
+export async function stateOf($: EngineInterface, sessionId: string): Promise<PruneState | undefined> {
+  if (!SESSION_ID.test(sessionId)) return undefined
   try {
-    if (!(await $.fs.exists(path))) return { runs: [], fails: 0 }
-    const raw = JSON.parse(await $.fs.read(path)) as Record<string, unknown> | null
-    if (!Array.isArray(raw?.runs)) return { runs: [], fails: 0, off: 'state' }
-    const state: PruneState = { runs: raw.runs.filter(isRun), fails: whole(raw.fails) ? raw.fails : 0 }
-    const flag = raw.flag as { keep?: unknown; inside?: unknown } | null | undefined
-    if (whole(flag?.keep) && flag.keep <= 10) state.flag = { keep: flag.keep }
-    else if (flag?.inside === true) state.flag = { inside: true }
-    if (typeof raw.stopped === 'string') state.stopped = raw.stopped
-    if (typeof raw.off === 'string') state.off = raw.off
-    if (raw.calls && typeof raw.calls === 'object' && !Array.isArray(raw.calls)) {
-      state.calls = Object.fromEntries(Object.entries(raw.calls).filter(([, tokens]) => whole(tokens)))
-    }
-    return state
+    return await readState($, (await pruneRoot($)) + '/' + sessionId + '/state.json')
   } catch {
-    return { runs: [], fails: 0, off: 'state' }
+    return undefined
   }
 }
 
@@ -68,7 +76,8 @@ export async function loadState($: EngineInterface): Promise<PruneState> {
     const cached = memory.get(id)
     if (cached) return cached
     const read = await readState($, (await pruneRoot($)) + '/' + id + '/state.json')
-    const state = memory.get(id) ?? read
+      .catch(() => ({ runs: [], fails: 0, off: 'state' }))
+    const state = memory.get(id) ?? read ?? { runs: [], fails: 0 }
     memory.set(id, state)
     return state
   } catch {

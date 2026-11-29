@@ -4,7 +4,7 @@ import { bodyKind, countMarks, engineMark, isFinished, markTarget, parseBody, ru
 import { mainStep } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { logError, logEvent } from './events'
-import { DENY, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
+import { adopt, DENY, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
 import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState } from './prunestate'
@@ -146,7 +146,11 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
       const cause = engineBody(state, isTagged, text, 'error')
       if (cause !== 'pass') return { deny: cause }
     }
-    // Task 10: adopt stored runs from another session.
+    if (!state.runs.length && state.off === undefined && isTagged === false && names) {
+      const taken = await adopt($, text, names, id)
+      if (taken === 'failed') return undefined
+      if (taken) state = taken
+    }
     if (state.off !== undefined || (!state.runs.length && !state.flag && !config.pruneEnabled)) return undefined
     const body = parseBody(text)
     if (!body) {

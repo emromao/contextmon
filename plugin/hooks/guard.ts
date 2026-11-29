@@ -1,16 +1,20 @@
 import type { EngineInterface } from 'claude-code'
 
+import { bodyKind, findRun, parseBody, toolIds, type BodyMessage, type Span } from './body'
 import { RUN } from './config'
-import { loadState, sessionId, tagsDir, type PruneState } from './prunestate'
+import { logEvent } from './events'
+import { loadState, saveState, sessionId, stateOf, tagsDir, type PruneState, type StoredRun } from './prunestate'
 
 export type Cause = 'state lost' | 'state unreadable' | 'tags unreadable' | 'shape' | 'error'
 export const DENY = (cause: Cause): string =>
   `contextmon: this session was pruned, and the prune could not be applied (${cause}). The request was not sent. Type /contextmon prune release to send the full conversation from now on.`
 
 const listed = new Map<string, string[]>()
+let checked: string | undefined
 
 export function resetGuard(): void {
   listed.clear()
+  checked = undefined
 }
 
 export function tagName(sessionId: string, toolId: string): string {
@@ -50,6 +54,72 @@ export async function writeTag($: EngineInterface, toolId: string): Promise<void
   await $.fs.write(dir + '/' + name, new Date(await $.clock.now()).toISOString())
   const names = listed.get(id)
   if (names && !names.includes(name)) names.push(name)
+}
+
+export function relatives(names: readonly string[], ids: ReadonlySet<string>, sessionId: string): string[] {
+  const found = new Set<string>()
+  for (const name of names) {
+    const dot = name.indexOf('.')
+    if (dot <= 0) continue
+    const id = name.slice(0, dot)
+    const toolId = name.slice(dot + 1)
+    if (id !== sessionId && toolId !== '-' && ids.has(toolId)) found.add(id)
+  }
+  return [...found].sort()
+}
+
+export function adoptable(states: readonly PruneState[], messages: BodyMessage[]): StoredRun[] {
+  const found = new Map<string, { span: Span; run: StoredRun }>()
+  const lastAssistant = messages.findLastIndex(m => m.role === 'assistant')
+  for (const state of states) {
+    if (state.off !== undefined) continue
+    for (const run of state.runs) {
+      if (found.has(run.first)) continue
+      const span = findRun(messages, run.first, run.last)
+      if (span && span.end <= lastAssistant) found.set(run.first, { span, run })
+    }
+  }
+  const runs: StoredRun[] = []
+  let end = 0
+  for (const { span, run } of [...found.values()].sort((a, b) => a.span.start - b.span.start)) {
+    if (span.start < end) continue
+    runs.push(run)
+    end = span.end
+  }
+  return runs
+}
+
+export async function adopt($: EngineInterface, text: string, names: readonly string[], id: string): Promise<PruneState | 'failed' | undefined> {
+  if (checked === id) return undefined
+  if (!names.some(name => name.indexOf('.') > 0 && !name.startsWith(id + '.'))) {
+    checked = id
+    return undefined
+  }
+  const body = parseBody(text)
+  if (!body || bodyKind(body) === 'other') return undefined
+  const ids = toolIds(body.messages)
+  if (!ids.length) return undefined
+  const found = relatives(names, new Set(ids), id)
+  if (!found.length) {
+    checked = id
+    return undefined
+  }
+  const states = (await Promise.all(found.map(other => stateOf($, other)))).filter(state => state !== undefined)
+  const runs = adoptable(states, body.messages)
+  if (!runs.length) {
+    checked = id
+    return undefined
+  }
+  const state = { runs, fails: 0 }
+  try {
+    await saveState($, state)
+  } catch {
+    return 'failed'
+  }
+  await writeTag($, runs[0]!.first).catch(() => undefined)
+  checked = id
+  void logEvent($, 'prune-adopt', 0, String(runs.length))
+  return state
 }
 
 export async function dropTags($: EngineInterface): Promise<void> {
