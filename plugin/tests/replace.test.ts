@@ -1,0 +1,24 @@
+import { expect, test } from 'claude-code/testing'
+
+import { runsIn, turnsOf } from '../hooks/body'
+import { wrapNote } from '../hooks/notes'
+import { replace, replaceStored } from '../hooks/replace'
+import { a, call, res, sys, tcall, u } from './fetchhelp'
+
+const messages = [u('p'), sys(), tcall('t1'), res('t1'), sys('r1'), call('t2'), res('t2', 'own'), sys('r2'), a('done')]
+const run = { first: 't1', last: 't2', note: wrapNote('N') }
+
+test('the kept pair is no waiting run', () => {
+  const { messages: out, notes } = replace(messages, [{ span: { start: 2, end: 8 }, run: { ...run, kept: true } }])
+  const indices = new Set(out.flatMap((m, i) => notes.has(m) ? [i] : []))
+  expect([...indices]).toEqual([2, 3])
+  expect(out[2]).toBe(messages[2])
+  expect(out[3]!.content).toEqual([{ type: 'tool_result', tool_use_id: 't1', content: 'N' }, { type: 'text', text: 'own' }])
+  expect(runsIn(out, { start: 0, end: out.length }, indices)).toEqual([])
+  expect(turnsOf(out, indices).length).toBe(turnsOf(messages, new Set()).length)
+})
+test('a stored run with no kept flag at the first assistant message takes the note shape', () => {
+  const { messages: out, notes } = replaceStored(messages, [run])
+  expect([...notes.keys()]).toEqual([out[2]])
+  expect(out[2]).toEqual({ role: 'system', content: [{ type: 'text', text: run.note }, { type: 'text', text: 'own' }] })
+})

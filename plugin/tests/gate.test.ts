@@ -42,7 +42,7 @@ for (const [name, makeBody, jumps] of [
     const state = JSON.parse(f.files.get(fetch.STATE)!)
     if (jumps) {
       expect(fetch.sent[0]).not.toBe(event)
-      expect(fetch.out().messages[2].content[0].text).toContain('1 tool call removed here.')
+      expect(fetch.out().messages[3].content[0].content).toContain('1 tool call ran here, and the model read the output.')
       expect(state.flag).toBeUndefined()
       expect(f.files.has(fetch.P1)).toBe(true)
     } else {

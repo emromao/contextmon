@@ -8,6 +8,7 @@ import { fake, settle } from './fake'
 import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
 
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
+const AFTER_ANSWER = [u('p0'), sys(), a('a0'), ...T1]
 const T2 = [u('p2'), call('t3'), res('t3', 'also abc'), a('A2')]
 const LONG = [u('p1'), call('t1'), res('t1'), call('t2'), res('t2'), call('t3'), res('t3'), call('t4'), res('t4')]
 
@@ -33,15 +34,15 @@ fetchTest('with_no_run_and_no_flag_the_body_is_not_parsed', async f => {
 })
 fetchTest('the_flag_makes_one_jump_at_a_turn_start', async f => {
   expect(await requestPrune(f.$, { keep: 0 })).toBe(FETCH_TEXT.flagged({ keep: 0 }))
-  await send(f, [...T1, ...T2, u('p3')])
+  await send(f, [...AFTER_ANSWER, ...T2, u('p3')])
   await settle()
   const m = out().messages
-  expect(m.map((x: BodyMessage) => x.role)).toEqual(['user', 'user', 'system', 'assistant', 'user', 'user', 'assistant', 'user'])
-  expect(m[1].content[0].text).toContain('2 tool calls removed here. Full text: ' + P1 + ']')
-  expect(m[2]).toEqual(T1[3])                 // the rider stays, after the note
-  expect(m[3]).toEqual(T1[6])                 // the final answer, thinking included, untouched
-  expect(m[5].content[0].text).toContain('\nr3 L')
-  expect(m[5].content[1]).toEqual({ type: 'text', text: 'also abc' })   // a person's text stays
+  expect(m.map((x: BodyMessage) => x.role)).toEqual(['user', 'system', 'assistant', 'user', 'user', 'system', 'assistant', 'user', 'user', 'assistant', 'user'])
+  expect(m[4].content[0].text).toContain('2 tool calls ran here, and the model read the output. The text left the context; read ' + P1 + ' to get it back.]')
+  expect(m[5]).toEqual(T1[3])                 // the rider stays, after the note
+  expect(m[6]).toEqual(T1[6])                 // the final answer, thinking included, untouched
+  expect(m[8].content[0].text).toContain('\nr3 L')
+  expect(m[8].content[1]).toEqual({ type: 'text', text: 'also abc' })   // a person's text stays
   expect(f.files.has(P1)).toBe(true)
   const state = JSON.parse(f.files.get(STATE)!)
   expect(state.runs.map((r: StoredRun) => r.first)).toEqual(['t1', 't3'])
@@ -57,7 +58,7 @@ fetchTest('the_flag_makes_one_jump_at_a_turn_start', async f => {
 fetchTest('keep_1_leaves_the_newest_finished_turn_whole', async f => {
   await requestPrune(f.$, { keep: 1 })
   await send(f, [...T1, ...T2, u('p3')])
-  expect(out().messages.slice(4)).toEqual(JSON.parse(bodyOf([...T2, u('p3')])).messages)
+  expect(out().messages.slice(5)).toEqual(JSON.parse(bodyOf([...T2, u('p3')])).messages)
 })
 fetchTest('the_flag_waits_while_a_turn_runs_and_the_mark_is_set', async f => {
   await requestPrune(f.$, { keep: 0 })
@@ -71,10 +72,10 @@ fetchTest('the_flag_waits_while_a_turn_runs_and_the_mark_is_set', async f => {
 fetchTest('later_requests_get_the_same_bytes_for_a_stored_run', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [...T1, u('p2')])
-  const first = JSON.stringify(out().messages.slice(0, 4).map(strip))
+  const first = JSON.stringify(out().messages.slice(0, 5).map(strip))
   dropMemory()                                 // a reload: the state comes from the file
   await send(f, [...T1, u('p2'), call('t3'), res('t3')])
-  expect(JSON.stringify(out().messages.slice(0, 4).map(strip))).toBe(first)
+  expect(JSON.stringify(out().messages.slice(0, 5).map(strip))).toBe(first)
   expect([...f.files.keys()].sort()).toEqual([P1, STATE])
 })
 fetchTest('the_mark_sits_before_the_first_waiting_run', async f => {
@@ -82,8 +83,8 @@ fetchTest('the_mark_sits_before_the_first_waiting_run', async f => {
   await send(f, [...T1, u('p2')])              // the jump: the first waiting run started at index 1, so the mark is on p1
   expect(out().messages[0].content.at(-1).cache_control).toEqual(MARK)
   await send(f, [...T1, u('p2'), call('t3'), res('t3')])
-  const m = out().messages                     // p1, note, rider, A1, p2, call t3, res t3
-  expect(m[4].content.at(-1).cache_control).toEqual(MARK)
+  const m = out().messages                     // p1, call t1, kept result, rider, A1, p2, call t3, res t3
+  expect(m[5].content.at(-1).cache_control).toEqual(MARK)
   expect(m[0].content.at(-1).cache_control).toBeUndefined()
 })
 fetchTest('four_marks_mean_no_jump_and_no_mark', async f => {
@@ -133,10 +134,11 @@ fetchTest('the_inside_flag_prunes_a_running_turn_and_keeps_4_tool_messages', asy
   await send(f, LONG)
   await settle()
   const m = out().messages
-  expect(m.map((x: BodyMessage) => x.role)).toEqual(['user', 'user', 'assistant', 'user', 'assistant', 'user'])
-  expect(m[1].content[0].text).toContain('2 tool calls removed here')
-  expect(strip(m[2])).toEqual(LONG[5])
-  expect(JSON.parse(f.files.get(STATE)!).runs).toEqual([expect.objectContaining({ first: 't1', last: 't2' })])
+  expect(m.map((x: BodyMessage) => x.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user'])
+  expect(m[1]).toEqual(LONG[1])
+  expect(m[2].content[0].content).toContain('2 tool calls ran here, and the model read the output.')
+  expect(strip(m[3])).toEqual(LONG[5])
+  expect(JSON.parse(f.files.get(STATE)!).runs).toEqual([expect.objectContaining({ first: 't1', last: 't2', kept: true })])
   expect(f.events).toEqual(['prune'])
 })
 fetchTest('the_inside_flag_waits_for_6_tool_messages_and_for_a_turn_that_runs', async f => {
@@ -149,9 +151,9 @@ fetchTest('the_inside_flag_waits_for_6_tool_messages_and_for_a_turn_that_runs', 
 fetchTest('the_inside_jump_keeps_a_part_that_starts_with_thinking', async f => {
   await requestPrune(f.$, { inside: true })
   await send(f, [u('p1'), tcall('t1'), res('t1'), call('t2'), res('t2'), tcall('t3'), res('t3'), call('t4'), res('t4'), call('t5'), res('t5')])
-  const m = out().messages                     // p1, note, tcall t3, res t3, call t4, res t4, call t5, res t5
-  expect(m.length).toBe(8)
-  expect(m[2].content[0].type).toBe('thinking')
+  const m = out().messages                     // p1, tcall t1, kept result, tcall t3, res t3, call t4, res t4, call t5, res t5
+  expect(m.length).toBe(9)
+  expect(m[3].content[0].type).toBe('thinking')
 })
 fetchTest('the_inside_jump_waits_when_no_thinking_start_is_in_reach', async f => {
   await requestPrune(f.$, { inside: true })
@@ -161,19 +163,19 @@ fetchTest('the_inside_jump_waits_when_no_thinking_start_is_in_reach', async f =>
 })
 fetchTest('a_stopped_prune_still_replaces_stored_runs', async f => {
   await requestPrune(f.$, { keep: 0 })
-  await send(f, [...T1, u('p2')])
+  await send(f, [...AFTER_ANSWER, u('p2')])
   await setMemory(f.$, { ...(await loadState(f.$)), fails: 2, stopped: 'write' })
-  await send(f, [...T1, u('p2'), call('t3'), res('t3')])
-  expect(out().messages[1].content[0].text).toContain('2 tool calls removed here')
+  await send(f, [...AFTER_ANSWER, u('p2'), call('t3'), res('t3')])
+  expect(out().messages[4].content[0].text).toContain('2 tool calls ran here, and the model read the output.')
   expect(await requestPrune(f.$, { keep: 0 })).toBe(FETCH_TEXT.off('write'))
 })
 fetchTest('a_turn_with_no_final_answer_does_not_hold_the_mark', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [...T1, u('p2')])              // t1..t2 stored
   await send(f, [...T1, u('p2'), call('t5'), res('t5'), u('p3'), call('t3'), res('t3')])
-  const m = out().messages                     // p1, note, rider, A1, p2, call t5, res t5, p3, call t3, res t3
-  expect(m[7].content.at(-1).cache_control).toEqual(MARK)
-  expect(m[4].content.at(-1).cache_control).toBeUndefined()
+  const m = out().messages                     // p1, call t1, kept result, rider, A1, p2, call t5, res t5, p3, call t3, res t3
+  expect(m[8].content.at(-1).cache_control).toEqual(MARK)
+  expect(m[5].content.at(-1).cache_control).toBeUndefined()
 })
 fetchTest('two_requests_at_once_make_one_jump', async f => {
   await requestPrune(f.$, { keep: 0 })
@@ -186,30 +188,30 @@ fetchTest('two_requests_at_once_make_one_jump', async f => {
 fetchTest('a_jump_with_no_answer_keeps_its_mark_until_an_answer_under_400', async f => {
   await requestPrune(f.$, { keep: 0 })
   answers.push(529, 200)
-  await send(f, [...T1, u('p2')])              // the jump; the API answers 529
-  await send(f, [...T1, u('p2')])              // the engine sends again: no run waits, the mark stays before the note
-  expect(out().messages[1].content[0].text).toContain('2 tool calls removed here')
-  expect(out().messages[0].content.at(-1).cache_control).toEqual(MARK)
-  await send(f, [...T1, u('p2')])              // after the 200: the body's own end mark is enough
-  expect(out().messages[0].content.at(-1).cache_control).toBeUndefined()
+  await send(f, [...AFTER_ANSWER, u('p2')])              // the jump; the API answers 529
+  await send(f, [...AFTER_ANSWER, u('p2')])              // the engine sends again: no run waits, the mark stays before the note
+  expect(out().messages[4].content[0].text).toContain('2 tool calls ran here, and the model read the output.')
+  expect(out().messages[3].content.at(-1).cache_control).toEqual(MARK)
+  await send(f, [...AFTER_ANSWER, u('p2')])              // after the 200: the body's own end mark is enough
+  expect(out().messages[3].content.at(-1).cache_control).toBeUndefined()
   expect(sent.length).toBe(3)                  // the hook sends a 529 once
 })
 fetchTest('a_second_jump_leaves_the_mark_before_the_first_unanswered_one', async f => {
   await requestPrune(f.$, { keep: 0 })
   answers.push(529, 529)
-  await send(f, [...T1, u('p2')])              // jump A (t1..t2), no answer
+  await send(f, [...AFTER_ANSWER, u('p2')])              // jump A (t1..t2), no answer
   await requestPrune(f.$, { keep: 0 })
-  await send(f, [...T1, ...T2, u('p3')])       // jump B (t3), no answer
-  await send(f, [...T1, ...T2, u('p3')])       // p1, note A, rider, A1, p2, note B, A2, p3
-  expect(out().messages.length).toBe(8)
-  expect(out().messages[0].content.at(-1).cache_control).toEqual(MARK)
-  expect(out().messages[4].content.at(-1).cache_control).toBeUndefined()
+  await send(f, [...AFTER_ANSWER, ...T2, u('p3')])       // jump B (t3), no answer
+  await send(f, [...AFTER_ANSWER, ...T2, u('p3')])       // after p0, p1, note A, rider, A1, p2, note B, A2, p3
+  expect(out().messages.length).toBe(11)
+  expect(out().messages[3].content.at(-1).cache_control).toEqual(MARK)
+  expect(out().messages[7].content.at(-1).cache_control).toBeUndefined()
 })
 fetchTest('stored_runs_are_replaced_outside_a_main_step', async f => {
   await requestPrune(f.$, { keep: 0 })
-  await send(f, [...T1, u('p2')])
-  await send(f, [...T1, u('p2'), call('t3'), res('t3')], { main: false })
-  expect(out().messages[1].content[0].text).toContain('2 tool calls removed here')
+  await send(f, [...AFTER_ANSWER, u('p2')])
+  await send(f, [...AFTER_ANSWER, u('p2'), call('t3'), res('t3')], { main: false })
+  expect(out().messages[4].content[0].text).toContain('2 tool calls ran here, and the model read the output.')
 })
 fetchTest('a_stored_run_that_overlaps_another_is_replaced_once', async f => {
   await requestPrune(f.$, { keep: 0 })
@@ -217,7 +219,7 @@ fetchTest('a_stored_run_that_overlaps_another_is_replaced_once', async f => {
   const state = await loadState(f.$)
   await setMemory(f.$, { ...state, runs: [...state.runs, { first: 't2', last: 't2', note: 'X' }] })
   await send(f, [...T1, u('p2')])
-  expect(out().messages.length).toBe(5)        // p1, note, rider, A1, p2
+  expect(out().messages.length).toBe(6)        // p1, call t1, kept result, rider, A1, p2
   expect(JSON.stringify(out().messages)).not.toContain('"X"')
 })
 fetchTest('a_late_hook_sends_nothing', async f => {

@@ -1,11 +1,12 @@
 import { expect, test } from 'claude-code/testing'
-import type { BodyMessage } from '../hooks/body'
-import { planJump, replacementFor, shortText, wrapNote } from '../hooks/notes'
+import { blocksOf, type BodyMessage } from '../hooks/body'
+import { planJump, replacementFor, shortText, STUB_TEXT, wrapNote } from '../hooks/notes'
 
 const u = (text: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text }] })
 const a = (text: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'text', text }] })
 const call = (id: string, say = ''): BodyMessage => ({ role: 'assistant', content: [...(say ? [{ type: 'text', text: say }] : []), { type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }] })
 const res = (id: string, own = ''): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'out ' + id }] }, ...(own ? [{ type: 'text', text: own }] : [])] })
+const tcall = (id: string): BodyMessage => ({ role: 'assistant', content: [blocksOf(a(''))[0]!, ...blocksOf(call(id))] })
 const sys = (text = 'note'): BodyMessage => ({ role: 'system', content: text })
 
 const O = { file: '/c/contextmon/prune/s1/p1.md', name: 'p1', sessionId: 's1', iso: '2026-11-29T00:00:00.000Z' }
@@ -25,13 +26,13 @@ test('the_file_holds_every_removed_part_in_order', () => {
 })
 test('the_note_lists_each_call_with_its_line_range', () => {
   const [run] = planJump(MSGS, [{ start: 1, end: 6 }], O).runs
-  expect(run).toEqual({ first: 't1', last: 't2', note: wrapNote('[contextmon prune: 2 tool calls removed here. Full text: /c/contextmon/prune/s1/p1.md]\nr1 L6-9 Bash: ls\nr2 L11-14 Bash: ls') })
+  expect(run).toEqual({ first: 't1', last: 't2', kept: true, note: wrapNote('[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read /c/contextmon/prune/s1/p1.md to get it back.]\nr1 L6-9 Bash: ls\nr2 L11-14 Bash: ls') })
 })
 test('two_runs_share_one_file_and_one_numbering', () => {
   const more = [...MSGS, call('t3'), res('t3'), a('Found.')]
   const plan = planJump(more, [{ start: 1, end: 6 }, { start: 8, end: 10 }], O)
   expect(plan.runs.map(r => [r.first, r.last])).toEqual([['t1', 't2'], ['t3', 't3']])
-  expect(plan.runs[1]!.note).toContain('1 tool call removed here')
+  expect(plan.runs[1]!.note).toContain('1 tool call ran here')
   expect(plan.runs[1]!.note).toContain('\nr3 L19-22 Bash: ls')
   const chars = (indexes: number[]) => indexes.reduce((n, i) => n + JSON.stringify(more[i]).length, 0)
   expect(plan.tokens).toBe(Math.ceil(chars([1, 2, 4, 5]) / 2.6) + Math.ceil(chars([8, 9]) / 2.6))   // the rider at 3 stays
@@ -62,18 +63,18 @@ test('short_text_of_a_call', () => {
   expect(shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which dir?' }] }, result: 'abc' })).toBe('"Which dir?" -> abc')
 })
 test('the_replacement_is_the_note_then_the_kept_text_then_the_riders', () => {
-  const out = replacementFor(MSGS, { start: 1, end: 6 }, 'N', 'user')
-  expect(out[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'N' }, { type: 'text', text: 'also check abc' }] })
-  expect(out.length).toBe(2)
-  expect(out[1]).toBe(MSGS[3])
+  const { note, riders } = replacementFor(MSGS, { start: 1, end: 6 }, 'N', 'user', false)
+  expect(note[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'N' }, { type: 'text', text: 'also check abc' }] })
+  expect(note.length).toBe(1)
+  expect(riders).toEqual([MSGS[3]])
 })
 test('a_system_note_holds_the_kept_text_and_the_user_rider_text', () => {
   const r1 = '<system-reminder>\nR1\n</system-reminder>'
   const messages = [u('p'), sys('S0'), call('t1'), res('t1', 'kept'), u(r1), sys('S1'), a('done')]
-  expect(replacementFor(messages, { start: 2, end: 6 }, 'NOTE', 'system')).toEqual([
-    { role: 'system', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] },
-    { role: 'system', content: 'S1' },
-  ])
+  expect(replacementFor(messages, { start: 2, end: 6 }, 'NOTE', 'system', false)).toEqual({
+    note: [{ role: 'system', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] }],
+    riders: [{ role: 'system', content: 'S1' }],
+  })
 })
 test('a_label_cannot_close_the_note_wrapper', () => {
   expect(wrapNote('x')).toBe('<system-reminder>\nx\n</system-reminder>')
@@ -81,4 +82,67 @@ test('a_label_cannot_close_the_note_wrapper', () => {
   const note = planJump([u('p'), odd, res('t1'), a('A')], [{ start: 1, end: 3 }], O).runs[0]!.note
   expect(note).toContain('Bash: grep &lt;/system-reminder> x')
   expect(note.split('</system-reminder>').length).toBe(wrapNote('x').split('</system-reminder>').length)
+})
+
+const FIRST = [u('p'), sys(), tcall('t1'), res('t1'), sys('r1'), call('t2'), res('t2', 'own'), sys('r2'), a('done')]
+const RUN = { start: 2, end: 8 }
+const N = wrapNote('N')
+const TWO = { role: 'assistant', content: [...blocksOf(a('checking')), ...blocksOf(call('t1')), ...blocksOf(call('t2'))] }
+
+test('the first call of a body stays', () => {
+  const { note, riders } = replacementFor(FIRST, RUN, N, 'system', true)
+  expect(note.length).toBe(2)
+  expect(note[0]).toBe(FIRST[2])
+  expect(note[1]!.content).toEqual([{ type: 'tool_result', tool_use_id: 't1', content: 'N' }, { type: 'text', text: 'own' }])
+  expect(riders).toEqual([FIRST[4], FIRST[7]])
+})
+test('2 calls in the first message', () => {
+  const firstResult = { ...blocksOf(res('t1'))[0]!, is_error: true }
+  const results = { role: 'user', content: [firstResult, ...blocksOf(res('t2', 'mine'))] }
+  const { note } = replacementFor([u('p'), TWO, results], { start: 1, end: 3 }, N, 'user', true)
+  expect(note[0]).toBe(TWO)
+  expect(note[1]!.content).toEqual([
+    { ...firstResult, content: 'N' },
+    { type: 'tool_result', tool_use_id: 't2', content: STUB_TEXT },
+    { type: 'text', text: 'mine' },
+  ])
+})
+test('kept false takes the note shape', () => {
+  const { note } = replacementFor(FIRST, RUN, N, 'system', false)
+  expect(note).toEqual([{ role: 'system', content: [{ type: 'text', text: N }, { type: 'text', text: 'own' }] }])
+})
+test('a refusal comment stays whole', () => {
+  const comment = 'c'.repeat(3000)
+  const lead = "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:"
+  const result = (id: string, content: unknown): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: true }] })
+  const messages = [u('p'), call('t1'), result('t1', 'error'), call('t2'), result('t2', [{ type: 'text', text: lead }, { type: 'image' }, { type: 'text', text: comment }])]
+  const words = { type: 'text', text: '[the user said, at a refused tool call] ' + comment }
+  for (const kept of [false, true]) {
+    for (const refusal of [messages[4]!, result('t2', lead + '\n' + comment)]) {
+      const { note } = replacementFor([...messages.slice(0, 4), refusal], { start: 1, end: 5 }, N, 'user', kept)
+      expect(note.at(-1)!.content).toEqual([kept
+        ? { type: 'tool_result', tool_use_id: 't1', content: 'N', is_error: true }
+        : { type: 'text', text: N }, words])
+    }
+  }
+})
+test('a cut never splits a character', () => {
+  const letters = 'a'.repeat(79)
+  const text = shortText({ id: 't', tool: 'Bash', input: { command: letters + '😀' }, result: '' })
+  expect([letters, letters + '😀']).toContain(text)
+})
+test('a first message with 2 calls whose results stand in 2 messages is not kept', () => {
+  const messages = [u('p'), TWO, res('t1'), res('t2')]
+  expect(planJump(messages, [{ start: 1, end: 4 }], O).runs[0]!.kept).toBeUndefined()
+})
+test('planJump marks the first run of a body', () => {
+  const plan = planJump([...FIRST, u('next'), call('t3'), res('t3')], [RUN, { start: 10, end: 12 }], O)
+  expect(plan.runs[0]!.kept).toBe(true)
+  expect(plan.runs[1]!.kept).toBeUndefined()
+  expect(planJump([u('p'), u(N), ...FIRST.slice(2)], [RUN], O).runs[0]!.kept).toBe(true)
+})
+test('the heading says that the calls ran', () => {
+  expect(planJump(FIRST, [RUN], { ...O, file: 'F' }).runs[0]!.note.split('\n')[1]).toBe(
+    '[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read F to get it back.]',
+  )
 })

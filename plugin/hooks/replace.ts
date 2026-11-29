@@ -10,9 +10,9 @@ export function replace(messages: BodyMessage[], replacements: Replacement[]) {
   let at = 0
   for (const { span, run } of replacements.sort((a, b) => a.span.start - b.span.start)) {
     out.push(...messages.slice(at, span.start))
-    const replacement = replacementFor(messages, span, run.note, out.at(-1)?.role === 'system' ? 'system' : 'user')
-    notes.set(replacement[0]!, run.first)
-    out.push(...replacement)
+    const { note, riders } = replacementFor(messages, span, run.note, out.at(-1)?.role === 'system' ? 'system' : 'user', run.kept === true)
+    for (const message of note) notes.set(message, run.first)
+    out.push(...note, ...riders)
     at = span.end
   }
   out.push(...messages.slice(at))
