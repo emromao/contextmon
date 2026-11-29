@@ -1,76 +1,11 @@
-import { expect, test } from 'claude-code/testing'
+import { expect } from 'claude-code/testing'
 
-import { countMarks, type Block, type BodyMessage } from '../hooks/body'
+import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
-import { FETCH_TEXT, handleFetch, requestPrune, resetFetch } from '../hooks/fetchflow'
+import { FETCH_TEXT, requestPrune, resetFetch } from '../hooks/fetchflow'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
-import { fake, settle, type Fake } from './fake'
-
-const u = (text: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text }] })
-const a = (text: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'text', text }] })
-const call = (id: string, say = ''): BodyMessage => ({ role: 'assistant', content: [...(say ? [{ type: 'text', text: say }] : []), { type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }] })
-const res = (id: string, own = ''): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'out ' + id }] }, ...(own ? [{ type: 'text', text: own }] : [])] })
-const sys = (text = 'note'): BodyMessage => ({ role: 'system', content: text })
-const tcall = (id: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, ...call(id).content] as Block[] })
-const MARK = { type: 'ephemeral', ttl: '1h' }
-const DIR = '/h/.claude/contextmon/prune/ca-1'
-const STATE = DIR + '/state.json'
-const P1 = DIR + '/p1.md'
-const ORIGIN = { plugin: 'engine' }
-const URL = 'https://api.example/v1/messages?beta=true'
-
-type FetchEvent = { url: string; init: { method: string; headers: { a: string }; body: string | { base64: string } } }
-const sent: FetchEvent[] = []
-const given: FetchEvent[] = []
-const filed: { file: boolean; state: string | undefined }[] = []
-const answers: number[] = []
-
-function bodyOf(messages: BodyMessage[]): string {
-  const last = messages.at(-1)!
-  const blocks = last.content as Block[]
-  const marked = { ...last, content: [...blocks.slice(0, -1), { ...blocks.at(-1)!, cache_control: MARK }] }
-  return JSON.stringify({ model: 'm', system: [{ type: 'text', text: 's', cache_control: MARK }], messages: [...messages.slice(0, -1), marked] })
-}
-
-function eventOf(body: FetchEvent['init']['body']): FetchEvent {
-  return { url: URL, init: { method: 'POST', headers: { a: 'b' }, body } }
-}
-
-function dispatch(f: Fake, event: FetchEvent, origin = ORIGIN, aborted = false) {
-  given.push(event)
-  const next = async (e: FetchEvent) => {
-    sent.push(e)
-    filed.push({ file: f.files.has(P1), state: f.files.get(STATE) })
-    return { value: { status: answers.shift() ?? 200 } }
-  }
-  return handleFetch(f.$, event, origin, Object.assign(next, aborted ? { signal: { aborted: true } } : {}))
-}
-
-async function send(f: Fake, messages: BodyMessage[], o: { main: boolean; step?: number; aborted?: boolean } = { main: true }) {
-  const leave = o.main ? enterMainStep(o.step ?? messages.length) : undefined
-  try {
-    return await dispatch(f, eventOf(bodyOf(messages)), ORIGIN, o.aborted)
-  } finally {
-    leave?.()
-  }
-}
-
-const out = () => JSON.parse(sent.at(-1)!.init.body as string)
-function strip(message: BodyMessage): BodyMessage {
-  return Array.isArray(message.content)
-    ? { ...message, content: message.content.map(({ cache_control: _, ...block }) => block) }
-    : message
-}
-
-function fetchTest(name: string, run: (f: Fake) => Promise<void>, options?: Parameters<typeof fake>[0]) {
-  test(name, async () => {
-    dropMemory()
-    resetFetch()
-    sent.length = given.length = filed.length = answers.length = 0
-    await run(fake(options))
-    await settle()
-  })
-}
+import { fake, settle } from './fake'
+import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
 
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
 const T2 = [u('p2'), call('t3'), res('t3', 'also abc'), a('A2')]

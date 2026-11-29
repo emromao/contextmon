@@ -36,13 +36,17 @@ export function isModelRequest(origin: { plugin: string }, e: { url: string; ini
 type Replacement = { span: Span; run: StoredRun }
 
 function replace(messages: BodyMessage[], replacements: Replacement[]) {
-  const out = messages.slice()
+  const out: BodyMessage[] = []
   const notes = new Map<BodyMessage, string>()
-  for (const { span, run } of replacements.sort((a, b) => b.span.start - a.span.start)) {
-    const replacement = replacementFor(messages, span, run.note)
+  let at = 0
+  for (const { span, run } of replacements.sort((a, b) => a.span.start - b.span.start)) {
+    out.push(...messages.slice(at, span.start))
+    const replacement = replacementFor(messages, span, run.note, out.at(-1)?.role === 'system' ? 'system' : 'user')
     notes.set(replacement[0]!, run.first)
-    out.splice(span.start, span.end - span.start, ...replacement)
+    out.push(...replacement)
+    at = span.end
   }
+  out.push(...messages.slice(at))
   return { messages: out, notes }
 }
 
