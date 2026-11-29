@@ -159,8 +159,8 @@ With output tokens in the total, each saving shrinks by the factor 0.80.
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 
 All appear in `/contextmon config`, the status line of `/contextmon`, the README
-table and the stable interface. `pruneThresholdTokens` exists in 0.1.3 with the
-default 20000; the default changes to 10000 (replay).
+table and the stable interface. Build 0.1.3 has no prune setting; the 2026-11-28
+design named a threshold of 20000, and the replay sets 10000.
 
 Fixed values, the designer's call from the replay, not settings: the inside-turn
 jump keeps the newest 4 tool messages (K) and needs waiting output of 8 times
