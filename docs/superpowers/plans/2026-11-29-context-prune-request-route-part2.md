@@ -21,14 +21,14 @@
 - A prompt and a final answer are never changed, moved or dropped. A block before the prune point never changes once it was sent.
 - 1 jump in a request. Order: flag, J2, J1, J3. No jump when the body holds 4 cache marks.
 - The estimate is `estimate` of `body.ts` (JSON characters / 2.6) over the tool messages of a run, riders left out, as `planJump` counts them.
-- Fixed values: J3 keeps the newest 4 tool messages, needs 6 tool messages in the running turn and W at or over 8 x S and at or over 2,000; an error tail is 1,000 characters; the idle gap is the cache lifetime plus 60,000 ms; the settings copy is read again after 30,000 ms.
+- Fixed values: J3 keeps the newest 4 tool messages, needs 6 tool messages in the running turn and W at or over 8 x S and at or over 2,000; J2 needs candidates of 1,000 tokens; the idle gap is the cache lifetime plus 60,000 ms; the settings copy is read again after 30,000 ms.
 - Version `0.2.0`.
 
 ## Review Focus
 
 1. A body of a subagent that runs beside a main step, with `pruneEnabled` on: it leaves unchanged and takes no flag (Task 1, Task 6).
 2. A settings file that is missing, unreadable or holds a bad value: defaults apply, so the prune is off and the body is byte-equal (Task 2, Task 6).
-3. A first assistant message with thinking, text and 2 tool calls: it stays whole, and each result is replaced (Task 4). A refused call's comment stays as an error tail (Task 4).
+3. A first assistant message with thinking, text and 2 tool calls: it stays whole, and each result is replaced (Task 4). A refused call's comment stays whole in the note (Task 4).
 4. A first results message that also holds a person's text: the text stays 1 time (Task 4).
 5. The kept first call is never taken as a waiting run again: no second jump on it in the next request (Task 4, Task 6).
 
@@ -51,24 +51,24 @@
 
 **Files:**
 - Modify: `plugin/hooks/body.ts` (new `bodyKind`)
-- Modify: `plugin/hooks/fetchflow.ts` (`rewrite`: the flag branch, the mark condition and the debug line; `handleFetch`: the shape line; `resetFetch`)
+- Modify: `plugin/hooks/fetchflow.ts` (`rewrite`: the flag branch, the mark condition and the debug line; `handleFetch`: the shape line)
 - Modify: `plugin/tests/fetchhelp.ts` (`bodyOf`; new `subBodyOf`, `plainBodyOf`)
 - Test: `plugin/tests/gate.test.ts` (new)
 
-**Live facts:** the keys of the engine's request line (the text of the first `system` block) in 2,263 logged requests of 2.1.332, headless and interactive -> `cc_turn_origin=` on all 2,213 main-loop turn requests and on no other one; `cc_is_subagent=true` on the 32 subagent requests; neither on 18 compactions and side requests; `cc_turn_index=` is missing on 9 interactive main-loop requests after a compaction that a hook answered. The engine's code writes the turn keys on its first-party route only, and `cc_is_subagent` on every route. A compaction body holds a top-level `fallbacks` key.
+**Live facts:** the keys of the engine's request line (the text of the first `system` block) in 2,263 logged requests of 2.1.332, headless and interactive -> `cc_turn_origin=` on all 2,213 main-loop turn requests and on no other one; `cc_is_subagent=true` on the 32 subagent requests; neither on 18 compactions and side requests; `cc_turn_index=` is missing on 9 interactive main-loop requests after a compaction that a hook answered. The engine's code writes the turn keys on its first-party route only (not behind another base URL, not with the attribution opt-out), and `cc_is_subagent` on every route. A compaction body holds a top-level `fallbacks` key.
 
-**Accepted (assumption, checked in Task 9):** a fork was not measured. A request that is no turn of the main loop is assumed to carry no `cc_turn_origin=`.
+**Accepted:** a fork that sends the main conversation with nothing added can show the kind `main` (the engine's code; not measured). A jump there stores runs of the main conversation, so it is harmless. A teammate loop was not measured.
 
 **Interfaces:**
 - Produces: `export function bodyKind(body: Body): 'main' | 'other' | 'unknown'`. `line` is the string `text` of the first item of `body.system` when that is an array, else `''`. `'other'`: `line` contains `cc_is_subagent`, or `body` has an own key `fallbacks`. Else `'main'`: `line` contains `cc_turn_origin=`. Else `'unknown'`.
-- Produces (rule, in `rewrite`): `sawMain` is true once a body of this process had the kind `'main'` (`resetFetch` clears it). `open` is `main.inFlight > 0` and (kind `'main'`, or kind `'unknown'` while `sawMain` is false). A route that never sends the turn line so keeps the manual prune of 0.1.5.
+- Produces (rule, in `rewrite`): `open` is `main.inFlight > 0` and the kind is not `'other'`. The flag of `/contextmon prune` needs `open`, so the manual prune works on a route without the turn line, as in 0.1.5. The automatic jumps (Task 6) need the kind `'main'`.
 - Produces (tests): `bodyOf` writes the system text `'x; cc_turn_origin=human;'` (was `'s'`); `subBodyOf(messages)` writes `'x; cc_is_subagent=true;'`; `plainBodyOf(messages)` writes `'s'`.
 
 - [ ] **Step 1: Write the failing tests** in `gate.test.ts`:
   - `bodyKind`: `'main'` for `system: [{ type: 'text', text: 'a; cc_turn_origin=human; b' }]`; `'other'` for the text `'a; cc_is_subagent=true; cc_turn_origin=human;'`, and for the main case plus `fallbacks: []`; `'unknown'` for the text `'a; cc_version=1;'`, for `system: 'cc_turn_origin=human'` (a string), for no `system`, for `system: []`, and for a first block with no `text`.
   - `the flag does not jump on a subagent body beside a main step`: state file with `flag: { keep: 0 }`, `enterMainStep(1)`, dispatch `subBodyOf([u('p'), sys(), call('t1'), res('t1'), sys(), a('done'), u('next')])`. Assert: the sent event is the given event object (no mark either); the state file still holds the flag; no prune file exists.
-  - `a body with no turn line takes the flag while no main body was seen`: the same messages through `plainBodyOf` after `resetFetch()`: the jump runs.
-  - `a body with no turn line takes no flag after a main body`: dispatch 1 `bodyOf` body with no flag, set the flag, dispatch the `plainBodyOf` body: no jump, the flag stays.
+  - `a compaction body takes no flag`: the same messages through `bodyOf` with a top-level `fallbacks: []` added to the JSON: the same asserts.
+  - `a body with no turn line takes the flag`: the same messages through `plainBodyOf`: the jump runs.
 - [ ] **Step 2:** Run `bash tools/test.sh`. Expected: the new tests fail (`bodyKind` is not defined).
 - [ ] **Step 3:** Implement `bodyKind`. In `rewrite`: compute the kind and `open`; the flag branch gives the reason `'gate'` when `open` is false (it replaces the present `'main'` reason; `'gate'` logs no event and keeps the flag). The mark condition becomes: `canMark` and (a stored note in the body, or a jump, or a flag with `open`). Add ` gate=<kind>` after `main=` in the `prune fetch` line and in the `prune shape` line. Change `bodyOf` and add the 2 helpers.
 - [ ] **Step 4:** Run both checks. Expected: all pass.
@@ -112,13 +112,13 @@ export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[
 Rules of `autoPick` (the caller checks `pruneEnabled` and the gate):
 
 - No turn: `'turn'`. `last` is the newest turn; `finished` is `turns.slice(0, -1).filter(t => t.finished)`; "the tokens" of a set of runs or messages is 1 call of `estimate` over the list of all their messages that are no riders (1 rounding for the whole set, never a sum of rounded parts).
-- **The newest turn is fresh** (`isFresh`). Candidates: the runs of `finished` without its newest `keepTurns` turns. No candidate: `'norun'`. J2: `rules.idle && idleGap` gives `{ runs: candidates, reason: 'idle' }`. J1: the candidates' tokens at or over `thresholdTokens` give `reason: 'turn-end'`; under it: `'under'`.
+- **The newest turn is fresh** (`isFresh`). Candidates: the runs of `finished` without its newest `keepTurns` turns. No candidate: `'norun'`. J2: `rules.idle && idleGap` and candidates' tokens at or over 1,000 (under that, a note can be larger than what it replaces) give `{ runs: candidates, reason: 'idle' }`. J1: the candidates' tokens at or over `thresholdTokens` give `reason: 'turn-end'`; under it: `'under'`.
 - **The newest turn runs** (not fresh). `rules.insideTurn` off, or the last message of the turn that is no rider is not a user tool message: `'turn'`. Fewer than 6 tool messages in the running turn: `'few'` (the rule of `/contextmon prune inside`; so a turn that `keepTurns` kept does not leave at the first tool step of the next turn). The kept part starts as in `jumpRuns`: at the 4th newest tool message of the running turn, 1 earlier when that one is a user message; with a thinking block in the turn it moves back to a tool-call message that starts with thinking, and with none in reach the result is `'thinking'`. S is the tokens of the turn's tool messages from the kept start on. The runs are those of every finished turn plus `runsIn` of the running turn before the kept start; W is their tokens. No run: `'norun'`. W at or over 8 x S and at or over 2,000 gives `reason: 'inside'`; else `'under'`.
 
 - [ ] **Step 1: Write the failing tests** in `jumps.test.ts`. Build bodies with the helpers of `fetchhelp.ts` and tool results of a chosen size; compute the expected tokens with `estimate` itself.
   - `J1 jumps at the threshold and not 1 under`: `thresholdTokens` equal to the candidates' tokens gives `reason: 'turn-end'`; that value plus 1 gives `'under'`.
   - `keepTurns leaves the newest finished turns`: 3 finished turns with 1 run each, a fresh newest turn, threshold 1: `keepTurns` 0 gives 3 runs, 1 gives the 2 oldest, 3 gives `'norun'`.
-  - `J2 needs the gap and the setting, and no threshold`: `idleGap` true and `idle` true with a threshold of 500000 gives `reason: 'idle'`; `idle` false gives `'under'`; `idleGap` true inside a running turn gives no `'idle'`.
+  - `J2 needs the gap and the setting, and no threshold`: `idleGap` true and `idle` true with a threshold of 500000 gives `reason: 'idle'`; `idle` false gives `'under'`; candidates of 999 tokens with `idleGap` true give `'under'`; `idleGap` true inside a running turn gives no `'idle'`.
   - `J2 comes before J1`: both hold: `'idle'`.
   - `J3 jumps at 8 x S and at 2,000`: a running turn with 6 tool messages whose W equals 8 x S and is over 2,000 gives `reason: 'inside'` and runs that end before the newest 4 tool messages; W 1 token under 8 x S gives `'under'`; W of 1,999 with a tiny S gives `'under'`.
   - `J3 takes the runs of a finished turn that keepTurns kept`.
@@ -133,22 +133,22 @@ Rules of `autoPick` (the caller checks `pruneEnabled` and the gate):
 ### Task 4: The first tool call of a body stays; what a note keeps and says
 
 **Files:**
-- Modify: `plugin/hooks/notes.ts` (`planJump`: the heading, `kept`; `replacementFor`; new `STUB_TEXT`, `unwrapNote`)
+- Modify: `plugin/hooks/notes.ts` (`planJump`: the heading, `kept`; `shortText`: the cut on code points; `replacementFor`; new `STUB_TEXT`, `SAID_LEAD`, `unwrapNote`)
 - Modify: `plugin/hooks/replace.ts` (`replace`)
 - Modify: `plugin/hooks/prunestate.ts` (`StoredRun`, `isRun`)
 - Test: `plugin/tests/notes.test.ts`, `plugin/tests/replace.test.ts` (new); `plugin/tests/fetchflow.test.ts` and `plugin/tests/fetchflow2.test.ts` (fixtures, see Step 3)
 
 **Live facts:** 9 probe sessions of the kept shape (the measurements file, P3, the series) -> warm in 8 of 9 (read through message 1, wrote 1,779 to 2,196; the 2 slow-start sessions wrote 12,009 and 12,019 after a full read of the first entry); every tool pair of turn 1 removed -> cold in 5 of 5.
 
-**Accepted (assumption, checked in Task 9):** a refused tool call arrives as a `tool_result` with `is_error: true` whose text ends with the person's comment.
+**Live facts:** `grep -a 'To tell you how to proceed, the user said:'` on the engine binary 2.1.332 -> the text of a refused tool call with a comment is `The user doesn't want to proceed with this tool use. [...] To tell you how to proceed, the user said:`, a newline, then the comment. Task 9 checks it in a session.
 
 **Interfaces:**
-- Produces: `StoredRun` and `RunPlan` gain `kept?: true`. `planJump` sets it on a run when no message before `run.start` in its `messages` has the role `assistant` and `messages[run.start + 1]` is a user tool message. `isRun` accepts a run with or without it. A stored run without it (a state of 0.1.5) keeps the note shape.
+- Produces: `StoredRun` and `RunPlan` gain `kept?: true`. `planJump` sets it on a run when no message before `run.start` in its `messages` has the role `assistant` and `messages[run.start + 1]` is a user message that holds a `tool_result` for every `tool_use` id of `messages[run.start]`. `isRun` accepts a run with or without it. A stored run without it (a state of 0.1.5) keeps the note shape.
 - Produces: `export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'` and `export function unwrapNote(note: string): string` (the note without the `<system-reminder>` line before it and after it).
 - Produces: `replacementFor(messages: readonly BodyMessage[], run: Span, note: string, role: 'user' | 'system', kept: boolean): { note: BodyMessage[]; riders: BodyMessage[] }`.
-  - **Error tails** (both shapes): for each `tool_result` block of the run with `is_error: true`, in order, 1 text block `'[tool error] ' + tail`, where `tail` is the last 1,000 characters of that result's text (text blocks joined by a newline, or the string content).
-  - **Note shape** (`kept` false): `note` is 1 message of `role` with these blocks: the note, the error tails, `keptBlocks(messages, run)`, the text of the user riders. `riders` is the run's `system` riders.
-  - **Kept shape** (`kept` true; when `messages[run.start + 1]` is no user tool message, the note shape applies): `note` is `[messages[run.start], results]`. The first item is the same object. `results` is a copy of `messages[run.start + 1]` whose `tool_result` blocks keep every field but `content`: the first gets `content: unwrapNote(note)`, each other one `content: STUB_TEXT`; its other blocks stay in place; after them come the error tails of the whole run, `keptBlocks(messages, { start: run.start + 2, end: run.end })` and the text of the user riders. `riders` as in the note shape.
+  - **A person's words** (both shapes): `export const SAID_LEAD = 'To tell you how to proceed, the user said:'`. For each `tool_result` block of the run whose text (text blocks joined by a newline, or the string content) contains `SAID_LEAD`, in order, 1 text block `'[the user said, at a refused tool call] ' + words`, where `words` is the whole text after the first `SAID_LEAD`, trimmed. No other result text stays.
+  - **Note shape** (`kept` false): `note` is 1 message of `role` with these blocks: the note, the person's words, `keptBlocks(messages, run)`, the text of the user riders. `riders` is the run's `system` riders.
+  - **Kept shape** (`kept` true; when `messages[run.start + 1]` is no user tool message, the note shape applies): `note` is `[messages[run.start], results]`. The first item is the same object. `results` is a copy of `messages[run.start + 1]` whose `tool_result` blocks keep every field but `content`: the first gets `content: unwrapNote(note)`, each other one `content: STUB_TEXT`; its other blocks stay in place; after them come the person's words of the whole run, `keptBlocks(messages, { start: run.start + 2, end: run.end })` and the text of the user riders. `riders` as in the note shape.
 - Produces: `replace` passes `run.kept === true`, puts every message of `note` into its `notes` map (value: `run.first`) and pushes `note`, then `riders`.
 - The heading of a note becomes: `[contextmon prune: <count> ran here, and the model read the output. The text left the context; read <file> to get it back.]`, with `<count>` as today (`1 tool call`, `N tool calls`).
 
@@ -156,7 +156,9 @@ Rules of `autoPick` (the caller checks `pruneEnabled` and the gate):
   - `notes.test.ts`, `the first call of a body stays`: `messages = [u('p'), sys(), tcall('t1'), res('t1'), sys('r1'), call('t2'), res('t2', 'own'), sys('r2'), a('done')]`, run `{ start: 2, end: 8 }`, `kept` true, note `wrapNote('N')`. Assert: `note.length === 2`; `note[0] === messages[2]`; `note[1].content` deep-equals `[{ type: 'tool_result', tool_use_id: 't1', content: 'N' }, { type: 'text', text: 'own' }]`; `riders` is `[messages[4], messages[7]]`.
   - `2 calls in the first message`: an assistant message with thinking, text and the tool calls `t1`, `t2`; a results message with both results and the text block `'mine'`. Assert: `note[0]` is the same object; the results' contents are `'N'` and `STUB_TEXT`; `'mine'` stands 1 time.
   - `kept false takes the note shape`, also for the body of the first test: 1 message of the given role whose first block is the wrapped note.
-  - `an error result keeps its tail`: a run whose second result has `is_error: true` and a text of 1,500 characters that ends in `'the user said: stop'`: the note message holds 1 block that starts with `'[tool error] '`, is 1,013 characters long and ends in `'the user said: stop'`; a result with no `is_error` adds no block. The same in the kept shape.
+  - `a refusal comment stays whole`: a run whose second result has the text `'The user doesn\'t want to proceed with this tool use. To tell you how to proceed, the user said:\n' + C` with a comment `C` of 3,000 characters: the note message holds 1 block equal to `'[the user said, at a refused tool call] ' + C`; a result with `is_error: true` and no lead adds no block. The same in the kept shape.
+  - `a cut never splits a character`: `shortText` of a `Bash` call whose command is 79 letters and then `'😀'` returns a string with no lone surrogate (it ends with the 79th letter or with the whole `'😀'`).
+  - `a first message with 2 calls whose results stand in 2 messages is not kept`: `planJump` leaves `kept` unset.
   - `planJump marks the first run of a body`: 2 runs, the first at the first assistant message: `runs[0].kept === true`, `runs[1].kept` is `undefined`; with a note message of an earlier stored run and no assistant message before the run: `kept` true.
   - `the heading says that the calls ran`: `planJump` of 1 run with 2 calls and the file `F` gives a note whose second line is `[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read F to get it back.]`.
   - `replace.test.ts`, `the kept pair is no waiting run`: replace the run of the first test with `kept: true`; collect the indices of the output messages that are keys of `notes`; assert that they are the 2 kept messages, that `runsIn(out, { start: 0, end: out.length }, indices)` is empty, and that `turnsOf(out, indices).length` equals `turnsOf(messages, new Set()).length`.
@@ -164,7 +166,7 @@ Rules of `autoPick` (the caller checks `pruneEnabled` and the gate):
 - [ ] **Step 2:** Run the tests. Expected: FAIL.
 - [ ] **Step 3:** Implement. Update the heading text in the present tests that hold it. The shared fixtures `T1` (`fetchflow.test.ts`) and `SYS` (`fetchflow2.test.ts`) start their first run at the first assistant message, so new jumps there take the kept shape. Each present test keeps its meaning: a test about the note message gets an earlier finished turn `u('p0'), sys(), a('a0')` in front of its body, and its indices move by 3; a test that needs a body of 1 turn keeps its body and asserts the kept shape. No assert about a note is dropped.
 - [ ] **Step 4:** Run both checks. Expected: all pass.
-- [ ] **Step 5: Commit** `feat: the first tool call of a body stays; a note keeps error tails and says that the calls ran`
+- [ ] **Step 5: Commit** `feat: the first tool call of a body stays; a note keeps a refusal comment and says that the calls ran`
 
 ### Task 5: Read and rerun, from the body
 
@@ -214,11 +216,11 @@ Rules:
 1. **Settings copy.** The first `rewrite` of a process, and the first after `dropSettings()`, awaits `readConfig($)` and keeps the result with the time of `$.clock.now()`. A later `rewrite` uses the copy; when the copy is older than 30,000 ms it starts `readConfig` again and does not await it (the result replaces the copy).
 2. **Qualify.** `rewrite` returns `undefined` when `state.off` is set, or when the state holds no run and no flag and `pruneEnabled` is false.
 3. **Pick.** `checkCalls` (rule 7) runs before the pick. With a flag, the flag branch runs as today (reasons `manual` and `inside`). When there is no flag, or `jumpRuns` returned a string for the flag (never after `marks` or a failed save), and `pruneEnabled` and the kind is `'main'` and `main.inFlight > 0` and `state.stopped === undefined`: `autoPick(messages, turns, notes, rules, idleGap)` with the rules from the copy. `idleGap` is true when an earlier body of the kind `'main'` with a main step in flight was seen in this process and `now` minus its time is over the cache lifetime plus 60,000 ms; the lifetime is `TTL_MS['1h']` when `engineMark(body)` holds `ttl: '1h'`, else `TTL_MS['5m']`. Every such body sets that time, after the pick. A string result of `autoPick` becomes `why` and logs no event.
-4. **Jump.** An automatic pick with runs first awaits `readConfig($)` once more: `pruneEnabled` false there means no jump (`why` `'off'`), and the result replaces the copy. Runs from either pick then go the present way: no jump and `prune-skip` `marks` without `canMark`; `saveJump`; `replace`; `logEvent($, 'prune', plan.tokens, reason)` with the pick's reason. `saveJump` stores `calls` as the present record merged with `removedCalls(messages, runs)` (the messages as they stood before the replacement); after an automatic jump it keeps `state.flag`, after a flag jump it drops the flag as today.
+4. **Jump.** An automatic pick with runs first awaits `readConfig($)` once more, and the result replaces the copy: `pruneEnabled` false there means no jump (`why` `'off'`); a changed prune key means 1 new `autoPick` with the new rules, whose result counts. When this request cleared the flag (`nothing`), the automatic save uses the state without the flag. Runs from either pick then go the present way: no jump and `prune-skip` `marks` without `canMark`; `saveJump`; `replace`; `logEvent($, 'prune', plan.tokens, reason)` with the pick's reason. `saveJump` stores `calls` as the present record merged with `removedCalls(messages, runs)` (the messages as they stood before the replacement); after an automatic jump it keeps `state.flag`, after a flag jump it drops the flag as today.
 5. **Mark.** The mark is set when `canMark` and one of: a stored note in the body, a jump, `open` with a flag, or the kind `'main'` with a main step in flight and `pruneEnabled`.
 6. **A kept first call.** `unacknowledgedAt` takes the lowest index of a note message of the unsent jump (`Math.min`), so the mark stands before the kept call.
 7. **Read and rerun.** For a body of the kind `'main'` with a main step in flight: `checkCalls(body.messages, state.calls ?? {})`; each read logs `prune-read` with 0 tokens and the tool name as the reason; each rerun logs `prune-rerun` with its tokens and the tool name. These calls never change the body.
-8. The `prune fetch` line gains ` rule=<reason or ->`. `resetFetch` clears the copy, the time, the counts and `sawMain`, and calls `resetReads()`.
+8. The `prune fetch` line gains ` rule=<reason or ->`. `resetFetch` clears the copy, the time and the counts, and calls `resetReads()`.
 
 - [ ] **Step 1: Write the failing tests** in `autojump.test.ts` (the fake engine; the settings file of the fake holds `pruneEnabled: true` unless a test says otherwise; `enterMainStep` before each dispatch):
   - `pruneEnabled off, no run, no flag: the event goes on unchanged`: the sent event is the given object; no file is written.
@@ -230,6 +232,7 @@ Rules:
   - `J3 jumps inside a turn`: a running turn with 8 tool messages where W is over 8 x S and over 2,000: reason `inside`; the newest 4 tool messages stand in the sent body.
   - `the first run keeps its call and the mark stands before it`: a jump whose run starts at the first assistant message: the stored run holds `kept: true`; the sent body holds that assistant message, a results message whose first `tool_result` content is the unwrapped note, and the `cache_control` on the message before the assistant message. The next dispatch of the same full body with 1 more turn makes no second jump for that run.
   - `an automatic jump keeps a waiting flag`: a flag `{ inside: true }` and a fresh body where J1 jumps: the state after the jump still holds the flag.
+  - `a new threshold in the file counts at once`: dispatch 1 body under the threshold 500000 (the copy is read); write the threshold 1000 with `pruneKeepTurns` 3 to the settings file; dispatch a J1 body with 1 finished turn within 1 s: no jump (the new rules keep that turn).
   - `off in the file stops the next jump at once`: dispatch 1 body under the threshold (the copy is read); write `pruneEnabled: false` to the settings file; dispatch the J1 body within 1 s: no jump, no prune file.
   - `dropSettings reads the file again`: 2 dispatches in 1 s read the settings file 1 time (the test wraps `f.$.fs.read` and counts the reads of the settings path); after `dropSettings()` the next dispatch reads it again; after 30,001 ms the next dispatch starts 1 more read.
   - `a read and a rerun log 1 event each`: a main body whose last assistant message calls `Read` on a path under `/contextmon/prune/`: 1 `prune-read` event, and none at the second dispatch of that body; after a jump, a new call with the tool and input of a removed call: 1 `prune-rerun` whose tokens are the stored number.
@@ -263,7 +266,7 @@ Rules:
 - Modify: `README.md` (sections Commands, Settings, Prune, Files, Stable interface)
 - Modify: `plugin/.claude-plugin/plugin.json` (`version` `0.2.0`)
 
-- [ ] **Step 1:** README. The Commands section says 12 settings questions, and that `/contextmon` also shows the prune settings and the session's prune state. The Files section stays as it is. The Settings table gains the 5 rows with the type, default and range text of the design's "Settings" table. The section "Prune (experimental)" becomes "Prune" and says, in this order: what a prune removes and keeps, and where the removed text is; the 3 jumps in 1 sentence each (turn end at the threshold, idle past the cache lifetime, inside a long turn with the newest 4 tool messages kept); that "kept whole" binds the turn-end and the idle jump while the inside-turn jump can pass the kept turns, and that with the inside-turn jump off each turn-end jump writes the kept turn again; that the first tool call of a session stays with its input; that `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off; a subsection with the heading `Seat` that holds the seat sentence of the design's "Seat" section, and that the automatic jumps need the engine's first-party route while `/contextmon prune` works on every route; the limits of the design's "Known limits" as a list. The Stable interface section names the 5 keys and the events `prune`, `prune-skip`, `prune-off`, `prune-read`, `prune-rerun` with their reasons.
+- [ ] **Step 1:** README. The Commands section says 12 settings questions, and that `/contextmon` also shows the prune settings and the session's prune state. The Files section stays as it is. The Settings table gains the 5 rows with the type, default and range text of the design's "Settings" table. The section "Prune (experimental)" becomes "Prune" and says, in this order: what a prune removes and keeps, and where the removed text is; the 3 jumps in 1 sentence each (turn end at the threshold, idle past the cache lifetime, inside a long turn with the newest 4 tool messages kept); that "kept whole" binds the turn-end and the idle jump while the inside-turn jump can pass the kept turns, and that with the inside-turn jump off each turn-end jump writes the kept turn again; that the first tool call of a session stays with its input; that `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off; a subsection with the heading `Seat` that holds the seat sentence of the design's "Seat" section, and that the automatic jumps need the engine's own request line (its first-party route, no other base URL, no attribution opt-out) while `/contextmon prune` works on every route; the limits of the design's "Known limits" as a list. The Stable interface section names the 5 keys and the events `prune`, `prune-skip`, `prune-off`, `prune-read`, `prune-rerun` with their reasons.
 - [ ] **Step 2:** Set the version. Run both checks and `claude plugin validate plugin`. Expected: all pass.
 - [ ] **Step 3: Commit** `docs: the prune in the README; 0.2.0`
 
@@ -272,8 +275,8 @@ Rules:
 - [ ] **Step 1:** With the build of this branch in the measuring harness, 5 sessions: a first jump (`/contextmon prune 0` after a first turn with tool calls). Pass: in 4 of 5 or more, the change request reads through message 1 and writes under 5,000 tokens (a slow-start session: a full read of the first entry), and the 2 requests after it are warm. Fewer: return to the owner before the release.
 - [ ] **Step 2:** `pruneEnabled` on, threshold 1000: a turn-end jump by itself (event reason `turn-end`); a jump inside a long turn (`inside`); 1 session with a gap past the cache lifetime (`idle`). Each: the cache numbers of the change request and of the next request.
 - [ ] **Step 3:** A background subagent beside a main step with `pruneEnabled` on: its requests show `gate=other` and leave unchanged; the main loop's show `gate=main`.
-- [ ] **Step 4:** 1 interactive session: its main-loop requests show `gate=main`, also after a compaction and after a resume. A request that is no main-loop turn and shows `gate=main`: return to the owner before the release.
-- [ ] **Step 5:** In that interactive session: refuse 1 tool call with a comment. Record where the comment sits in the body and whether its `tool_result` holds `is_error: true`. After a prune of that run the comment must stand in the sent body (the error tail). When it does not: return to the owner before the release.
+- [ ] **Step 4:** 1 interactive session: its main-loop requests show `gate=main`, also after a compaction and after a resume. List every request that is no main-loop turn with its kind. A subagent or a compaction with `gate=main`: return to the owner before the release. A fork with `gate=main` is accepted (Task 1).
+- [ ] **Step 5:** In that interactive session: refuse 1 tool call with a comment. Record the text of its `tool_result`. After a prune of that run the whole comment must stand in the sent body. When it does not: return to the owner before the release.
 - [ ] **Step 6:** P8 again for the 2 prune arms (the note text and the first replacement changed): 20 runs for each arm and kind. Rule: a prune arm more than 10 points under the no-prune arm of the first measurement: return to the owner.
 - [ ] **Step 7:** Write the results into the measurements file. Open the PR, run both checks, merge, tag `v0.2.0`.
 - [ ] **Step 8:** Return to the owner: the install and the public copy.
@@ -283,4 +286,6 @@ Rules:
 - Riders that leave with their run (the repeated reminder of P13): after 0.2.0 ran in real sessions and the events show its share.
 - The full text for a compaction summary (P5): the design accepts the pruned view.
 - A session whose full conversation is over the window when the prune stops applying (a lost state file): not measured; the design lists it as a known limit.
-- A fork, a body over the window: not measured, no rule changes.
+- A fork, a teammate loop, a body over the window: not measured, no rule changes.
+- The retention of prune files and state files: as in 0.1.5.
+- A second judging of the newest tool call after a reload (1 more `prune-read` or `prune-rerun` event).

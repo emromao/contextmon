@@ -91,7 +91,7 @@ contextmon changes only what is sent.
    and 1 of the settings file (later requests use the copy in memory, read
    again in the background when it is older than 30 s; a change through
    `/contextmon` drops the copy, and an automatic jump reads the file once more
-   before it saves);
+   before it saves, and picks again when a prune key changed);
    no other request waits for the disk.
 2. A block before the prune point never changes again once it was sent.
 3. No jump without the cache mark of "The cache mark": without it the same
@@ -231,9 +231,11 @@ A new `http.fetch` hook. It returns `next(e)` untouched unless all of these hold
    else **main** when the line holds `cc_turn_origin=`; else **unknown**. In
    2,263 logged requests the turn origin stands on every main-loop turn request
    and on no other one. The engine writes it on its first-party route only. An
-   automatic jump needs the kind main. The flag of `/contextmon prune` needs
-   main, or unknown in a process that saw no main body yet: so the manual prune
-   works on a route without the turn line, as in 0.1.5. Stored runs are replaced
+   automatic jump needs the kind main. The flag of `/contextmon prune` needs a
+   kind that is not other: so the manual prune works on a route without the
+   turn line, as in 0.1.5. A fork that sends the main conversation with nothing
+   added can show the kind main; a jump there stores runs of the main
+   conversation. Stored runs are replaced
    in every body that holds them, a fork's too: a fork carries the main
    conversation and reads the same cached prefix.
 
@@ -311,11 +313,14 @@ Shape of a replacement:
   again (about 20,500 tokens in the test sessions; cold in 5 of 5). With the
   first call in place the change request was warm in 8 of 9 runs. The API docs
   do not name this case.
-- **An error result keeps its tail.** For each `tool_result` of a removed run
-  with `is_error: true`, the note message (or the kept results message) holds 1
-  text block with the last 1,000 characters of that result. A refused tool call
-  is such a result, and the person's comment ends it (assumed; P16 did not
-  measure it, the second part checks it before the release).
+- **A person's words stay.** The engine writes a refused tool call with a
+  comment as a `tool_result` whose text holds `To tell you how to proceed, the
+  user said:` and then the comment (the engine's code, 2.1.332; P16 did not
+  measure it, the second part checks it in a session before the release). For
+  each such result of a removed run, the note message (or the kept results
+  message) holds 1 text block with the whole text after that lead.
+- A cut of a text (the 80 and 200 characters of a note line) falls on a code
+  point: a split character makes a body that the API refuses.
 - The first line of a note says that the calls ran, that the model read their
   output, and which file to read to get the text back (2026-11-29: a session
   wrote that it had answered "without reading" files whose calls a prune had
@@ -338,7 +343,9 @@ waiting tool messages of the finished turns, without the newest
 `pruneThresholdTokens`, the prune point jumps behind them.
 
 **J2, idle** (`pruneIdle`). The gap since the last qualifying request of this
-process is over 3,660 s. The same candidates as J1, with no threshold. The
+process is over 3,660 s. The same candidates as J1, with a floor of 1,000
+tokens in place of the threshold (under that, a note can be larger than what
+it replaces). The
 cache has expired, so the jump only makes a rewrite smaller. A clause for the
 first request of a process that resumed the session left the design: P6
 measured that request as warm (read 56,088, wrote 1,092 with no prune). J2 runs only when the body's last message starts a turn.
@@ -509,7 +516,8 @@ planned after these rules are applied. The results stand in
 - The first tool call of a body stays in context with its input; only its
   result is replaced.
 - The automatic jumps need the engine's turn line, which the engine writes on
-  its first-party route only. On another route only `/contextmon prune` jumps.
+  its first-party route only (not behind another base URL, not with the
+  attribution opt-out). On another route only `/contextmon prune` jumps.
 - With the prune on, the engine counts the pruned size while its stored
   conversation grows. When the prune stops applying (a lost or unreadable state
   file), the full conversation is sent again; over the window that request
