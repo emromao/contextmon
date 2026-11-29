@@ -1,0 +1,208 @@
+import { expect } from 'claude-code/testing'
+
+import { blocksOf, type BodyMessage } from '../hooks/body'
+import { enterMainStep } from '../hooks/cache'
+import { configPath } from '../hooks/config'
+import * as flow from '../hooks/fetchflow'
+import { unwrapNote } from '../hooks/notes'
+import { callHash } from '../hooks/reads'
+import { settle, type Fake } from './fake'
+import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, subBodyOf, u } from './fetchhelp'
+
+const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
+const on = { pruneEnabled: true, pruneThresholdTokens: 1000, pruneKeepTurns: 0 }
+const config = (f: Fake, keys = {}) => f.files.set(CONFIG, JSON.stringify({ ...on, ...keys }))
+const tool = (id: string, command = id) => ({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] })
+const big = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(3200) }] })
+const first = [u('p'), tool('t1'), big('t1'), tool('t2'), big('t2'), a('done'), u('next')]
+const fresh = [first[0]!, a('before the run'), ...first.slice(1)]
+
+async function send(f: Fake, text = bodyOf(fresh), origin?: { plugin: string }) {
+  const event = eventOf(text)
+  const leave = enterMainStep(1)
+  try {
+    await dispatch(f, event, origin)
+  } finally {
+    leave()
+  }
+  await settle()
+  return event
+}
+
+for (const setting of ['off', 'missing']) {
+  fetchTest(setting === 'off' ? 'pruneEnabled off, no run, no flag: the event goes on unchanged' : 'a missing settings file means off', async f => {
+    if (setting === 'off') config(f, { pruneEnabled: false })
+    const before = [...f.files]
+    const event = await send(f)
+    expect(sent[0]).toBe(event)
+    expect([...f.files]).toEqual(before)
+    expect(f.runs).toEqual([])
+  })
+}
+
+fetchTest('J1 jumps at a turn end', async f => {
+  config(f)
+  await send(f)
+  expect(filed[0]!.file).toBe(true)
+  const state = JSON.parse(filed[0]!.state!)
+  expect(Object.keys(state.calls).sort()).toEqual(['t1', 't2'].map(command => callHash('Bash', { command })).sort())
+  expect(out().messages[2].content[0].text).toBe(state.runs[0].note)
+  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune', reason: 'turn-end' })])
+  expect(f.logs[0]).toContain(' rule=turn-end ')
+})
+
+fetchTest('under the threshold nothing changes but the mark', async f => {
+  config(f, { pruneThresholdTokens: 500000 })
+  const text = bodyOf(fresh)
+  await send(f, text)
+  const want = JSON.parse(text)
+  want.messages[1].content.at(-1).cache_control = MARK
+  expect(out()).toEqual(want)
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('a subagent body and a body with no turn line never jump by themselves', async f => {
+  config(f)
+  for (const body of [subBodyOf, plainBodyOf]) {
+    const event = await send(f, body(fresh))
+    expect(sent.at(-1)).toBe(event)
+  }
+})
+
+for (const [gap, mark, jumps] of [
+  [3_660_001, MARK, true],
+  [3_659_000, MARK, false],
+  [360_001, { type: 'ephemeral' }, true],
+] as const) {
+  fetchTest('J2 uses the mark lifetime at gap ' + gap, async f => {
+    config(f, { pruneThresholdTokens: 500000 })
+    await send(f, bodyOf([u('start')], mark))
+    f.clock.ms += gap
+    await send(f, bodyOf(fresh, mark))
+    expect(f.files.has(P1)).toBe(jumps)
+    expect(f.rows.map(row => row.reason)).toEqual(jumps ? ['idle'] : [])
+  })
+}
+
+fetchTest('J3 jumps inside a turn', async f => {
+  config(f)
+  const messages = [u('p'), tool('t1'), big('t1'), tool('t2'), big('t2'), tool('t3'), res('t3'), tool('t4'), res('t4')]
+  const text = bodyOf(messages)
+  await send(f, text)
+  expect(f.rows.map(row => row.reason)).toEqual(['inside'])
+  expect(out().messages.slice(-4)).toEqual(JSON.parse(text).messages.slice(-4))
+})
+
+fetchTest('the first run keeps its call and the mark stands before it', async f => {
+  config(f)
+  answers.push(500) // The jump is still unacknowledged on the next request.
+  await send(f, bodyOf(first))
+  const run = JSON.parse(filed[0]!.state!).runs[0]
+  expect(run.kept).toBe(true)
+  expect(out().messages[1]).toEqual(first[1])
+  expect(out().messages[2].content[0]).toMatchObject({ type: 'tool_result', content: unwrapNote(run.note) })
+  expect(out().messages[0].content[0].cache_control).toEqual(MARK)
+  await send(f, bodyOf([...first, a('second answer'), u('third turn')]))
+  expect(out().messages[1]).toEqual(first[1])
+  expect(out().messages[0].content[0].cache_control).toEqual(MARK)
+  expect(f.events).toEqual(['prune'])
+})
+
+fetchTest('an automatic jump keeps a waiting flag', async f => {
+  config(f)
+  await flow.requestPrune(f.$, { inside: true })
+  await send(f)
+  const state = JSON.parse(filed[0]!.state!)
+  expect(state.flag).toEqual({ inside: true })
+  expect(f.rows.map(row => row.reason)).toEqual(['turn-end'])
+})
+
+fetchTest('a new threshold in the file counts at once', async f => {
+  config(f, { pruneThresholdTokens: 500000 })
+  await send(f, bodyOf([u('start')]))
+  config(f, { pruneKeepTurns: 3 })
+  f.clock.ms += 1
+  await send(f)
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('a changed keep rule is used when the settings copy picks a jump', async f => {
+  config(f)
+  await send(f, bodyOf([u('start')]))
+  config(f, { pruneKeepTurns: 3 })
+  await send(f)
+  expect(f.files.has(P1)).toBe(false)
+  expect(f.logs.at(-1)).toContain(' why=norun ')
+})
+
+fetchTest('off in the file stops the next jump at once', async f => {
+  config(f)
+  await send(f, bodyOf([u('start')]))
+  config(f, { pruneEnabled: false })
+  f.clock.ms += 1
+  const event = await send(f)
+  expect(sent.at(-1)).toBe(event)
+  expect(f.files.has(P1)).toBe(false)
+  expect(f.logs.at(-1)).toContain(' why=off ')
+})
+
+fetchTest('dropSettings reads the file again', async f => {
+  config(f, { pruneThresholdTokens: 500000 })
+  const read = f.$.fs.read
+  let reads = 0
+  f.$.fs.read = new Proxy(read, {
+    apply(target, receiver, args) {
+      if (args[0] === CONFIG) reads++
+      return Reflect.apply(target, receiver, args)
+    },
+  })
+  await send(f)
+  f.clock.ms += 1000
+  await send(f)
+  expect(reads).toBe(1)
+  flow.dropSettings()
+  await send(f)
+  expect(reads).toBe(2)
+  f.clock.ms += 30_001
+  await send(f)
+  expect(reads).toBe(3)
+})
+
+fetchTest('a read and a rerun log 1 event each', async f => {
+  config(f)
+  const read: BodyMessage = { role: 'assistant', content: [{ type: 'tool_use', id: 'read', name: 'Read', input: { file_path: P1 } }] }
+  const text = bodyOf([u('p'), read])
+  await send(f, text)
+  await send(f, text)
+  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-read', reason: 'Read', tokens: 0 })])
+  await send(f)
+  const tokens = JSON.parse(f.files.get(STATE)!).calls[callHash('Bash', blocksOf(tool('t1'))[0]!.input)]
+  expect(tokens).toBeGreaterThan(0)
+  await send(f, bodyOf([...fresh, tool('rerun', 't1')]))
+  expect(f.events).toEqual(['prune-read', 'prune', 'prune-rerun'])
+  expect(f.rows.at(-1)).toMatchObject({ event: 'prune-rerun', reason: 'Bash', tokens })
+})
+
+fetchTest("requestsSeen counts the session's requests", async f => {
+  const zero = { all: 0, checked: 0, main: 0 }
+  const counts = () => flow.requestsSeen(f.s.id)
+  expect(counts()).toEqual(zero)
+  config(f, { pruneThresholdTokens: 500000 })
+  await send(f)
+  await send(f, subBodyOf(fresh))
+  expect(counts()).toEqual({ all: 2, checked: 2, main: 1 })
+  await send(f, bodyOf(fresh), { plugin: 'other' })
+  expect(counts()).toEqual({ all: 2, checked: 2, main: 1 })
+  expect(flow.requestsSeen('another')).toEqual(zero)
+  const previous = f.s.id
+  f.s.id = 'another'
+  await send(f)
+  expect(counts()).toEqual({ all: 1, checked: 1, main: 1 })
+  expect(flow.requestsSeen(previous)).toEqual(zero)
+  flow.resetFetch()
+  expect(counts()).toEqual(zero)
+  config(f, { pruneEnabled: false })
+  await send(f)
+  await send(f)
+  expect(counts()).toEqual({ all: 2, checked: 0, main: 0 })
+})
