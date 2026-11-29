@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
-import { lastRequestMs, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
+import { enterMainStep, lastRequestMs, mainStep, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -50,20 +50,34 @@ test('sessionTtl: a throw, an empty output or a failed script is 5m', async () =
   expect(await sessionTtl(transcriptEngine(row(900, 0), 1).$, 'abc-1')).toBe('5m')
 })
 
+test('enter_main_step_counts_and_leaves_once', () => {
+  expect(mainStep().inFlight).toBe(0)
+  const leave = enterMainStep(7)
+  expect(mainStep()).toEqual({ inFlight: 1, messageCount: 7 })
+  leave(); leave()
+  expect(mainStep().inFlight).toBe(0)
+})
+
 test('registerCache: a main step sets lastRequestMs, a subagent step does not', async ($, on) => {
+  const inFlight: number[] = []
   let now = 1000
   // The test registrar cannot put a second unfiltered turn.step beneath this one.
   registerCache(((event: 'turn.step', hook: HookFor<'turn.step'>) => on(event, async function* ($, step, next) {
     const result = { turnId: step.turnId, index: step.index, answer: '', toolUses: [], stopReason: null, usage: null }
     const stream = Object.assign((async function* () { return result })(), { result: Promise.resolve(result) })
     const engine = { ...$, clock: { ...$.clock, now: async () => now } }
-    return yield* hook(engine, step, Object.assign(() => stream, next))
+    return yield* hook(engine, step, Object.assign(() => {
+      inFlight.push(mainStep().inFlight)
+      return stream
+    }, next))
   })) as On)
   const step = { turnId: 't1', index: 0, model: 'm', messageCount: 1 }
   expect(lastRequestMs()).toBeUndefined()
   for await (const _ of $.turn.step(step)) {}
   expect(lastRequestMs()).toBe(1000)
+  expect(inFlight[0]).toBe(1)
   now = 2000
   for await (const _ of $.turn.step({ ...step, agentId: 'a1' })) {}
   expect(lastRequestMs()).toBe(1000)
+  expect(inFlight[1]).toBe(0)
 })

@@ -31,15 +31,33 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 }
 
 let last: number | undefined
+const steps = new Set<{ messageCount: number }>()
 
 export function lastRequestMs(): number | undefined {
   return last
 }
 
+/** A step of the main loop starts; the returned function ends it. */
+export function enterMainStep(messageCount: number): () => void {
+  const step = { messageCount }
+  steps.add(step)
+  return () => { steps.delete(step) }
+}
+
+export function mainStep(): { inFlight: number; messageCount?: number } {
+  return { inFlight: steps.size, ...[...steps].at(-1) }
+}
+
 export function registerCache(on: On): void {
   on('turn.step', async function* ($, step, next) {
     // The cache lifetime counts from the main loop's last model request.
-    if (step.agentId === undefined) void $.clock.now().then(t => void (last = t), () => undefined)
-    return yield* next(step)
+    if (step.agentId !== undefined) return yield* next(step)
+    const leave = enterMainStep(step.messageCount)
+    try {
+      void $.clock.now().then(t => void (last = t), () => undefined)
+      return yield* next(step)
+    } finally {
+      leave()
+    }
   })
 }
