@@ -345,7 +345,8 @@ the first request); P3 measures a mark on one that is not the last message.
   saved. The next body then holds the new notes and no waiting tool message
   before them. Until a body that holds the jump's notes gets an answer under
   400, the hook keeps the mark right before the jump's first note, so the next
-  request still reads the unchanged part. This is held in memory alone: after a
+  request still reads the unchanged part; a later jump in that window leaves the
+  mark before the earlier jump's note. This is held in memory alone: after a
   process end in that window, 1 request can be cold.
 
 ### Compactions
@@ -412,7 +413,7 @@ planned after these rules are applied.
 | | Question | Rule |
 | --- | --- | --- |
 | P1 | Does the API accept a body with whole runs removed and a note message in their place: in a finished turn, and inside a running turn with thinking on? Do the later responses still hold thinking blocks? | Refused: try the note as a text block of the message before it; still refused: keep the tool calls and replace only the result contents, and return to the owner with the lost saving |
-| P2 | Which stable signal tells a main-loop request from a subagent's or a fork's (a field of the body, the tool ids of `tool.call` events)? | Pick the most direct one, and add the check to the measurement build before P1, P3 and P8 (until then a subagent's request during a main step can take the manual flag); none: keep the rule of "Which requests" |
+| P2 | Which stable signal tells a main-loop request from a subagent's or a fork's (a field of the body, the tool ids of `tool.call` events)? | Pick the most direct one, and narrow the gate in the measurement build before P1, P3 and P8 (a subagent's request during a main step can take the manual flag until the second part closes the gate on that signal); none: keep the rule of "Which requests" |
 | P3 | The read and write numbers of a change request and of the 2 requests after it, with the mark: for the first jump of a session, a later jump, a jump after a turn with no waiting tool message, a jump after a resume, a first jump in a session older than 1 hour, a jump with 1 kept turn over several turns, and a change request with no answer followed by the next request | A later jump that is cold: **stop**, return to the owner with the numbers |
 | P4 | Does a hook without a seat see the engine's requests? | Feeds the README's seat section |
 | P5 | Which requests of a compaction pass the hook, and do they qualify? What does a summary from a pruned view lose? | Report to the owner |
