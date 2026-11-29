@@ -22,6 +22,14 @@ export const SKIP_TEXT: Record<SkipReason, string> = {
 let runFile: string | undefined
 // Set while a /contextmon prune has queued its /compact and the command has not settled.
 let inFlight = false
+// Set when a prune stood, until the next context reading: right after a compaction the usage has none.
+let unread = false
+
+/** True while the context reading is still absent after a prune; a reading (`known`) ends it. */
+export function afterPrune(known: boolean): boolean {
+  if (known) unread = false
+  return unread
+}
 
 export const PRUNE_TEXT = {
   queued: 'the prune is queued.',
@@ -71,6 +79,7 @@ export async function answerPrune($: EngineInterface, e: SessionCompactInput, su
     }
     void logEvent($, 'prune', plan.tokens)
     logError($, `contextmon: prune hook: trigger=${e.trigger} messages=${e.messages.length} calls=${plan.calls} ms=${(await $.clock.now()) - startMs}`)
+    unread = true
     return { messages: plan.messages }
   } catch (err) {
     logError($, `contextmon: prune: ${err}`)
@@ -81,6 +90,7 @@ export async function answerPrune($: EngineInterface, e: SessionCompactInput, su
 /** The .catch handler's answer for a marker run. */
 export function abandonPrune($: EngineInterface): SessionCompactSkipped {
   inFlight = false
+  unread = false
   if (runFile !== undefined) void $.process.run(['rm', '-f', '--', runFile], RUN).catch(() => undefined)
   return skip($, 'budget')
 }

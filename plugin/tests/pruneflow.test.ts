@@ -71,12 +71,28 @@ test('any_other_compaction_takes_the_old_path', async ($, on) => {
   expect(b.files.size).toBe(0)
   expect(b.marks.get('ca-1')).toBe('idle')
 })
-test('an_absent_context_reading_changes_no_state_and_sends_no_line', async ($, on) => {
+test('an_absent_context_reading_without_a_prune_reads_as_0_percent_as_before', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on, { noReading: true, marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]) })
   await $.prompt.submit(typed())
   await clock.settle()
+  expect(b.marks.get('ca-1')).toBe('idle')
+})
+test('an_absent_context_reading_after_a_prune_changes_no_state_until_a_reading_comes', async ($, on) => {
+  const clock = mock.clock(on)
+  const o = { noReading: true, pct: 25, marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]) }
+  const b = engine(on, o)
+  await prune($)
+  await $.prompt.submit(typed())
+  await clock.settle()
   expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
   expect(b.reminders()).toBe(0)
-  expect(b.events).toEqual([])
+  expect(b.events).toEqual(['prune'])
+  // The first reading ends it: from then on an absent reading is 0 % again.
+  o.noReading = false
+  await $.prompt.submit(typed())
+  o.noReading = true
+  await $.prompt.submit(typed())
+  await clock.settle()
+  expect(b.marks.get('ca-1')).toBe('idle')
 })

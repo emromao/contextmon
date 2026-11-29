@@ -299,10 +299,10 @@ G4. Each attempt has an outcome, held in `$.state` for the session (a reload
   hook resets them after a compaction; the marker branch returns before that).
 - **One edit to existing code.** After a prune the context reading is absent
   (C11). Today `armLine` reads that as 0%, turns an armed state idle, and sends a
-  fresh reminder one prompt later whatever the growth. So `armLine` treats an
-  absent reading as "no reading" and changes nothing. With the prune off this
-  edit is neutral: after any other compaction the existing hook has already set
-  the state idle, and a fresh session is idle.
+  fresh reminder one prompt later whatever the growth. So after a prune stood, and until the next reading, `armLine` treats an
+  absent reading as "no reading" and changes nothing. Without a prune it reads
+  0% as before: a contextmon without a seat never hears a core compaction (C1),
+  and that 0% is what turns its armed state idle.
 - Expected visible effect: the context grows slower, so reminders and the dialog
   come later.
 

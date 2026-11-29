@@ -33,10 +33,11 @@ check() {
 
 check marker 2 '{"hook_event_name":"PreCompact","trigger":"manual","custom_instructions":"contextmon-prune"}'
 check 'marker with spaces' 2 '{"trigger":"manual", "custom_instructions" : " contextmon-prune "}'
+check 'marker with an escaped newline' 2 '{"custom_instructions":"\tcontextmon-prune\n"}'
 check auto 0 '{"trigger":"auto","custom_instructions":null}'
 check 'marker and more' 0 '{"trigger":"manual","custom_instructions":"contextmon-prune please"}'
 check 'marker in another field' 0 '{"cwd":"contextmon-prune","custom_instructions":"keep the plan"}'
 check 'marker quoted inside the text' 0 '{"custom_instructions":"say \"custom_instructions\":\"contextmon-prune\""}'
 check empty 0 ''
 check 'not json' 0 'not json'
-echo 'precompact.test: 8 cases pass'
+echo 'precompact.test: 9 cases pass'

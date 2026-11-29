@@ -231,7 +231,7 @@ A skip: `logEvent($, 'prune-skip', 0, reason)` and `{ skip: SKIP_TEXT[reason] }`
 
 - The hook's matcher stays `{ trigger: ['manual', 'auto', 'plugin'] }`, so a `precompute` never reaches the branch. The hook's first line: `if (isPruneRun(e)) return answerPrune($, e, () => suggestionBusy($))`. The marker branch does not touch `STATE` or `GATE`.
 - The registration gets `.catch(($, e, next) => (isPruneRun(e) ? abandonPrune($) : next(e)))`.
-- `context($)` also returns `known: boolean`: true when the usage has `tokens` or `percent`. `armLine` returns `undefined` before any state write when `known` is false. `compactDialog` and `workflowGate` stay as they are.
+- `context($)` also returns `known: boolean`: true when the usage has `tokens` or `percent`. `armLine` returns `undefined` before any state write when `known` is false and a prune stood since the last reading (`afterPrune(known)` in `pruneflow.ts`; added by the final review: without a prune an absent reading stays 0%, which resets a contextmon without a seat after a core compaction). `compactDialog` and `workflowGate` stay as they are.
 
 `engine.ts`, in `engine(on, o)`:
 

@@ -6,7 +6,7 @@
 # Last Changed: 2026-11-28 UTC
 
 input=$(cat 2>/dev/null) || exit 0
-if printf '%s\n' "$input" | grep -Eq '"custom_instructions"[[:space:]]*:[[:space:]]*"[[:space:]]*contextmon-prune[[:space:]]*"' 2>/dev/null; then
+if printf '%s\n' "$input" | grep -Eq '"custom_instructions"[[:space:]]*:[[:space:]]*"([[:space:]]|\\[nrt])*contextmon-prune([[:space:]]|\\[nrt])*"' 2>/dev/null; then
   echo 'contextmon: the prune did not run: its hook is not in the chain (README, "Prune"). Nothing was compacted.' >&2
   exit 2
 fi

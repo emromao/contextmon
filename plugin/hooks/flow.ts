@@ -8,7 +8,7 @@ import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-
 import { lastRequestMs, registerCache, sessionTtl } from './cache'
 import { type Config, readConfig } from './config'
 import { logError, logEvent } from './events'
-import { abandonPrune, answerPrune, isPruneRun } from './pruneflow'
+import { abandonPrune, afterPrune, answerPrune, isPruneRun } from './pruneflow'
 import {
   type AskState,
   type Outcome,
@@ -85,8 +85,8 @@ async function context($: EngineInterface): Promise<{ tokens: number; pct: numbe
 async function armLine($: EngineInterface): Promise<string | undefined> {
   const id = await $.session.id()
   const [cfg, ctx, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
-  // No reading yet: a 0 % would rearm an armed state.
-  if (!ctx.known) return undefined
+  // Right after a prune the usage has no reading: a 0 % would turn an armed state idle and send a fresh line.
+  if (afterPrune(ctx.known)) return undefined
   const threshold = thresholdOf(cfg)
   const state = asState(held.value)
   const next = rearm(state, threshold, ctx.pct)
