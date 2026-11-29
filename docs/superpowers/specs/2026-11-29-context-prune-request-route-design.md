@@ -1,7 +1,9 @@
 # Context prune on the request route: design
 
 Status: approved by the owner, 2026-11-29; amended the same day after P1 (the
-note's role, the mark on a string message: build 0.1.5). It replaces the second part
+note's role, the mark on a string message: build 0.1.5). Measured the same day:
+`2026-11-29-context-prune-request-route-measurements.md`; this file holds the
+rules that the results changed. It replaces the second part
 (the automatic trigger) of `2026-11-28-context-prune-design.md` and proposes to
 remove the compaction route that build 0.1.3 uses. Built on Claude Code 2.1.332.
 The intent, the terms, the note and the prune file of that design stay, except
@@ -106,8 +108,10 @@ R2. The event holds `url` and `init` only: no loop id (types). Other events
     (`tool.call`, `turn.step`, `turn.complete`) carry `agentId`, absent on the
     main loop.
 R3. Measured from a seat in the `append` tier. The types say: "Where the
-    organization's guard loads, only its own mods see engine requests." A hook
-    without a seat: not measured (P4).
+    organization's guard loads, only its own mods see engine requests." P4
+    (measured): a hook in the `user` tier gets no engine request; a plugin that
+    managed settings enable and no tier list names loaded in tier `prepend` and
+    saw every request.
 R4. "A hook that fails is skipped and the request goes on" (types).
 R5. Message 1 of a body (the second) can be a `system` role message of about 21,800
     tokens. The first process sends its content as an array of 1 block, a resumed
@@ -212,7 +216,10 @@ A new `http.fetch` hook. It returns `next(e)` untouched unless all of these hold
    `/v1/messages`, and the body is text that parses to an object with a
    `messages` array.
 3. For a jump: a step of the main loop is in flight (`turn.step` with no
-   `agentId`). P2 checks that signal and looks for a sharper one. Stored runs are
+   `agentId`). P2 (measured): that signal alone is not enough: the request of a
+   subagent that runs beside a main step shows it too. A subagent's body differs
+   from the main loop's in the count of `system` blocks and of tools; the gate
+   on a body signal is the first task of the second part. Stored runs are
    replaced in every body that holds them, a fork's too: a fork carries the main
    conversation and reads the same cached prefix.
 
@@ -238,7 +245,7 @@ back as 1 cold request (the designer's call).
   The memory answers from then on; a failure count or an off switch holds in
   memory also when the disk fails.
 - The time of the last qualifying request (for the idle jump) is kept in
-  memory. A new process does not know it; J2 has its own clause for a resume.
+  memory. A new process does not know it.
 - The flag of `/contextmon prune` is stored in the state file, so it reaches the
   next request also from another process.
 
@@ -294,12 +301,10 @@ waiting tool messages of the finished turns, without the newest
 `pruneThresholdTokens`, the prune point jumps behind them.
 
 **J2, idle** (`pruneIdle`). The gap since the last qualifying request of this
-process is over 3,660 s, or this is the first qualifying request of a process
-that resumed the session. The same candidates as J1, with no threshold. In the
-first case the cache has expired. In the second the request is cold as well,
-because the first message changes its form (R5); P6 confirms that, and the
-clause leaves the design if the request is warm. So the jump only makes a
-rewrite smaller. J2 runs only when the body's last message starts a turn.
+process is over 3,660 s. The same candidates as J1, with no threshold. The
+cache has expired, so the jump only makes a rewrite smaller. A clause for the
+first request of a process that resumed the session left the design: P6
+measured that request as warm (read 56,088, wrote 1,092 with no prune). J2 runs only when the body's last message starts a turn.
 
 **J3, inside a running turn** (`pruneInsideTurn`). The body's last message is a
 tool result. W is the estimate of all waiting tool messages before the newest 4
@@ -336,6 +341,12 @@ tokens read). An empty string is never changed: the mark then goes on the
 nearest earlier message that can hold it. A
 `system` role message with blocks can carry the mark (the engine marks one in
 the first request); P3 measures a mark on one that is not the last message.
+
+P3 (measured): with the mark a later jump, a jump inside a running turn and a
+first jump after a first turn with no tool call read through the mark. The
+first jump that removes the first tool call of the session reads only through
+the first user message and writes message 1 again, once for each session; the
+cause is open.
 
 - Between jumps the first waiting tool message does not move, so the mark stays
   on 1 position and keeps that entry alive (R6).
@@ -423,7 +434,8 @@ rewrite, the cache mark, the state, F1 to F4 and `/contextmon prune` as the only
 trigger, and the removal of the compaction route. No automatic jump and no new
 setting yet. It measures on a machine
 where contextmon has a seat. The second part (J1 to J3, the settings, 0.2.0) is
-planned after these rules are applied.
+planned after these rules are applied. The results stand in
+`2026-11-29-context-prune-request-route-measurements.md`.
 
 | | Question | Rule |
 | --- | --- | --- |
@@ -453,6 +465,11 @@ planned after these rules are applied.
   a jump that large fails as a write failure. P9 notes the largest file.
 - Riders stay in context. P13 measures their share of the tokens; the second
   part decides if a kind of rider can leave with its run.
+- A compaction after a prune makes its summary from the pruned view: a fact that
+  stood only in a removed result is not in it (P5: 0 of 3 against 3 of 3 with
+  no prune). The summary names the prune file.
+- Turning the prune off (F2, or a state with `off`) sends the full conversation
+  again as 1 cold request (P14: 347,838 tokens written in the test session).
 - The note line of an agent call no longer carries the agent's id; the id is in
   the call's output in the prune file.
 - A person who exports or resumes a session gets the full text; only the model
@@ -468,7 +485,10 @@ planned after these rules are applied.
 
 The prune needs contextmon where it sees the engine's requests (R3, P4). The
 README keeps its seat section and says: without that, the hook never runs and
-the prune does nothing; the compact suggestion works as before.
+the prune does nothing; the compact suggestion works as before. P4 (measured):
+with no seat `/contextmon prune` still answers that the next request prunes;
+the second part makes the command say when the hook saw no model request in
+the session.
 
 ## Tests
 

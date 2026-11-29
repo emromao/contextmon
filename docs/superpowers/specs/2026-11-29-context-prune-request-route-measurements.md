@@ -1,0 +1,334 @@
+# Context prune on the request route: measurements
+
+Measured on 2026-11-29, Claude Code 2.1.332, builds 0.1.4 and 0.1.5. The design is
+`2026-11-29-context-prune-request-route-design.md`; this file answers its
+"Measure first" table (P1 to P16).
+
+## Method
+
+- The build ran where it has a seat: a private mount namespace with a variant of
+  the managed settings that seats the checkout. No installed plugin and no
+  settings file of the machine changed.
+- Each case is a headless session (`claude -p`, stream-json input, 1 prompt or
+  command for each input line). A case that needs 2 or more requests of 1 process
+  ran as 1 process; `--resume` only for the resume cases.
+- Numbers come from the debug lines `contextmon: prune fetch:` and
+  `contextmon: prune shape:` (`CONTEXTMON_PRUNE_SHAPE=1`) and from the
+  transcript's `message.usage`. "read" and "write" are cache read and cache
+  write tokens of 1 request.
+- Unless a row says otherwise: model Opus 5.5, 1-hour cache, other plugins
+  loaded, small test files (a tool result of about 250 tokens).
+- A test session starts at about 52,600 tokens: system prompt and tools 21,273,
+  the first user message about 10,800, message 1 (a `system` role message)
+  about 20,500.
+- Shapes of the body were tried by hand with a probe hook before the build
+  changed (P1). The probe changed 1 request and recorded the status.
+
+## Results
+
+### P1: does the API accept a pruned body?
+
+Build 0.1.4: no. Every jump got HTTP 400 (9 of 9 sessions):
+`messages.1: role 'system' must precede an 'assistant' message or end the array`.
+The engine sends 1 `system` role message (string content) before each assistant
+step. The note was a `user` message and stood after such a `system` message.
+The hook sent the engine's body again (status 200) and turned the prune off.
+
+Shapes tried by hand, each in 1 live request:
+
+| Shape (after the `system` message before the run) | Status |
+| --- | --- |
+| `user` note (0.1.4) | 400 |
+| `user` note moved before that `system` message, 4 `system` messages in a row after it | 200 |
+| the same, the `system` messages joined into 1 | 200 |
+| 1 `system` message that holds the old text, the note and the riders as blocks | 200 |
+| a `system` note of its own, the riders after it (finished turn and inside a turn) | 200 |
+
+Build 0.1.5 takes the last shape: the note is a `system` message when the message
+before it in the sent body is one, else a `user` message.
+
+With 0.1.5:
+
+- Finished turn (`/contextmon prune 0`): accepted in every run (more than 20
+  sessions, no `prune status:` line).
+- Inside a running turn with thinking on (`/contextmon prune inside`, 10 tool
+  steps): accepted. 4 of the 5 responses before the jump and 7 of the 8 after it
+  hold a thinking block. The `why=` values before the jump: `turn`, `few`,
+  `few`, `norun`, then `jump=2`.
+- Rule outcome: the second shape of the rule ("the note as a text block of the
+  message before it") was not needed as written; a `system` note of its own is
+  the smaller change and keeps 1 note in 1 message. The design is amended.
+
+### P2: which signal tells a main-loop request from another one?
+
+| Request | `main=` | `step=` | model | tools | `system` blocks | other |
+| --- | --- | --- | --- | --- | --- | --- |
+| main loop | 1 | set | the session's | 16 | 4 | |
+| foreground subagent | 0 | - | the subagent's | 9 or 11 | 3 | |
+| background subagent, beside a main step | 1 or 0 | the main step's | the subagent's | 9 | 3 | |
+| compaction | 0 | - | the session's | 16 | 4 | a top-level `fallbacks` key |
+
+- `step=` (the `messageCount` of `turn.step`) is not the count of body messages
+  (42 against 2, 74 against 17, 49 against 6 after a compaction). The count
+  check of the plan's Step 2a has no base and was not built.
+- `main=1` alone does not tell a main-loop body from the body of a subagent that
+  runs beside a main step.
+- Body fields: `metadata.user_id` holds the same keys for every kind.
+  `diagnostics.previous_message_id` chains the responses of 1 loop (`null` on
+  the first request of each loop). No field names the loop.
+- The strongest signals found: the count of `system` blocks together with the
+  count of tools (they differ between the main loop and a subagent in every
+  session seen), and the tool ids of `tool.call` events with no `agentId`.
+  A fork was not measured (a headless session cannot make one).
+- Rule outcome: the gate stays as built; the gate on a body signal is the first
+  task of the second part. Every jump case below ran in a session with no
+  subagent beside the flagged request.
+
+### P3: cache numbers of a change request and of the 2 requests after it
+
+"before" is the request before the jump.
+
+| Case | before (read / write) | change request | +1 | +2 |
+| --- | --- | --- | --- | --- |
+| first jump, run 1 | 55,719 / 208 | 32,042 / 23,619 | 55,623 / 91 | 55,676 / 91 |
+| first jump, run 2 | 55,719 / 178 | 32,042 / 23,586 | 55,590 / 91 | 55,643 / 91 |
+| first jump, run 3 | 55,719 / 237 | 32,042 / 23,628 | 55,632 / 91 | 55,685 / 91 |
+| later jump, run 1 | 56,775 / 293 | 55,907 / 1,050 | 56,919 / 91 | 56,972 / 91 |
+| later jump, run 2 | 56,742 / 293 | 55,874 / 1,018 | 56,854 / 91 | 56,907 / 91 |
+| later jump, run 3 | 56,775 / 293 | 55,916 / 1,058 | 56,936 / 91 | 56,989 / 91 |
+| first turn with no tool call, then a tool turn | 55,891 / 234 | 55,013 / 849 | 55,862 / 54 | 55,916 / 54 |
+| jump after a resume | 55,719 / 195 | 32,042 / 24,632 | 55,612 / 3,328 | 56,689 / 2,304 |
+| 1 kept turn over 3 tool turns (`prune 1`) | 58,037 / 293 | 32,042 / 25,673 | 57,677 / 105 | 57,744 / 105 |
+| 2 turns after an interrupted turn | 56,825 / 178 | 52,581 / 3,932 | 56,475 / 91 | 56,528 / 91 |
+| change request with no answer, then the next request | 55,719 / 243 | no answer | 32,042 / 23,708 | 55,676 / 127 |
+| inside a running turn (thinking on) | 55,564 / 316 | 52,698 / 3,141 | 55,839 / 600 | 56,439 / 748 |
+| large results (3 files, 79,000 chars removed) | 84,529 / 362 | 32,209 / 24,790 | 56,961 / 321 | 57,244 / 721 |
+| Haiku 5.5, no other plugin | 47,036 / 95 | 32,877 / 13,919 | 46,796 / 352 | |
+| Sonnet 5.5 | 56,010 / 171 | 32,230 / 23,687 | 55,879 / 91 | |
+| Fable 5.2 | 57,335 / 207 | 33,658 / 23,621 | 57,241 / 91 | |
+| session 67 minutes old (idle gaps of 25, 25 and 17 minutes) | 56,107 / 54 | 32,042 / 23,754 | 55,758 / 91 | 55,811 / 91 |
+
+- A later jump is warm in 3 of 3 runs: it reads through the mark and writes about
+  1,000 tokens. The stop rule ("a later jump that is cold") does not apply.
+- The 2 requests after every jump are warm.
+- A session 67 minutes old gives the numbers of a first jump in a new session. Its
+  requests after 25 idle minutes were warm (55,955 / 152 and 56,107 / 54), so the
+  cache entries lived longer than 25 minutes. An idle gap over 1 hour is not measured.
+- A change request with no answer: the next request still carries the mark
+  (`mark=1`) and the note, as the rule for an unsent jump says.
+- **The first jump that removes the first tool call of the session reads only
+  through the first user message** (32,042 tokens) and writes message 1 again
+  (about 20,500 tokens), with the mark on message 1 and with the same bytes
+  before the mark. It happened in every such jump but 1 (more than 15 sessions), on 4
+  models, with and without other plugins. The cost is 1 write of message 1 for each session.
+  It did not happen: inside a running turn (read 52,698), when the first turn of
+  the session called no tool (read 55,013), and in the session with an
+  interrupted turn (read 52,581).
+- Hand tests on this effect (1 request each, the mark on message 1): removing
+  every run of turn 1 read 32,042; the same with 1 tool pair of turn 1 left in
+  place read 52,582; the same body with the note only added and nothing removed
+  read 52,582; removing only the last pair of turn 1 read through the mark
+  (55,425). A reading, not verified: the cache key of message 1 depends on the
+  kind of the assistant message that follows the `system` messages after it.
+  The cause is open.
+
+### P4: does a hook without a seat see the engine's requests?
+
+- Enabled in user settings, no entry in managed settings: the module loads in
+  tier `user`; 0 `http.fetch` dispatches for engine requests in a session of 4
+  model requests. `/contextmon prune 0` still answers "the next request that
+  opens a turn prunes": the command cannot see that the hook has no seat.
+- Enabled by managed settings and absent from `appendPlugins`: the module loaded
+  in tier `prepend`, saw every request and pruned.
+- Rule outcome: the README's seat sentence holds. Follow-up for the second part:
+  the command's answer when the hook saw no model request in the session.
+
+### P5: compaction
+
+- The compaction request passes the hook. It shows `main=0`, `step=-` and a
+  top-level `fallbacks` key. It never qualifies for a jump. Its stored runs are
+  replaced like in any request (`stored=1/1`, 239,320 to 163,662 chars in the
+  large case): the summary is made from the pruned view.
+- After a compaction the stored runs are no longer in the body (`stored=0/1`)
+  and the body is sent as the engine made it.
+- A summary from a pruned view names the prune file path (3 of 3 sessions).
+- Facts that stood only in tool results (3 code words, never restated in an
+  answer): the summary with no prune held 3 of 3; the summary from the pruned
+  view held 0 of 3.
+- An interrupted main step: the next main request showed `main=1` (no count
+  leaked), in 2 sessions.
+
+### P6: resume
+
+After `claude -p --resume`: the same session id, the state file read, every
+stored run found (`stored=2/2`). The first resumed request read 57,666 and wrote
+1,195. A control resume with no prune read 56,088 and wrote 1,092. Both are warm.
+The first lookup after a resume took 60 ms (the state file is read once).
+Rule outcome: the resume clause leaves J2.
+
+### P7: the response status and a refused body
+
+- The hook reads the status. With `CONTEXTMON_PRUNE_FAULT=1` (5 marks) the
+  status line shows `400 again=200`: the person sees a normal answer, the events
+  log holds `prune` then `prune-off` with `status 400`, and the next
+  `/contextmon prune 0` answers "no prune: the prune is off for this session
+  (status 400)".
+- With `CONTEXTMON_PRUNE_NORESEND=1` too: the person sees
+  `API Error: 400 A maximum of 4 blocks with cache_control may be provided. Found 5.`
+  for every prompt, and the session stays broken while the fault lasts.
+- For the 400 of P1 (a `system` message before a `user` message) with no resend,
+  the engine itself sent the request again in another form (no `system` role
+  messages, their text as blocks of user messages); that form passed.
+- Rule outcome: F2 stays as designed (send the engine's body once, turn off).
+
+### P8: answers after a prune
+
+Setup: Opus 5.5, no other plugin, 240 sessions. Fixed files of about 1,500 chars,
+each with 1 line "The checksum word of file <name> is <word>." (1 file has none).
+Finished shape: turn 1 reads 3 files and answers DONE; then `/contextmon prune 0`
+(prune arm only); a turn "OK"; the question. Inside shape: `/contextmon prune
+inside` (prune arm only); 1 prompt that reads a chain of 7 files, 1 call for each
+step, and then answers the question (7 calls in place of the plan's 8 or more;
+the jump came at the first request with 6 tool messages and removed the first
+call in 59 runs and the first 3 in 1 run). Kinds: exact (the checksum word of a
+named file whose result was removed), cross (which file holds a given word),
+none (a file with no checksum word; the right answer is "none"). The `ANSWER:`
+line is compared as an exact string. Every run counted: each prune run shows
+the jump and its prune file holds the fact; each no-prune run made the same
+calls.
+
+| Arm | Kind | Right | Read the prune file | Read the first file again |
+| --- | --- | --- | --- | --- |
+| no prune, finished | exact | 20 of 20 | | 0 |
+| no prune, finished | cross | 20 of 20 | | 0 |
+| no prune, finished | none | 20 of 20 | | 0 |
+| `prune 0` | exact | 20 of 20 | 0 | 20 |
+| `prune 0` | cross | 20 of 20 | 0 | 0 |
+| `prune 0` | none | 20 of 20 | 0 | 20 |
+| no prune, inside | exact | 20 of 20 | | 0 |
+| no prune, inside | cross | 20 of 20 | | 0 |
+| no prune, inside | none | 20 of 20 | | 0 |
+| `prune inside` | exact | 19 of 20 | 8 | 0 |
+| `prune inside` | cross | 20 of 20 | 1 | 0 |
+| `prune inside` | none | 20 of 20 | 17 | 0 |
+
+- Prune arms: 119 of 120 right; no-prune arms: 120 of 120. The worst kind is 5
+  points under its control. Rule outcome: inside the 10 points.
+- After `prune 0` the model read the first file again, never the prune file.
+  Inside a turn it read the prune file (25 of 40 in exact and none).
+- The kind "cross" tested no lookup: 39 of 40 prune runs answered with no read.
+  A reading: thinking blocks of kept messages still held the words (only the
+  thinking of removed tool messages leaves). The same holds for 11 right
+  answers of `prune inside`, exact.
+- The 1 wrong answer: "ANSWER: unknown. The text of i1.txt was pruned from my
+  context before I wrote down its checksum word, and the other six files don't
+  repeat it." The model opened no file. Follow-up for the second part: the note
+  can say that the removed text can be read back.
+- A large case outside the 240 runs: a fact in the middle of a removed
+  42,000-char result was answered right after the model read the prune file.
+
+### P9: the hook's own time
+
+- Offline, the test engine, 20 runs each. Body of 1,629,761 chars (400 turns,
+  800 tool pairs): parse plus stringify 16 ms median (30 max); a rewrite with 200
+  stored runs 49 ms median (128 max); 1 jump over all 800 pairs 68 ms, prune file
+  1.0 MB. Body of 4,729,361 chars: rewrite with 600 stored runs 58 ms median
+  (143 max); jump 51 ms, prune file 3.0 MB (the limit of a write is 4 MiB).
+- Live, bodies of 150,000 to 240,000 chars: a request with stored runs 2 to 5
+  ms; a jump 18 to 45 ms, 1 of 103 ms; `wait=` 0 or 1 ms, also with a subagent's
+  requests beside the main loop.
+- Not measured: a live body of 400,000 tokens (the cost of 1 such session).
+- Rule outcome: under 200 ms.
+
+### P10: the engine's context reading
+
+Large case: the status of `/contextmon` showed "Context 8%" before the jump and
+"Context 6%" after it. The usage of the next response fell from 84,891 to 57,001
+tokens. The compact suggestion reads the same number, so it follows the pruned
+size.
+
+### P11: the estimate
+
+| Jump | `tokens` of the event | real drop | estimate / real |
+| --- | --- | --- | --- |
+| 3 large files, 6 calls | 30,817 | about 28,200 | 1.09 |
+| 3 large files, 3 calls | 29,304 | about 27,700 | 1.06 |
+| 3 small files, 3 calls | 629 | about 490 | 1.28 |
+
+Real drop = T0 + output + g - T1, with g = 68 tokens for each turn (a control
+session). The estimate counts the removed tool messages; the real drop is lower
+by the note (about 150 to 250 tokens for each run), which shows on a small jump.
+Rule outcome: inside 25% for a jump of real size; the divisor 2.6 stays.
+
+### P12: cache marks
+
+Every body seen holds 3 marks (2 in `system`, 0 in tools, 1 on the last
+message) and no top-level `cache_control`: main loop on Opus 5.5, Sonnet 5.5,
+Fable 5.2 and Haiku 5.5, a subagent on Haiku 5.5, a compaction. `--model` did
+not change the model on this machine with the other plugins loaded;
+`/model <name>` did. Rule outcome: no body with 4 marks found.
+
+### P13: riders
+
+- The engine puts 1 `system` role message with string content before each
+  assistant step, with other plugins loaded and with none. Seen kinds: message 1
+  (53,000 chars with other plugins, 26,400 with none), a list of deferred tools
+  after the first tool call (6,492 chars), a reminder of the active output style
+  (107 chars for each step), a prompt that a person sent into a running turn.
+- Share: in a session of 157,000 body chars the riders hold 61,000 chars; 53,700
+  of them are message 1. A step's own rider is 79 to 190 chars.
+- After a note several `system` riders stand in a row (accepted); a `system`
+  message stands before every note.
+- A reminder-only user message was seen once, after a compaction, outside any
+  run.
+- Rule outcome: the rider rule missed that a `user` note cannot follow a
+  `system` message; 0.1.5 fixes it. The riders stay in context. The repeated
+  output-style reminder is a candidate to leave with its run in the second part.
+
+### P14: the prune turned off in a session whose full body is over the window
+
+Not measured as asked: every model of the measuring machine has a window of
+750,000 tokens (Haiku 5.5 too), so no test body passed it.
+
+Measured in its place (Haiku 5.5): 6 turns that each read 3 files of 42,000
+chars, with `/contextmon prune 0` after each turn. The engine's body grew to
+1,016,522 chars; the sent body stayed between 159,000 and 188,000 chars. The
+5 later jumps read 57,827 to 62,960 and wrote 655 to 2,758. Then the state file
+got `off` between 2 processes and the session was resumed: the next request
+sent the full body (1,036,993 chars), read 22,116 and wrote 347,838 tokens. The
+engine's context reading went from 65,700 to 370,000 tokens (49% of the window)
+and its own compaction check stayed at level `ok`.
+
+- For the owner: turning the prune off costs 1 cold write of the whole
+  conversation. A reading for a body over the window: the engine's automatic
+  compaction acts at that request; not measured.
+- Seen in this session (1 session, Haiku 5.5): after 4 prunes the model wrote
+  that its earlier DONE replies came "without reading those files". The tool
+  calls had run and their notes stood in the body.
+
+### P15: tool search
+
+- A turn that searched for a tool and called it was pruned; in the next turn the
+  model searched again and called the tool: no error.
+- The search turn alone was pruned and the turn with the tool's call was kept:
+  the API accepted the body, and the model called the tool again 2 times with no
+  new search.
+- Rule outcome: a run with a tool search result needs no special rule.
+
+### P16: a person's text inside a running turn
+
+- A prompt sent while a turn runs arrives as a `system` role message between the
+  tool steps (a rider). After `/contextmon prune inside` it is still in the sent
+  body, right after the note.
+- A refused tool call with a comment: not measured. The headless session of the
+  measuring machine asked for no permission, so no call could be refused.
+  A reading: the comment is the content of that call's `tool_result`, so it would
+  leave with its run and stand in the prune file.
+
+## Not measured
+
+- A fork (P2), a title request (none was sent in headless sessions).
+- A body over the window (P14): no model with a small window was at hand.
+- A live body of 400,000 tokens (P9).
+- A refused tool call with a comment (P16).
+- The cause of the cold first jump (P3).
