@@ -3,14 +3,16 @@ import { expect, mock, test, type Engine } from 'claude-code/testing'
 
 import { HELP_TEXT, optionsFor, parseArgs, statusText, valueFrom } from '../hooks/command'
 import { DEFAULTS } from '../hooks/config'
-import { PRUNE_TEXT } from '../hooks/pruneflow'
+import { FETCH_TEXT } from '../hooks/fetchflow'
+import { dropMemory } from '../hooks/prunestate'
 import { engine } from './engine'
 
 const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 const run = ($: Engine, args = '') => $.command.run({ command: 'contextmon', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
 test('parseArgs', () => {
-  expect([' ', 'on', ' OFF ', 'config', 'x', 'on off', ' Prune '].map(parseArgs)).toEqual(['status', 'on', 'off', 'config', 'help', 'help', 'prune'])
+  expect([' ', 'on', ' OFF ', 'config', 'x', 'on off', ' Prune ', 'prune 3', 'prune INSIDE', 'prune 11', 'prune x', 'prune 1 2'].map(parseArgs))
+    .toEqual(['status', 'on', 'off', 'config', 'help', 'help', { prune: { keep: 0 } }, { prune: { keep: 3 } }, { prune: { inside: true } }, 'help', 'help', 'help'])
 })
 test('optionsFor: the current value first, 4 labels at most', () => {
   expect(optionsFor('thresholdPct', DEFAULTS)).toEqual(['20 (now)', '30', '40'])
@@ -119,34 +121,13 @@ test('config_dialog_bad_other_keeps_the_value', async ($, on) => {
   b.open[2]!.fail()
   await b.settle()
 })
-test('prune_queues_one_compact_with_the_marker', async ($, on) => {
-  const clock = mock.clock(on)
+test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
+  mock.clock(on)
   const b = engine(on)
+  dropMemory()
   await bind($)
-  expect((await run($, 'prune')).text).toBe(PRUNE_TEXT.queued)
-  expect((await run($, 'prune')).text).toBe(PRUNE_TEXT.inFlight)
-  await clock.settle()
-  expect(b.commands).toEqual(['contextmon-prune'])
-  expect((await run($, 'prune')).text).toBe(PRUNE_TEXT.queued)
-  await clock.settle()
-  expect(b.commands.length).toBe(2)
-})
-test('prune_refuses_while_a_compaction_is_pending_or_an_agent_runs', async ($, on) => {
-  const clock = mock.clock(on)
-  const b = engine(on, { marks: new Map<string, unknown>([['pending:ca-1', { tokens: 1 }]]), agents: [{ status: 'pending' }] })
-  await bind($)
-  expect((await run($, 'prune')).text).toBe(PRUNE_TEXT.pending)
-  b.marks.delete('pending:ca-1')
-  expect((await run($, 'prune')).text).toBe(PRUNE_TEXT.busy)
-  await clock.settle()
+  expect((await run($, 'prune 1')).text).toBe(FETCH_TEXT.flagged({ keep: 1 }))
+  expect(JSON.parse(b.files.get('/h/.claude/contextmon/prune/ca-1/state.json')!).flag).toEqual({ keep: 1 })
   expect(b.commands).toEqual([])
-})
-test('a_rejected_compact_command_is_logged_and_frees_the_next_prune', async ($, on) => {
-  const clock = mock.clock(on)
-  const b = engine(on, { commandFails: true })
-  await bind($)
-  await run($, 'prune')
-  await clock.settle()
-  expect(b.events).toEqual(['prune-skip'])
-  expect((await run($, 'prune')).text).toBe(PRUNE_TEXT.queued)
+  expect(b.compacts).toEqual([])
 })

@@ -75,3 +75,11 @@ test('veto_keeps_armed_and_continues', async ($, on) => {
   expect(b.events.at(-1)).toBe('compact-failed')
   expect(b.continues()).toEqual([CONTINUE_TEXT])
 })
+
+test('an_absent_context_reading_reads_as_0_percent', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { noReading: true, marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]) })
+  await $.prompt.submit(typed())
+  await clock.settle()
+  expect(b.marks.get('ca-1')).toBe('idle')
+})

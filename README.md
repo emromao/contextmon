@@ -19,7 +19,8 @@ Built on Claude Code 2.1.332.
 - `/contextmon on`: enable suggestions and clear this session's “Not this session” choice.
 - `/contextmon off`: disable suggestions without changing the threshold.
 - `/contextmon config`: answer seven settings questions. The current value appears first; for number settings you can enter another whole number under Other. Each valid answer is saved immediately. Esc ends the dialog without undoing saved answers.
-- `/contextmon prune`: replace the tool calls and results in context by short notes, once (experimental; see Prune).
+- `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
+- `/contextmon prune inside`: prune within the running turn on its next request.
 
 ## Settings
 
@@ -35,10 +36,14 @@ Built on Claude Code 2.1.332.
 
 ## Prune (experimental)
 
-`/contextmon prune` compacts through contextmon's own hook: each run of tool calls and results becomes a note, and your prompts and Claude's answers stay as they were.
-The removed text is saved in the prune file (see Files); an image in a removed result is not saved.
+On the next request that opens a turn, `/contextmon prune [n]` replaces runs of tool calls and results from finished turns with short notes.
+The newest `n` finished turns stay whole, and the removed text goes into the prune file (see Files).
+`/contextmon prune inside` prunes within a running turn, keeping its newest 4 tool messages.
+Only the model reads the pruned view; the transcript stays whole.
+Reminders and system messages stay in context.
 The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings.
-Without that seat nothing is compacted, and one line says so.
+Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before.
+An image in a removed result is not saved.
 
 ## Files
 
@@ -47,11 +52,12 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/config.json`: settings. A missing or invalid value uses its default; changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
+- `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 
 ## Stable interface
 
 - Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, and `workflowWaitPts`.
-- Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens` (context tokens), and `reason` on 3 events: `refused` (`subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact-failed` (`veto` or `error`) and `prune-skip` (`nothing`, `pending`, `busy`, `size`, `write`, `error`, `budget` or `rejected`). Event names: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused`, `compact`, `compact-failed`, `dropped`, `prune`, and `prune-skip`.
+- Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens` (context tokens; for `prune`, the estimate of what the jump removed), and `reason` on `refused` (`subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact-failed` (`veto` or `error`), `prune` (`manual` or `inside`), `prune-skip` (`nothing`, `marks`, `shape`, `write` or `error`), and `prune-off` (`shape`, `write`, `error` or `status <n>`). Event names: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused`, `compact`, `compact-failed`, `dropped`, `prune`, `prune-skip`, and `prune-off`. Version 0.1.4 changes the reasons of `prune-skip`.
 - Compaction dialog header: `Compact`.
 
 ## Update
