@@ -25,12 +25,16 @@ export const given: FetchEvent[] = []
 export const filed: { file: boolean; state: string | undefined }[] = []
 export const answers: number[] = []
 
-export function bodyOf(messages: BodyMessage[]): string {
+function markedBody(messages: BodyMessage[], text: string): string {
   const last = messages.at(-1)!
   const blocks = last.content as Block[]
   const marked = { ...last, content: [...blocks.slice(0, -1), { ...blocks.at(-1)!, cache_control: MARK }] }
-  return JSON.stringify({ model: 'm', system: [{ type: 'text', text: 's', cache_control: MARK }], messages: [...messages.slice(0, -1), marked] })
+  return JSON.stringify({ model: 'm', system: [{ type: 'text', text, cache_control: MARK }], messages: [...messages.slice(0, -1), marked] })
 }
+
+export const bodyOf = (messages: BodyMessage[]): string => markedBody(messages, 'x; cc_turn_origin=human;')
+export const subBodyOf = (messages: BodyMessage[]): string => markedBody(messages, 'x; cc_is_subagent=true;')
+export const plainBodyOf = (messages: BodyMessage[]): string => markedBody(messages, 's')
 
 export function eventOf(body: FetchEvent['init']['body']): FetchEvent {
   return { url: URL, init: { method: 'POST', headers: { a: 'b' }, body } }

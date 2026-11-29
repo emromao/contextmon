@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { countMarks, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
+import { bodyKind, countMarks, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
 import { mainStep } from './cache'
 import { RUN } from './config'
 import { logError, logEvent } from './events'
@@ -83,6 +83,8 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     const earlier = unsent
     let unacknowledgedAt = Infinity
     const main = mainStep()
+    const kind = bodyKind(body)
+    const open = main.inFlight > 0 && kind !== 'other'
     let waiting = 0
     let marks = 0
     let why = '-'
@@ -106,7 +108,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
       const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
       const flag = state.flag
       if (flag) {
-        const runs = state.stopped !== undefined ? 'stopped' : !main.inFlight ? 'main' : jumpRuns(messages, turns, notes, flag)
+        const runs = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag)
         if (typeof runs === 'string') {
           why = runs
           if (runs === 'nothing') {
@@ -127,7 +129,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
           } else why = 'failed'
         }
       }
-      if (canMark && (stored.notes.size || state.flag || jump)) mark = setMark(messages, markAt, stamp)
+      if (canMark && (stored.notes.size || jump || (flag && open))) mark = setMark(messages, markAt, stamp)
     } catch {
       await fail($, await loadState($), 'error').catch(() => undefined)
       messages = stored.messages
@@ -137,7 +139,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     }
 
     const rewritten = stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
-    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'} marks=${marks} main=${main.inFlight} step=${main.messageCount ?? '-'} why=${why} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
+    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
     if (rewritten === undefined) return undefined
     const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
     return first === undefined ? { body: rewritten } : { body: rewritten, first }
@@ -179,7 +181,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     if (body) {
       const { keys, roles, riders, blocks, marks, model, tools, system } = shapeOf(body)
       const { inFlight, messageCount } = mainStep()
-      logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} step=${messageCount ?? '-'} chars=${text.length}`)
+      logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} gate=${bodyKind(body)} step=${messageCount ?? '-'} chars=${text.length}`)
     }
   }
   const r = await rewrite($, text)
