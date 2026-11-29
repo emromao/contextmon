@@ -2,7 +2,8 @@
  * Pure compact suggestion rules: the arming, the Compact dialog's shape and outcome, its deadline and the
  * texts the model reads. No `$`, no I/O: the runtime module applies them.
  */
-export type AskState = 'idle' | 'off' | { armed: number }
+import type { AskState } from '../types'
+export type { AskState }
 export type Outcome = { kind: 'yes' | 'other' | 'next' | 'off' | 'esc' | 'timeout'; instructions?: string }
 
 export type Ttl = '5m' | '1h'
