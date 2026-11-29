@@ -1,11 +1,12 @@
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
-import { HELP_TEXT, QUESTIONS, optionsFor, parseArgs, statusText, valueFrom } from '../hooks/command'
+import { HELP_TEXT, NO_REQUEST_TEXT, QUESTIONS, optionsFor, parseArgs, pruneAnswer, registerCommand, sessionText, statusText, valueFrom } from '../hooks/command'
 import { DEFAULTS } from '../hooks/config'
-import { FETCH_TEXT } from '../hooks/fetchflow'
+import { FETCH_TEXT, resetFetch, rewrite } from '../hooks/fetchflow'
 import { dropMemory } from '../hooks/prunestate'
 import { engine } from './engine'
+import { fake, settle } from './fake'
 
 const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 const run = ($: Engine, args = '') => $.command.run({ command: 'contextmon', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
@@ -46,6 +47,23 @@ test('statusText: names the state, each setting, the context and the lifetime', 
   for (const part of ['20%', '34%', '10 min', '1h', 'nothing', '10 points', '20 points', '5 points']) expect(text).toContain(part)
   expect(statusText({ ...DEFAULTS, enabled: false, workflowWaitPts: 0 }, 1, '5m')).toContain('Workflow wait off')
 })
+const noRequests = { all: 0, checked: 0, main: 0 }
+const emptyState = { runs: [], fails: 0 }
+
+test('sessionText reports run and request counts and why prune stopped', () => {
+  expect(sessionText(noRequests, emptyState)).toBe(' This session: 0 runs replaced; 0 model requests seen; 0 main-loop bodies of 0 checked.')
+  const runs = [{ first: 'a', last: 'b', note: '1' }, { first: 'c', last: 'd', note: '2' }]
+  expect(sessionText({ all: 3, checked: 3, main: 2 }, { runs, fails: 0, off: 'status 400' }))
+    .toBe(' This session: 2 runs replaced; 3 model requests seen; 2 main-loop bodies of 3 checked; prune off: status 400.')
+  expect(sessionText(noRequests, { ...emptyState, stopped: 'write' })).toContain('; prune off: write.')
+  expect(sessionText(noRequests, { ...emptyState, off: 'state' })).toContain('; prune off: state.')
+})
+
+test('pruneAnswer warns only before the first model request', () => {
+  expect(pruneAnswer('x.', { all: 0 })).toBe('x.' + NO_REQUEST_TEXT)
+  expect(pruneAnswer('x.', { all: 1 })).toBe('x.')
+})
+
 test('command_registers_at_session_start', async ($, on) => {
   const names: string[] = []
   on('command.register', (_, e) => {
@@ -77,11 +95,13 @@ test('unknown_argument_prints_the_help', async ($, on) => {
   expect(await run($, 'unknown')).toEqual({ text: HELP_TEXT })
 })
 test('status_reads_live_context_config_and_cache', async ($, on) => {
+  resetFetch()
+  dropMemory()
   const config = { enabled: false }
   const b = engine(on, { config, cacheLines: '{"ephemeral_1h_input_tokens":10}' })
   await bind($)
   b.s.pct = 33.6
-  expect(await run($)).toEqual({ text: statusText({ ...DEFAULTS, enabled: false }, 33.6, '1h') })
+  expect(await run($)).toEqual({ text: statusText({ ...DEFAULTS, enabled: false }, 33.6, '1h') + sessionText(noRequests, emptyState) })
 })
 
 async function openConfig($: Engine, on: On) {
@@ -133,13 +153,55 @@ test('config_dialog_bad_other_keeps_the_value', async ($, on) => {
   b.open[2]!.fail()
   await b.settle()
 })
+test('off and a config answer make the next rewrite reread settings', async () => {
+  resetFetch()
+  dropMemory()
+  let reads = 0
+  const f = fake()
+  const read = f.$.fs.read
+  f.$.fs.read = new Proxy(read, {
+    apply(target, receiver, args) {
+      if (String(args[0]).endsWith('/contextmon/config.json')) reads++
+      return Reflect.apply(target, receiver, args)
+    },
+  })
+  // The test runner loads the real command in a separate module instance from rewrite.
+  let command!: ($: EngineInterface, e: { args: string }) => Promise<{ text: string }>
+  registerCommand(((event: string, _: unknown, hook: typeof command) => {
+    if (event === 'command.run') command = hook
+  }) as On)
+  f.$.clock.after = (_, fn) => { void Promise.resolve().then(fn); return { cancel: () => {} } }
+  const answers = ['On']
+  f.$.ui.ask = async () => {
+    const answer = answers.shift()
+    if (answer === undefined) throw new Error('dialog closed')
+    return answer
+  }
+  f.$.session.usage = async () => ({ context: { window: 100 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
+  const request = () => rewrite(f.$, '{}')
+  const expectReread = async () => {
+    const before = reads
+    await request()
+    expect(reads).toBe(before + 1)
+    await request()
+    expect(reads).toBe(before + 1)
+  }
+  await expectReread()
+  expect(await command(f.$, { args: 'off' })).toEqual({ text: 'off.' })
+  await expectReread()
+  expect(await command(f.$, { args: 'config' })).toEqual({ text: 'the config dialog opens.' })
+  await settle()
+  await expectReread()
+})
+
 test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
+  resetFetch()
   dropMemory()
   await bind($)
-  expect((await run($, 'prune 1')).text).toBe(FETCH_TEXT.flagged({ keep: 1 }))
-  expect(JSON.parse(b.files.get('/h/.claude/contextmon/prune/ca-1/state.json')!).flag).toEqual({ keep: 1 })
+  expect((await run($, 'prune')).text).toBe(FETCH_TEXT.flagged({ keep: 0 }) + NO_REQUEST_TEXT)
+  expect(JSON.parse(b.files.get('/h/.claude/contextmon/prune/ca-1/state.json')!).flag).toEqual({ keep: 0 })
   await clock.settle()                       // a compaction that waits on the clock would show now
   expect(b.commands).toEqual([])
   expect(b.compacts).toEqual([])

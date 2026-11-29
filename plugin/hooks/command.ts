@@ -6,8 +6,8 @@ import type { EngineInterface, On } from 'claude-code'
 import { sessionTtl } from './cache'
 import { type Config, checked, DEFAULTS, readConfig, writeKey } from './config'
 import { logError } from './events'
-import { requestPrune } from './fetchflow'
-import type { Flag } from './prunestate'
+import { dropSettings, requestPrune, requestsSeen } from './fetchflow'
+import { loadState, type Flag, type PruneState } from './prunestate'
 import type { Ttl } from './rules'
 
 export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon config, /contextmon prune [turns to keep] or /contextmon prune inside.'
@@ -24,6 +24,17 @@ export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'h
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
   const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
   return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}.`
+}
+
+export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'
+
+export function sessionText(seen: { all: number; checked: number; main: number }, state: PruneState): string {
+  const off = state.off ?? state.stopped
+  return ` This session: ${state.runs.length} runs replaced; ${seen.all} model requests seen; ${seen.main} main-loop bodies of ${seen.checked} checked${off === undefined ? '' : `; prune off: ${off}`}.`
+}
+
+export function pruneAnswer(text: string, seen: { all: number }): string {
+  return text + (seen.all === 0 ? NO_REQUEST_TEXT : '')
 }
 
 export const QUESTIONS: readonly { key: keyof Config; question: string }[] = [
@@ -77,11 +88,12 @@ export function valueFrom(key: keyof Config, answer: string): Config[keyof Confi
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 async function status($: EngineInterface): Promise<string> {
-  const [cfg, { context }, ttl] = await Promise.all([
-    readConfig($), $.session.usage(), $.session.id().then(id => sessionTtl($, id)),
+  const id = await $.session.id()
+  const [cfg, { context }, ttl, state] = await Promise.all([
+    readConfig($), $.session.usage(), sessionTtl($, id), loadState($),
   ])
   const pct = context.percent ?? (context.window > 0 ? (100 * (context.tokens ?? 0)) / context.window : 0)
-  return statusText(cfg, pct, ttl)
+  return statusText(cfg, pct, ttl) + sessionText(requestsSeen(id), state)
 }
 
 async function configure($: EngineInterface): Promise<void> {
@@ -100,6 +112,7 @@ async function configure($: EngineInterface): Promise<void> {
     }
     try {
       await writeKey($, key, value)
+      dropSettings()
     } catch (err) {
       $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
     }
@@ -121,7 +134,7 @@ export function registerCommand(on: On): void {
     const action = parseArgs(e.args)
     if (action === 'status') return { text: await status($) }
     if (action === 'help') return { text: HELP_TEXT }
-    if (typeof action === 'object') return { text: await requestPrune($, action.prune) }
+    if (typeof action === 'object') return { text: pruneAnswer(await requestPrune($, action.prune), requestsSeen(await $.session.id())) }
     if (action === 'config') {
       $.clock.after(0, () => {
         void configure($).catch(err => logError($, `contextmon: the config dialog failed: ${message(err)}`))
@@ -130,6 +143,7 @@ export function registerCommand(on: On): void {
     }
     try {
       await writeKey($, 'enabled', action === 'on')
+      dropSettings()
     } catch (err) {
       return { text: `could not save: ${message(err)}` }
     }
