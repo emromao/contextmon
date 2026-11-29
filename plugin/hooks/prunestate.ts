@@ -68,18 +68,22 @@ export async function loadState($: EngineInterface): Promise<PruneState> {
   }
 }
 
-export async function ensureDir($: EngineInterface): Promise<string> {
-  const dir = await pruneDir($)
-  const root = dir.slice(0, dir.lastIndexOf('/'))
+async function ensureSessionDir($: EngineInterface, id: string): Promise<string> {
+  const root = await pruneRoot($)
+  const dir = root + '/' + id
   const made = await $.process.run(['mkdir', '-p', '-m', '700', '--', root, dir], RUN)
   if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'contextmon: could not create prune directories')
   return dir
 }
 
-/** Writes the whole state file in call order, without changing memory. */
-export async function writeState($: EngineInterface, state: PruneState): Promise<void> {
+export async function ensureDir($: EngineInterface): Promise<string> {
+  return ensureSessionDir($, await sessionId($))
+}
+
+function queueWrite($: EngineInterface, state: PruneState, updateMemory: boolean): Promise<void> {
   const write = tail.then(async () => {
-    const dir = await ensureDir($)
+    const id = await sessionId($)
+    const dir = await ensureSessionDir($, id)
     const temp = dir + '/.state.json.' + crypto.randomUUID() + '.tmp'
     try {
       await $.fs.write(temp, JSON.stringify(state))
@@ -89,14 +93,19 @@ export async function writeState($: EngineInterface, state: PruneState): Promise
       await $.process.run(['rm', '-f', '--', temp], RUN).catch(() => undefined)
       throw err
     }
+    if (updateMemory) memory.set(id, state)
   })
   tail = write.catch(() => undefined)
   return write
 }
 
+/** Writes the whole state file in call order, without changing memory. */
+export async function writeState($: EngineInterface, state: PruneState): Promise<void> {
+  return queueWrite($, state, false)
+}
+
 export async function saveState($: EngineInterface, state: PruneState): Promise<void> {
-  await writeState($, state)
-  await setMemory($, state)
+  return queueWrite($, state, true)
 }
 
 export async function setMemory($: EngineInterface, state: PruneState): Promise<void> {

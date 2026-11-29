@@ -49,6 +49,8 @@ test('a_failed_write_rejects_and_keeps_the_memory_and_set_memory_holds', async (
   expect((await loadState(f.$)).runs).toEqual([])
   await setMemory(f.$, { runs: [], fails: 2, stopped: 'write' })
   expect(await loadState(f.$)).toEqual({ runs: [], fails: 2, stopped: 'write' })
+  await expect(saveState(f.$, { runs: [RUN1], fails: 0 })).rejects.toThrow()
+  expect(await loadState(f.$)).toEqual({ runs: [], fails: 2, stopped: 'write' })
 })
 test('an_unfit_session_id_is_refused', async () => {
   dropMemory()
@@ -67,6 +69,15 @@ test('state_writes_land_in_call_order_and_write_state_leaves_the_memory', async 
   expect(names.indexOf('mv')).toBeLessThan(names.lastIndexOf('mkdir'))      // the second write starts after the first one ends
   await writeState(f.$, { runs: [], fails: 2 })
   expect((await loadState(f.$)).runs).toEqual([RUN1])                       // the memory still holds the saved state
+})
+test('two_saves_at_once_leave_the_file_and_the_memory_on_the_last_one', async () => {
+  dropMemory()
+  const f = fake()
+  const first = saveState(f.$, { runs: [], fails: 1 })
+  const second = saveState(f.$, { runs: [RUN1], fails: 2 })
+  await Promise.all([first, second])
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 2 })
+  expect(await loadState(f.$)).toEqual({ runs: [RUN1], fails: 2 })
 })
 test('the_file_number_is_the_first_free_one', async () => {
   dropMemory()
