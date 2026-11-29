@@ -122,12 +122,13 @@ test('config_dialog_bad_other_keeps_the_value', async ($, on) => {
   await b.settle()
 })
 test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
-  mock.clock(on)
+  const clock = mock.clock(on)
   const b = engine(on)
   dropMemory()
   await bind($)
   expect((await run($, 'prune 1')).text).toBe(FETCH_TEXT.flagged({ keep: 1 }))
   expect(JSON.parse(b.files.get('/h/.claude/contextmon/prune/ca-1/state.json')!).flag).toEqual({ keep: 1 })
+  await clock.settle()                       // a compaction that waits on the clock would show now
   expect(b.commands).toEqual([])
   expect(b.compacts).toEqual([])
 })

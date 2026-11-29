@@ -20,7 +20,7 @@ Built on Claude Code 2.1.332.
 - `/contextmon off`: disable suggestions without changing the threshold.
 - `/contextmon config`: answer seven settings questions. The current value appears first; for number settings you can enter another whole number under Other. Each valid answer is saved immediately. Esc ends the dialog without undoing saved answers.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
-- `/contextmon prune inside`: prune within the running turn on its next request.
+- `/contextmon prune inside`: prune inside a running turn, at its next request that holds 6 or more tool messages; the newest 4 stay whole.
 
 ## Settings
 
@@ -38,7 +38,7 @@ Built on Claude Code 2.1.332.
 
 On the next request that opens a turn, `/contextmon prune [n]` replaces runs of tool calls and results from finished turns with short notes.
 The newest `n` finished turns stay whole, and the removed text goes into the prune file (see Files).
-`/contextmon prune inside` prunes within a running turn, keeping its newest 4 tool messages.
+`/contextmon prune inside` prunes inside a running turn, at the next request of that turn with 6 or more tool messages: the newest 4 tool messages stay whole, and the waiting runs of finished turns leave too.
 Only the model reads the pruned view; the transcript stays whole.
 Reminders and system messages stay in context.
 The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings.
