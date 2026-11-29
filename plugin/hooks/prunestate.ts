@@ -5,7 +5,7 @@ import { claudeDir, RUN } from './config'
 export type StoredRun = { first: string; last: string; note: string; kept?: true }
 export type Flag = { keep: number } | { inside: true }
 /** stopped: no new jump (replacements go on). off: no replacement at all. */
-export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string }
+export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; calls?: Record<string, number> }
 
 // shortcut: memory assumes one process per session, coordinate it when sharing sessions.
 const memory = new Map<string, PruneState>()
@@ -48,6 +48,9 @@ async function readState($: EngineInterface, path: string): Promise<PruneState> 
     else if (flag?.inside === true) state.flag = { inside: true }
     if (typeof raw.stopped === 'string') state.stopped = raw.stopped
     if (typeof raw.off === 'string') state.off = raw.off
+    if (raw.calls && typeof raw.calls === 'object' && !Array.isArray(raw.calls)) {
+      state.calls = Object.fromEntries(Object.entries(raw.calls).filter(([, tokens]) => whole(tokens)))
+    }
     return state
   } catch {
     return { runs: [], fails: 0, off: 'state' }
