@@ -367,7 +367,7 @@ export async function saveState($: EngineInterface, state: PruneState): Promise<
 export async function setMemory($: EngineInterface, state: PruneState): Promise<void>
 /** mkdir -p -m 700 of the prune root and the session's directory; resolves the directory; rejects on a non-zero exit. */
 export async function ensureDir($: EngineInterface): Promise<string>
-/** The first free p<N>.md of the directory. */
+/** The next p<N>.md of the directory: 1 plus the highest N. */
 export async function nextFile($: EngineInterface, dir: string): Promise<{ file: string; name: string }>
 /** Clears the memory (a test's stand-in for a reload). */
 export function dropMemory(): void
