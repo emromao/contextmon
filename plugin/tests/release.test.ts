@@ -56,7 +56,14 @@ fetchTest('a_jump_after_a_compaction_writes_a_tag', async f => {
 })
 
 fetchTest('a_tag_that_cannot_be_written_does_not_stop_the_jump', async f => {
+  const write = f.$.fs.write
+  const attempts: string[] = []
+  f.$.fs.write = (path, text) => {
+    attempts.push(path)
+    return write(path, text)
+  }
   expect(await jump(f)).toEqual({ value: { status: 200 } })
+  expect(attempts).toContain(TAG)
   expect(sent[0]!.init.body).toContain('1 tool call ran here')
   expect(JSON.parse(f.files.get(STATE)!).runs).toHaveLength(1)
   expect(tags(f)).toEqual([])
@@ -138,6 +145,29 @@ fetchTest('release_opens_a_blocked_session', async f => {
   await settle()
   expect(f.rows.filter(row => row.event === 'prune-release')).toEqual([expect.objectContaining({ tokens: 0 })])
   expect(JSON.parse(f.files.get(STATE)!).off).toBe('released')
+})
+
+fetchTest('release_waits_for_the_previous_request_to_heal_the_tag', async f => {
+  f.files.set(STATE, JSON.stringify(stored))
+  let started!: () => void, finish!: () => void
+  const writing = new Promise<void>(resolve => { started = resolve })
+  const allowWrite = new Promise<void>(resolve => { finish = resolve })
+  const write = f.$.fs.write
+  f.$.fs.write = async (path, text) => {
+    if (path === TAG) {
+      started()
+      await allowWrite
+    }
+    return write(path, text)
+  }
+  const request = dispatch(f, model())
+  await writing
+  const release = requestRelease(f.$)
+  await settle()
+  finish()
+  await request
+  expect(await release).toBe(FETCH_TEXT.released)
+  expect(tags(f)).toEqual([])
 })
 
 fetchTest('release_with_stored_runs', async f => {

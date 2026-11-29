@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
+import { logEvent } from '../hooks/events'
 import { catchFetch, requestPrune, resetFetch } from '../hooks/fetchflow'
-import { DENY, engineBody, tagName } from '../hooks/guard'
-import { dropMemory, type PruneState } from '../hooks/prunestate'
+import { DENY, engineBody, mayPass, tagName } from '../hooks/guard'
+import { dropMemory, setMemory, type PruneState } from '../hooks/prunestate'
 import { settle } from './fake'
 import { a, bodyOf, call, dispatch, eventOf, fetchTest, ORIGIN, res, send, sent, STATE, u } from './fetchhelp'
 
@@ -34,6 +35,29 @@ test('tagName_writes_an_unfit_id_as_a_dash', () => {
   for (const id of ['', 't1', '../' + fit, 'x'.repeat(129)]) expect(tagName('ca-1', id)).toBe('ca-1.-')
 })
 
+fetchTest('mayPass_checks_for_runs_saved_during_the_tag_read', async f => {
+  const list = f.$.fs.list
+  f.$.fs.list = async dir => {
+    await setMemory(f.$, stored)
+    return list(dir)
+  }
+  expect(await mayPass(f.$, 'broken "t1"', 'error')).toBe('error')
+}, { files: { [TAGS + '/ca-2.-']: 'tag' } })
+
+fetchTest('mayPass_keeps_known_runs_after_the_tag_session_id_rejects', async f => {
+  await setMemory(f.$, stored)
+  let calls = 0
+  f.$.session.id = async () => {
+    if (++calls === 2) throw new Error('session id failed')
+    return f.s.id
+  }
+  expect(await mayPass(f.$, 'broken "t1"', 'error')).toBe('error')
+})
+
+fetchTest('mayPass_keeps_known_runs_when_the_directory_listing_rejects', async f => {
+  expect(await mayPass(f.$, 'broken "t1"', 'error')).toBe('error')
+}, { files: { ...pruned, [TAG]: 'tag' }, listFails: TAGS })
+
 fetchTest('a_lost_state_blocks', async f => {
   f.files.set(TAG, 'tag')
   expect(await dispatch(f, model())).toEqual({ deny: DENY('state lost') })
@@ -61,9 +85,24 @@ fetchTest('a_tags_directory_that_cannot_be_listed_blocks_a_session_with_no_run',
 
 fetchTest('a_failure_after_a_saved_jump_blocks', async f => {
   await requestPrune(f.$, { keep: 0 })
-  f.$.ui.log = () => { throw new Error('debug log failed') }
-  expect(await send(f, messages)).toEqual({ deny: DENY('error') })
-  expect(JSON.parse(f.files.get(STATE)!).runs).toHaveLength(1)
+  const tail = logEvent(f.$, 'prune-skip', 0)
+  await tail
+  let saved: string | undefined
+  // Fail the next logEvent call: the prune event is queued inside the try after saveJump.
+  Object.defineProperty(tail, 'then', {
+    configurable: true,
+    value: () => {
+      Reflect.deleteProperty(tail, 'then')
+      saved = f.files.get(STATE)
+      throw new Error('could not queue the prune event')
+    },
+  })
+  try {
+    expect(await send(f, messages)).toEqual({ deny: DENY('error') })
+  } finally {
+    Reflect.deleteProperty(tail, 'then')
+  }
+  expect(JSON.parse(saved!).runs).toHaveLength(1)
   expect(sent).toEqual([])
 })
 
@@ -90,6 +129,29 @@ fetchTest('a_body_that_is_no_text_blocks_in_a_pruned_session', async f => {
   expect(await dispatch(f, eventOf({ base64: 'eA==' }))).toEqual({ deny: DENY('shape') })
   expect(sent).toEqual([])
 }, { files: pruned })
+
+fetchTest('a_body_that_is_no_text_waits_for_a_queued_jump', async f => {
+  await requestPrune(f.$, { keep: 0 })
+  let started!: () => void, finish!: () => void
+  const saving = new Promise<void>(resolve => { started = resolve })
+  const allowSave = new Promise<void>(resolve => { finish = resolve })
+  const run = f.$.process.run
+  f.$.process.run = async (argv, options) => {
+    if (argv[0] === 'mv' && argv.at(-1) === STATE) {
+      started()
+      await allowSave
+    }
+    return run(argv, options)
+  }
+  const jump = send(f, messages)
+  await saving
+  const unknown = dispatch(f, eventOf({ base64: 'eA==' }))
+  await settle()
+  finish()
+  expect(await jump).toEqual({ value: { status: 200 } })
+  expect(await unknown).toEqual({ deny: DENY('shape') })
+  expect(sent).toHaveLength(1)
+})
 
 fetchTest('a_stored_run_that_is_not_replaced_blocks', async f => {
   const malformed = messages.slice()

@@ -75,9 +75,6 @@ export function engineBody(state: PruneState, isTagged: boolean | undefined, tex
 }
 
 export async function mayPass($: EngineInterface, text: string | undefined, cause: 'shape' | 'error'): Promise<'pass' | Cause> {
-  try {
-    return engineBody(await loadState($), tagged(await tagsOf($), await sessionId($)), text, cause)
-  } catch {
-    return 'pass'
-  }
+  const isTagged = await tagsOf($).then(async names => tagged(names, await sessionId($))).catch(() => false)
+  return engineBody(await loadState($), isTagged, text, cause)
 }

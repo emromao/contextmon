@@ -140,7 +140,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     const names = await tagsOf($)
     const isTagged = tagged(names, id)
     if (state.runs.length && state.off === undefined && isTagged === false) {
-      void writeTag($, state.runs[0]!.first).catch(() => undefined)
+      await writeTag($, state.runs[0]!.first).catch(() => undefined)
     }
     if (state.off !== undefined || !state.runs.length) {
       const cause = engineBody(state, isTagged, text, 'error')
@@ -271,7 +271,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
 export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R | { deny: string; value?: undefined }> {
   if (!isModelRequest(origin, e)) {
     if (isEngineMessages(origin, e)) {
-      const cause = await mayPass($, undefined, 'shape')
+      const cause = await queue(() => mayPass($, undefined, 'shape'))
       if (cause !== 'pass') return refuse($, cause)
     }
     return next(e)
