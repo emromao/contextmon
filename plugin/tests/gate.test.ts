@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import * as body from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { requestPrune } from '../hooks/fetchflow'
+import { settle } from './fake'
 import * as fetch from './fetchhelp'
 
 const systemOf = (text: string) => [{ type: 'text', text }]
@@ -37,6 +38,7 @@ for (const [name, makeBody, jumps] of [
     } finally {
       leave()
     }
+    await settle()
     const state = JSON.parse(f.files.get(fetch.STATE)!)
     if (jumps) {
       expect(fetch.sent[0]).not.toBe(event)
