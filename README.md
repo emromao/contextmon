@@ -15,10 +15,10 @@ Built on Claude Code 2.1.332.
 
 ## Commands
 
-- `/contextmon`: show the settings, current context percentage, and cache lifetime.
+- `/contextmon`: show the settings (including prune settings), current context percentage, cache lifetime, and the session's prune state.
 - `/contextmon on`: enable suggestions and clear this session's “Not this session” choice.
 - `/contextmon off`: disable suggestions without changing the threshold.
-- `/contextmon config`: answer seven settings questions. The current value appears first; for number settings you can enter another whole number under Other. Each valid answer is saved immediately. Esc ends the dialog without undoing saved answers.
+- `/contextmon config`: answer 12 settings questions. The current value appears first; for number settings you can enter another whole number under Other. Each valid answer is saved immediately. Esc ends the dialog without undoing saved answers.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
 - `/contextmon prune inside`: prune inside a running turn, at its next request that holds 6 or more tool messages; the newest 4 stay whole.
 
@@ -33,19 +33,48 @@ Built on Claude Code 2.1.332.
 | `remindEveryPts` | int | 10 | 5-50: growth that sends the next reminder |
 | `urgencyStepPts` | int | 20 | 5-50: the wording steps up at 1x and 2x |
 | `workflowWaitPts` | int | 5 | 0, 5 or 10; 0: a new Workflow never waits |
+| `pruneEnabled` | bool | false | on: the prune runs; independent of `enabled` |
+| `pruneThresholdTokens` | int | 10000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
+| `pruneKeepTurns` | int | 1 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
+| `pruneIdle` | bool | true | on: the idle jump runs |
+| `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 
-## Prune (experimental)
+## Prune
 
-On the next request that opens a turn, `/contextmon prune [n]` replaces runs of tool calls and results from finished turns with short notes.
-The newest `n` finished turns stay whole, and the removed text goes into the prune file (see Files).
-`/contextmon prune inside` prunes inside a running turn, at the next request of that turn with 6 or more tool messages: the newest 4 tool messages stay whole, and the waiting runs of finished turns leave too.
-Only the model reads the pruned view; the transcript stays whole.
-Reminders and system messages stay in context.
-The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings.
-Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before.
-An image in a removed result is not saved.
+A prune replaces older runs of tool calls and results with short notes. Prompts and final answers stay unchanged, and system messages stay in context. The removed text goes into the prune file (see Files).
 
-A note is a `system` message when a `system` message stands before the removed run, else a `user` message. The text of a reminder-only user message of the run joins the note.
+With `pruneEnabled` on:
+
+- A **turn-end jump** runs when a new turn opens and the estimated tokens of tool messages eligible for pruning reach `pruneThresholdTokens`.
+- An **idle jump** runs when a new turn opens after more than the cache lifetime plus 60 seconds, with at least 1,000 estimated tokens eligible for pruning.
+- An **inside-turn jump** keeps the newest 4 tool messages whole in a running turn with at least 6 tool messages, when the eligible messages are at least 2,000 estimated tokens and at least 8 times the size of the kept tool messages.
+
+“Kept whole” applies to the turn-end and idle jumps; the inside-turn jump can also prune tool messages in the kept turns. With the inside-turn jump off, each turn-end jump writes the kept turn again to the cache.
+
+The first tool call of a session stays in context with its input; only its result is replaced. Both `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off.
+
+### Seat
+
+The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before.
+
+Automatic jumps need the engine's own request line, which it sends only on its first-party route, not with another base URL or the attribution opt-out. `/contextmon prune` works on every route.
+
+### Known limits
+
+- The prune file holds text, not image or document blocks from tool results or thinking blocks from removed steps.
+- The first tool call stays in context with its input; only its result is replaced.
+- On a route without the engine's request line, only manual jumps work.
+- The engine counts the pruned size while the stored conversation grows. If the state file is lost or unreadable, the full conversation is sent again and the request fails if it exceeds the context window.
+- The prune file is written in one piece; a write over 4 MiB fails and the jump is skipped.
+- Riders stay in context: system messages stay separate, and reminder-only user text joins the note.
+- Compaction summarizes the pruned view. It names the prune file but can miss facts that appeared only in removed results.
+- If pruning shuts off for the session, the full conversation is sent again in one cold request.
+- A note for an agent call omits the agent ID; the ID is in the call's output in the prune file.
+- Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
+- A note can outlive its file. The session then runs the tool again.
+- A fork with a new session ID has no stored runs. It sends the full conversation until the next jump.
+- Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
+- Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
 ## Files
 
@@ -58,8 +87,15 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, and `workflowWaitPts`.
-- Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens` (context tokens; for `prune`, the estimate of what the jump removed), and `reason` on `refused` (`subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact-failed` (`veto` or `error`), `prune` (`manual` or `inside`), `prune-skip` (`nothing`, `marks`, `shape`, `write` or `error`), and `prune-off` (`shape`, `write`, `error` or `status <n>`). Event names: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused`, `compact`, `compact-failed`, `dropped`, `prune`, `prune-skip`, and `prune-off`. Version 0.1.4 changes the reasons of `prune-skip`.
+- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, and `pruneInsideTurn`.
+- Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
+- Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
+- Prune events and reasons:
+  - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic).
+  - `prune-skip`: `nothing`, `marks`, `shape`, `write`, or `error`.
+  - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when pruning is disabled for the session after a rejected request succeeds unpruned.
+  - `prune-read`: the tool name when its input names a path under `contextmon/prune/`.
+  - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
 - Compaction dialog header: `Compact`.
 
 ## Update
