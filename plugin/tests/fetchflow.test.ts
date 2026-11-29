@@ -339,8 +339,11 @@ fetchTest('a_failed_write_gives_no_jump_and_two_failures_stop_the_jumps', async 
 }, { writeFails: true })
 fetchTest('a_failed_state_move_removes_the_prune_file_and_sends_no_note', async f => {
   await setMemory(f.$, { runs: [], fails: 0, flag: { keep: 0 } })
+  const writeFile = f.$.fs.write, written: string[] = []
+  f.$.fs.write = (path, text) => { written.push(path); return writeFile(path, text) }
   const messages = [...T1, u('p2')]
   await send(f, messages)
+  expect(written).toContain(P1)
   expect(f.runs).toContainEqual(['rm', '-f', '--', P1])
   expect(f.files.has(P1)).toBe(false)
   expect(out().messages.map(strip)).toEqual(messages)
@@ -380,4 +383,17 @@ fetchTest('the_shape_switch_logs_one_line_for_every_model_request', async f => {
   const quiet = fake()
   await send(quiet, [u('p')])
   expect(quiet.logs).toEqual([])
+}, { env: { CONTEXTMON_PRUNE_SHAPE: '1' } })
+fetchTest('a_failed_switch_read_uses_no_switches_and_is_retried', async f => {
+  const get = f.$.env.get
+  let reads = 0
+  f.$.env.get = name => {
+    if (name === 'CONTEXTMON_PRUNE_NORESEND' && ++reads === 1) throw new Error('env read failed')
+    return get(name)
+  }
+  await send(f, [u('p')])
+  expect(sent[0]).toBe(given[0])
+  expect(f.logs).toHaveLength(0)
+  await send(f, [u('p')])
+  expect(f.logs).toHaveLength(1)
 }, { env: { CONTEXTMON_PRUNE_SHAPE: '1' } })

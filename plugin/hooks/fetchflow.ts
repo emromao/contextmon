@@ -213,9 +213,15 @@ function fault(text: string, original: string): string {
 export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R> {
   if (!isModelRequest(origin, e)) return next(e)
   const text = e.init!.body as string
-  const [shape, faulty, noResend] = await (switches ??= Promise.all([
-    $.env.get('CONTEXTMON_PRUNE_SHAPE'), $.env.get('CONTEXTMON_PRUNE_FAULT'), $.env.get('CONTEXTMON_PRUNE_NORESEND'),
-  ]))
+  const reading = switches ??= Promise.all([
+    async () => $.env.get('CONTEXTMON_PRUNE_SHAPE'),
+    async () => $.env.get('CONTEXTMON_PRUNE_FAULT'),
+    async () => $.env.get('CONTEXTMON_PRUNE_NORESEND'),
+  ].map(read => read()))
+  const [shape, faulty, noResend] = await reading.catch(() => {
+    if (switches === reading) switches = undefined
+    return []
+  })
   if (shape === '1') {
     const body = parseBody(text)
     if (body) {
