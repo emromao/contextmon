@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, type BodyMessage } from '../hooks/body'
-import { planJump, replacementFor, shortText, STUB_TEXT, wrapNote } from '../hooks/notes'
+import { planJump, replacementFor, shortText, wrapNote } from '../hooks/notes'
 
 const u = (text: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text }] })
 const a = (text: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'text', text }] })
@@ -103,7 +103,7 @@ test('2 calls in the first message', () => {
   expect(note[0]).toBe(TWO)
   expect(note[1]!.content).toEqual([
     { ...firstResult, content: 'N' },
-    { type: 'tool_result', tool_use_id: 't2', content: STUB_TEXT },
+    { type: 'tool_result', tool_use_id: 't2', content: '[contextmon prune: removed, see the note in the first result of this message]' },
     { type: 'text', text: 'mine' },
   ])
 })
