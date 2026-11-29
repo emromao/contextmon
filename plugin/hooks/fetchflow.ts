@@ -187,7 +187,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
         const idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
         const rules = jumpRules(config)
         let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap)
-        if (typeof picked !== 'string') {
+        if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
           config = await readSettings($, now)
           const updated = jumpRules(config)
           if (!config.pruneEnabled) picked = 'off'

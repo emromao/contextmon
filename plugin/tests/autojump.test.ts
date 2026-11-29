@@ -17,6 +17,18 @@ const big = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'too
 const first = [u('p'), tool('t1'), big('t1'), tool('t2'), big('t2'), a('done'), u('next')]
 const fresh = [first[0]!, a('before the run'), ...first.slice(1)]
 
+function settingsReads(f: Fake): () => number {
+  const read = f.$.fs.read
+  let reads = 0
+  f.$.fs.read = new Proxy(read, {
+    apply(target, receiver, args) {
+      if (args[0] === CONFIG) reads++
+      return Reflect.apply(target, receiver, args)
+    },
+  })
+  return () => reads
+}
+
 async function send(f: Fake, text = bodyOf(fresh), origin?: { plugin: string }) {
   const event = eventOf(text)
   const leave = enterMainStep(1)
@@ -117,13 +129,40 @@ fetchTest('an automatic jump keeps a waiting flag', async f => {
   expect(f.rows.map(row => row.reason)).toEqual(['turn-end'])
 })
 
-fetchTest('a new threshold in the file counts at once', async f => {
-  config(f, { pruneThresholdTokens: 500000 })
+fetchTest('a raised threshold in the file stops the next jump at once', async f => {
+  config(f)
   await send(f, bodyOf([u('start')]))
-  config(f, { pruneKeepTurns: 3 })
+  config(f, { pruneThresholdTokens: 500000 })
   f.clock.ms += 1
   await send(f)
   expect(f.files.has(P1)).toBe(false)
+  expect(f.rows).toEqual([])
+})
+
+fetchTest('a body with 4 marks skips the jump and does not read the settings again', async f => {
+  config(f)
+  const reads = settingsReads(f)
+  await send(f, bodyOf([u('start')]))
+  const body = JSON.parse(bodyOf(fresh))
+  body.messages[0].content[0].cache_control = MARK
+  body.messages[1].content.at(-1).cache_control = MARK
+  await send(f, JSON.stringify(body))
+  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-skip', reason: 'marks' })])
+  expect(reads()).toBe(1)
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('a retry of a kept jump sends the same body and mark', async f => {
+  config(f)
+  answers.push(529)
+  const text = bodyOf(first)
+  await send(f, text)
+  const jumped = out()
+  await send(f, text) // The engine sends the same full body again.
+  expect(out()).toEqual(jumped)
+  expect(out().messages[1]).toEqual(first[1])
+  expect(out().messages[0].content[0].cache_control).toEqual(MARK)
+  expect(f.events).toEqual(['prune'])
 })
 
 fetchTest('a changed keep rule is used when the settings copy picks a jump', async f => {
@@ -148,24 +187,17 @@ fetchTest('off in the file stops the next jump at once', async f => {
 
 fetchTest('dropSettings reads the file again', async f => {
   config(f, { pruneThresholdTokens: 500000 })
-  const read = f.$.fs.read
-  let reads = 0
-  f.$.fs.read = new Proxy(read, {
-    apply(target, receiver, args) {
-      if (args[0] === CONFIG) reads++
-      return Reflect.apply(target, receiver, args)
-    },
-  })
+  const reads = settingsReads(f)
   await send(f)
   f.clock.ms += 1000
   await send(f)
-  expect(reads).toBe(1)
+  expect(reads()).toBe(1)
   flow.dropSettings()
   await send(f)
-  expect(reads).toBe(2)
+  expect(reads()).toBe(2)
   f.clock.ms += 30_001
   await send(f)
-  expect(reads).toBe(3)
+  expect(reads()).toBe(3)
 })
 
 fetchTest('a read and a rerun log 1 event each', async f => {
