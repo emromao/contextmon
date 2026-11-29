@@ -1,0 +1,286 @@
+# Context prune on the request route, second part (0.2.0): implementation plan
+
+> **For agentic workers:** Use the project's plan runner (recommended) or implement this plan task-by-task yourself. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The prune runs by itself: a gate on the body, 5 settings, the jumps J1 to J3, a warm first jump, and the read and rerun events.
+
+**Architecture:** The seated `http.fetch` hook of 0.1.5 stays. Pure functions pick a jump from the body and the settings (`jumps.ts`); `fetchflow.ts` only wires them: settings copy in memory, gate, pick, save, replace, mark. The shape of a replacement lives in `notes.ts` and `replace.ts`.
+
+**Tech Stack:** TypeScript 5.9.3, the Claude Code plugin API (`claude plugin test`), no dependency.
+
+**Spec:** `docs/superpowers/specs/2026-11-29-context-prune-request-route-design.md` (amended for this part) and its results file `2026-11-29-context-prune-request-route-measurements.md`.
+
+## Global Constraints
+
+- contextmon names no other plugin, no host, no user, no forge and no home path, in code, tests, texts and docs.
+- Checks, from the repository root: `bash tools/test.sh` and `tsc --noEmit -p plugin/tsconfig.json`. Both pass before each commit.
+- A source file and a test file stay under 400 lines.
+- A failure before `next` sends the engine's body (F1). The hook calls `next` once, apart from the resend of F2.
+- With `pruneEnabled` off, no stored run and no flag of `/contextmon prune`, the event object goes to `next` unchanged.
+- No request waits for the disk, except: a change request (the prune file and the state file), and the first request of a process (1 read of the state file, 1 read of the settings file).
+- A prompt and a final answer are never changed, moved or dropped. A block before the prune point never changes once it was sent.
+- 1 jump in a request. Order: flag, J2, J1, J3. No jump when the body holds 4 cache marks.
+- The estimate is `estimate` of `body.ts` (JSON characters / 2.6) over the tool messages of a run, riders left out, as `planJump` counts them.
+- Fixed values: J3 keeps the newest 4 tool messages, needs 6 tool messages in the running turn and W at or over 8 x S and at or over 2,000; an error tail is 1,000 characters; the idle gap is the cache lifetime plus 60,000 ms; the settings copy is read again after 30,000 ms.
+- Version `0.2.0`.
+
+## Review Focus
+
+1. A body of a subagent that runs beside a main step, with `pruneEnabled` on: it leaves unchanged and takes no flag (Task 1, Task 6).
+2. A settings file that is missing, unreadable or holds a bad value: defaults apply, so the prune is off and the body is byte-equal (Task 2, Task 6).
+3. A first assistant message with thinking, text and 2 tool calls: it stays whole, and each result is replaced (Task 4). A refused call's comment stays as an error tail (Task 4).
+4. A first results message that also holds a person's text: the text stays 1 time (Task 4).
+5. The kept first call is never taken as a waiting run again: no second jump on it in the next request (Task 4, Task 6).
+
+---
+
+### Task 0: Split `fetchflow.ts` (mechanical)
+
+**Files:**
+- Create: `plugin/hooks/replace.ts`, `plugin/hooks/jumps.ts`
+- Modify: `plugin/hooks/fetchflow.ts` (`Replacement`, `replace`, `replaceStored`, `Turn`, `jumpRuns` leave; imports)
+
+**Interfaces:**
+- Produces: `replace.ts` exports `type Replacement = { span: Span; run: StoredRun }`, `replace(messages: BodyMessage[], replacements: Replacement[]): { messages: BodyMessage[]; notes: Map<BodyMessage, string> }`, `replaceStored(messages: BodyMessage[], runs: StoredRun[])` (same return). `jumps.ts` exports `type Turn = Span & { finished: boolean; runs: Span[] }` and `jumpRuns(messages, turns, notes, flag)` with its present signature and result.
+
+- [ ] **Step 1:** Move the 5 items, bodies unchanged, and import them in `fetchflow.ts`.
+- [ ] **Step 2:** Run both checks. Expected: every test passes (164), `tsc` exit 0, no test file changed.
+- [ ] **Step 3: Commit** `refactor: the replacement and the jump pick leave fetchflow.ts`
+
+### Task 1: The gate on the body
+
+**Files:**
+- Modify: `plugin/hooks/body.ts` (new `bodyKind`)
+- Modify: `plugin/hooks/fetchflow.ts` (`rewrite`: the flag branch, the mark condition and the debug line; `handleFetch`: the shape line; `resetFetch`)
+- Modify: `plugin/tests/fetchhelp.ts` (`bodyOf`; new `subBodyOf`, `plainBodyOf`)
+- Test: `plugin/tests/gate.test.ts` (new)
+
+**Live facts:** the keys of the engine's request line (the text of the first `system` block) in 2,263 logged requests of 2.1.332, headless and interactive -> `cc_turn_origin=` on all 2,213 main-loop turn requests and on no other one; `cc_is_subagent=true` on the 32 subagent requests; neither on 18 compactions and side requests; `cc_turn_index=` is missing on 9 interactive main-loop requests after a compaction that a hook answered. The engine's code writes the turn keys on its first-party route only, and `cc_is_subagent` on every route. A compaction body holds a top-level `fallbacks` key.
+
+**Accepted (assumption, checked in Task 9):** a fork was not measured. A request that is no turn of the main loop is assumed to carry no `cc_turn_origin=`.
+
+**Interfaces:**
+- Produces: `export function bodyKind(body: Body): 'main' | 'other' | 'unknown'`. `line` is the string `text` of the first item of `body.system` when that is an array, else `''`. `'other'`: `line` contains `cc_is_subagent`, or `body` has an own key `fallbacks`. Else `'main'`: `line` contains `cc_turn_origin=`. Else `'unknown'`.
+- Produces (rule, in `rewrite`): `sawMain` is true once a body of this process had the kind `'main'` (`resetFetch` clears it). `open` is `main.inFlight > 0` and (kind `'main'`, or kind `'unknown'` while `sawMain` is false). A route that never sends the turn line so keeps the manual prune of 0.1.5.
+- Produces (tests): `bodyOf` writes the system text `'x; cc_turn_origin=human;'` (was `'s'`); `subBodyOf(messages)` writes `'x; cc_is_subagent=true;'`; `plainBodyOf(messages)` writes `'s'`.
+
+- [ ] **Step 1: Write the failing tests** in `gate.test.ts`:
+  - `bodyKind`: `'main'` for `system: [{ type: 'text', text: 'a; cc_turn_origin=human; b' }]`; `'other'` for the text `'a; cc_is_subagent=true; cc_turn_origin=human;'`, and for the main case plus `fallbacks: []`; `'unknown'` for the text `'a; cc_version=1;'`, for `system: 'cc_turn_origin=human'` (a string), for no `system`, for `system: []`, and for a first block with no `text`.
+  - `the flag does not jump on a subagent body beside a main step`: state file with `flag: { keep: 0 }`, `enterMainStep(1)`, dispatch `subBodyOf([u('p'), sys(), call('t1'), res('t1'), sys(), a('done'), u('next')])`. Assert: the sent event is the given event object (no mark either); the state file still holds the flag; no prune file exists.
+  - `a body with no turn line takes the flag while no main body was seen`: the same messages through `plainBodyOf` after `resetFetch()`: the jump runs.
+  - `a body with no turn line takes no flag after a main body`: dispatch 1 `bodyOf` body with no flag, set the flag, dispatch the `plainBodyOf` body: no jump, the flag stays.
+- [ ] **Step 2:** Run `bash tools/test.sh`. Expected: the new tests fail (`bodyKind` is not defined).
+- [ ] **Step 3:** Implement `bodyKind`. In `rewrite`: compute the kind and `open`; the flag branch gives the reason `'gate'` when `open` is false (it replaces the present `'main'` reason; `'gate'` logs no event and keeps the flag). The mark condition becomes: `canMark` and (a stored note in the body, or a jump, or a flag with `open`). Add ` gate=<kind>` after `main=` in the `prune fetch` line and in the `prune shape` line. Change `bodyOf` and add the 2 helpers.
+- [ ] **Step 4:** Run both checks. Expected: all pass.
+- [ ] **Step 5: Commit** `feat: a jump needs a main-loop body`
+
+### Task 2: The 5 settings
+
+**Files:**
+- Modify: `plugin/hooks/config.ts` (`Config`, `DEFAULTS`, `RANGES`, `checked`)
+- Modify: `plugin/hooks/command.ts` (`QUESTIONS`, `optionsFor`, `valueFrom`, `statusText`, the file's first comment line)
+- Test: `plugin/tests/config.test.ts`, `plugin/tests/command.test.ts`
+
+**Interfaces:**
+- Produces: `Config` gains `pruneEnabled: boolean` (default `false`), `pruneThresholdTokens: number` (default `10000`, range 1000 to 500000), `pruneKeepTurns: number` (default `1`, range 0 to 10), `pruneIdle: boolean` (default `true`), `pruneInsideTurn: boolean` (default `true`). `checked` treats the 3 new booleans as `enabled` and the 2 numbers through `RANGES`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `config.test.ts`: `parseConfig(undefined)` holds the 5 defaults; `checked('pruneThresholdTokens', 999)` is `undefined`, 1000 is 1000, 500000 is 500000, 500001 is `undefined`, 1000.4 is 1000; `checked('pruneKeepTurns', -1)` and 11 are `undefined`, 0 is 0, 10 is 10; `checked('pruneEnabled', 'yes')` is `undefined`; `parseConfig('{"pruneEnabled":"yes","pruneKeepTurns":3}')` gives `pruneEnabled: false`, `pruneKeepTurns: 3`.
+  - `command.test.ts`: `QUESTIONS.map(q => q.key)` ends with `['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn']`; `valueFrom('pruneThresholdTokens', '20000')` is 20000; `valueFrom('pruneKeepTurns', '0')` is 0; `statusText` of the defaults ends with `' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on.'`.
+  - Present tests that list every key or count the questions follow the new set: the full-config object of `config.test.ts` gains the 5 defaults, and `config_dialog_writes_each_answer` of `command.test.ts` answers 12 questions.
+- [ ] **Step 2:** Run the tests. Expected: FAIL on the new keys.
+- [ ] **Step 3:** Implement. The questions, in this order after the present 7: `'Prune: on or off?'`; `'Prune: how many tokens of waiting tool output start a jump at a turn end?'` with the presets 5000, 10000, 20000; `'Prune: how many of the newest finished turns stay whole?'` with the presets 0, 1, 2; `'Prune after an idle gap past the cache lifetime: on or off?'`; `'Prune inside a long running turn: on or off?'`. The 3 on/off questions use the options and the parsing of `enabled`. The 2 number questions follow the rule that `optionsFor` and `valueFrom` use for the present number keys: the current value, then the presets that differ from it, so 4 labels at most. `statusText` appends 1 sentence in the form of the test. The first comment line of `command.ts` says 12 settings questions.
+- [ ] **Step 4:** Run both checks. Expected: all pass.
+- [ ] **Step 5: Commit** `feat: the 5 prune settings`
+
+### Task 3: The automatic pick (pure)
+
+**Files:**
+- Modify: `plugin/hooks/jumps.ts` (new `JumpRules`, `AutoPick`, `autoPick`)
+- Test: `plugin/tests/jumps.test.ts` (new)
+
+**Interfaces:**
+- Consumes: `Turn`, `jumpRuns` (Task 0); `estimate`, `isFresh`, `isRider`, `isToolMessage`, `runsIn`, `startsWithThinking` of `body.ts`.
+- Produces:
+
+```ts
+export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
+export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
+export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean): AutoPick
+```
+
+Rules of `autoPick` (the caller checks `pruneEnabled` and the gate):
+
+- No turn: `'turn'`. `last` is the newest turn; `finished` is `turns.slice(0, -1).filter(t => t.finished)`; "the tokens" of a set of runs or messages is 1 call of `estimate` over the list of all their messages that are no riders (1 rounding for the whole set, never a sum of rounded parts).
+- **The newest turn is fresh** (`isFresh`). Candidates: the runs of `finished` without its newest `keepTurns` turns. No candidate: `'norun'`. J2: `rules.idle && idleGap` gives `{ runs: candidates, reason: 'idle' }`. J1: the candidates' tokens at or over `thresholdTokens` give `reason: 'turn-end'`; under it: `'under'`.
+- **The newest turn runs** (not fresh). `rules.insideTurn` off, or the last message of the turn that is no rider is not a user tool message: `'turn'`. Fewer than 6 tool messages in the running turn: `'few'` (the rule of `/contextmon prune inside`; so a turn that `keepTurns` kept does not leave at the first tool step of the next turn). The kept part starts as in `jumpRuns`: at the 4th newest tool message of the running turn, 1 earlier when that one is a user message; with a thinking block in the turn it moves back to a tool-call message that starts with thinking, and with none in reach the result is `'thinking'`. S is the tokens of the turn's tool messages from the kept start on. The runs are those of every finished turn plus `runsIn` of the running turn before the kept start; W is their tokens. No run: `'norun'`. W at or over 8 x S and at or over 2,000 gives `reason: 'inside'`; else `'under'`.
+
+- [ ] **Step 1: Write the failing tests** in `jumps.test.ts`. Build bodies with the helpers of `fetchhelp.ts` and tool results of a chosen size; compute the expected tokens with `estimate` itself.
+  - `J1 jumps at the threshold and not 1 under`: `thresholdTokens` equal to the candidates' tokens gives `reason: 'turn-end'`; that value plus 1 gives `'under'`.
+  - `keepTurns leaves the newest finished turns`: 3 finished turns with 1 run each, a fresh newest turn, threshold 1: `keepTurns` 0 gives 3 runs, 1 gives the 2 oldest, 3 gives `'norun'`.
+  - `J2 needs the gap and the setting, and no threshold`: `idleGap` true and `idle` true with a threshold of 500000 gives `reason: 'idle'`; `idle` false gives `'under'`; `idleGap` true inside a running turn gives no `'idle'`.
+  - `J2 comes before J1`: both hold: `'idle'`.
+  - `J3 jumps at 8 x S and at 2,000`: a running turn with 6 tool messages whose W equals 8 x S and is over 2,000 gives `reason: 'inside'` and runs that end before the newest 4 tool messages; W 1 token under 8 x S gives `'under'`; W of 1,999 with a tiny S gives `'under'`.
+  - `J3 takes the runs of a finished turn that keepTurns kept`.
+  - `J3 keeps a thinking start`: a turn with thinking blocks and no tool-call message that starts with thinking before the newest 4: `'thinking'`.
+  - `insideTurn off gives 'turn' inside a running turn`.
+  - `J3 needs 6 tool messages`: a running turn with 4 tool messages and a kept finished turn whose run is over 8 x S and over 2,000: `'few'`.
+- [ ] **Step 2:** Run the tests. Expected: FAIL (`autoPick` is not defined).
+- [ ] **Step 3:** Implement `autoPick` by the rules above. Share the kept-start code with `jumpRuns` in 1 local function.
+- [ ] **Step 4:** Run both checks. Expected: all pass.
+- [ ] **Step 5: Commit** `feat: the automatic pick of a jump (J1, J2, J3)`
+
+### Task 4: The first tool call of a body stays; what a note keeps and says
+
+**Files:**
+- Modify: `plugin/hooks/notes.ts` (`planJump`: the heading, `kept`; `replacementFor`; new `STUB_TEXT`, `unwrapNote`)
+- Modify: `plugin/hooks/replace.ts` (`replace`)
+- Modify: `plugin/hooks/prunestate.ts` (`StoredRun`, `isRun`)
+- Test: `plugin/tests/notes.test.ts`, `plugin/tests/replace.test.ts` (new); `plugin/tests/fetchflow.test.ts` and `plugin/tests/fetchflow2.test.ts` (fixtures, see Step 3)
+
+**Live facts:** 9 probe sessions of the kept shape (the measurements file, P3, the series) -> warm in 8 of 9 (read through message 1, wrote 1,779 to 2,196; the 2 slow-start sessions wrote 12,009 and 12,019 after a full read of the first entry); every tool pair of turn 1 removed -> cold in 5 of 5.
+
+**Accepted (assumption, checked in Task 9):** a refused tool call arrives as a `tool_result` with `is_error: true` whose text ends with the person's comment.
+
+**Interfaces:**
+- Produces: `StoredRun` and `RunPlan` gain `kept?: true`. `planJump` sets it on a run when no message before `run.start` in its `messages` has the role `assistant` and `messages[run.start + 1]` is a user tool message. `isRun` accepts a run with or without it. A stored run without it (a state of 0.1.5) keeps the note shape.
+- Produces: `export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'` and `export function unwrapNote(note: string): string` (the note without the `<system-reminder>` line before it and after it).
+- Produces: `replacementFor(messages: readonly BodyMessage[], run: Span, note: string, role: 'user' | 'system', kept: boolean): { note: BodyMessage[]; riders: BodyMessage[] }`.
+  - **Error tails** (both shapes): for each `tool_result` block of the run with `is_error: true`, in order, 1 text block `'[tool error] ' + tail`, where `tail` is the last 1,000 characters of that result's text (text blocks joined by a newline, or the string content).
+  - **Note shape** (`kept` false): `note` is 1 message of `role` with these blocks: the note, the error tails, `keptBlocks(messages, run)`, the text of the user riders. `riders` is the run's `system` riders.
+  - **Kept shape** (`kept` true; when `messages[run.start + 1]` is no user tool message, the note shape applies): `note` is `[messages[run.start], results]`. The first item is the same object. `results` is a copy of `messages[run.start + 1]` whose `tool_result` blocks keep every field but `content`: the first gets `content: unwrapNote(note)`, each other one `content: STUB_TEXT`; its other blocks stay in place; after them come the error tails of the whole run, `keptBlocks(messages, { start: run.start + 2, end: run.end })` and the text of the user riders. `riders` as in the note shape.
+- Produces: `replace` passes `run.kept === true`, puts every message of `note` into its `notes` map (value: `run.first`) and pushes `note`, then `riders`.
+- The heading of a note becomes: `[contextmon prune: <count> ran here, and the model read the output. The text left the context; read <file> to get it back.]`, with `<count>` as today (`1 tool call`, `N tool calls`).
+
+- [ ] **Step 1: Write the failing tests:**
+  - `notes.test.ts`, `the first call of a body stays`: `messages = [u('p'), sys(), tcall('t1'), res('t1'), sys('r1'), call('t2'), res('t2', 'own'), sys('r2'), a('done')]`, run `{ start: 2, end: 8 }`, `kept` true, note `wrapNote('N')`. Assert: `note.length === 2`; `note[0] === messages[2]`; `note[1].content` deep-equals `[{ type: 'tool_result', tool_use_id: 't1', content: 'N' }, { type: 'text', text: 'own' }]`; `riders` is `[messages[4], messages[7]]`.
+  - `2 calls in the first message`: an assistant message with thinking, text and the tool calls `t1`, `t2`; a results message with both results and the text block `'mine'`. Assert: `note[0]` is the same object; the results' contents are `'N'` and `STUB_TEXT`; `'mine'` stands 1 time.
+  - `kept false takes the note shape`, also for the body of the first test: 1 message of the given role whose first block is the wrapped note.
+  - `an error result keeps its tail`: a run whose second result has `is_error: true` and a text of 1,500 characters that ends in `'the user said: stop'`: the note message holds 1 block that starts with `'[tool error] '`, is 1,013 characters long and ends in `'the user said: stop'`; a result with no `is_error` adds no block. The same in the kept shape.
+  - `planJump marks the first run of a body`: 2 runs, the first at the first assistant message: `runs[0].kept === true`, `runs[1].kept` is `undefined`; with a note message of an earlier stored run and no assistant message before the run: `kept` true.
+  - `the heading says that the calls ran`: `planJump` of 1 run with 2 calls and the file `F` gives a note whose second line is `[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read F to get it back.]`.
+  - `replace.test.ts`, `the kept pair is no waiting run`: replace the run of the first test with `kept: true`; collect the indices of the output messages that are keys of `notes`; assert that they are the 2 kept messages, that `runsIn(out, { start: 0, end: out.length }, indices)` is empty, and that `turnsOf(out, indices).length` equals `turnsOf(messages, new Set()).length`.
+  - `replace.test.ts`, `a stored run with no kept flag at the first assistant message takes the note shape`.
+- [ ] **Step 2:** Run the tests. Expected: FAIL.
+- [ ] **Step 3:** Implement. Update the heading text in the present tests that hold it. The shared fixtures `T1` (`fetchflow.test.ts`) and `SYS` (`fetchflow2.test.ts`) start their first run at the first assistant message, so new jumps there take the kept shape. Each present test keeps its meaning: a test about the note message gets an earlier finished turn `u('p0'), sys(), a('a0')` in front of its body, and its indices move by 3; a test that needs a body of 1 turn keeps its body and asserts the kept shape. No assert about a note is dropped.
+- [ ] **Step 4:** Run both checks. Expected: all pass.
+- [ ] **Step 5: Commit** `feat: the first tool call of a body stays; a note keeps error tails and says that the calls ran`
+
+### Task 5: Read and rerun, from the body
+
+**Files:**
+- Create: `plugin/hooks/reads.ts`
+- Modify: `plugin/hooks/events.ts` (`EventName`)
+- Modify: `plugin/hooks/prunestate.ts` (`PruneState`, `readState`)
+- Test: `plugin/tests/reads.test.ts` (new), `plugin/tests/prunestate.test.ts`
+
+**Interfaces:**
+- Produces: `PruneState` gains `calls?: Record<string, number>`: the hash of each removed call and its estimated tokens. `readState` keeps the entries whose value is a whole number and drops the others; a state with no `calls` reads as before.
+- Produces:
+
+```ts
+/** 8 hex characters of a 32-bit string hash over tool + '\n' + JSON.stringify(input ?? {}). */
+export function callHash(tool: string, input: unknown): string
+/** The hash and the tokens of every tool_use block inside the runs. Tokens: Math.ceil((JSON.stringify(input ?? {}).length + JSON.stringify(result content ?? '').length) / 2.6). */
+export function removedCalls(messages: readonly BodyMessage[], runs: readonly Span[]): Record<string, number>
+/** Judges the tool_use blocks of the last assistant message that holds one; each tool_use id is judged once in a process. */
+export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<Record<string, number>>): { reads: string[]; reruns: { tool: string; tokens: number }[] }
+export function resetReads(): void
+```
+
+- A read: `JSON.stringify(input)` contains `/contextmon/prune/`. A rerun: `callHash(name, input)` is a key of `removed`; its tokens are the value.
+- `EventName` gains `'prune-read' | 'prune-rerun'`.
+
+- [ ] **Step 1: Write the failing tests:** `reads.test.ts`: a `Read` call whose `file_path` is `/c/contextmon/prune/s1/p1.md` in the last assistant message gives `reads: ['Read']`, and the same body a second time gives 2 empty lists; `removedCalls` of a run that holds `Bash` with `{ command: 'ls' }` and the result `'out t1'` gives 1 entry whose value is the formula's number; with that record, a new id with the same tool and input gives `reruns: [{ tool: 'Bash', tokens: <that number> }]`, and `{ command: 'ls -l' }` gives none; a matching call in an older assistant message is not judged; `resetReads` empties the judged ids. `prunestate.test.ts`: a state file with `calls: { ab12cd34: 7, bad: 'x' }` loads as `calls: { ab12cd34: 7 }`; `saveState` writes `calls`.
+- [ ] **Step 2:** Run the tests. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run both checks. Expected: all pass.
+- [ ] **Step 5: Commit** `feat: read and rerun of removed calls, from the body`
+
+### Task 6: The flow: settings copy, automatic jumps, the mark, the events
+
+**Files:**
+- Modify: `plugin/hooks/fetchflow.ts` (`rewrite`, `saveJump`, `resetFetch`; new `requestsSeen`, `dropSettings`)
+- Modify: `plugin/tests/fetchhelp.ts` (`bodyOf(messages, mark = MARK)`: the mark object of the body)
+- Test: `plugin/tests/autojump.test.ts` (new)
+
+**Interfaces:**
+- Consumes: `bodyKind` and `open` (Task 1), `Config` keys (Task 2), `autoPick`, `JumpRules` (Task 3), the `notes` map of `replace` and `kept` (Task 4), `checkCalls`, `removedCalls`, `resetReads`, `PruneState.calls` (Task 5), `readConfig`, `TTL_MS`, `engineMark`.
+- Produces: `export function requestsSeen(sessionId: string): { all: number; checked: number; main: number }`: for that session id in this process, the model requests that reached `rewrite`, those whose body was parsed, and those of the kind `'main'`. `rewrite` counts `all` at its start with `await $.session.id()`; a new session id starts the 3 counts at 0; another id than the counted one reads as 3 zeros.
+- Produces: `export function dropSettings(): void`: the next `rewrite` reads the settings file again.
+
+Rules:
+
+1. **Settings copy.** The first `rewrite` of a process, and the first after `dropSettings()`, awaits `readConfig($)` and keeps the result with the time of `$.clock.now()`. A later `rewrite` uses the copy; when the copy is older than 30,000 ms it starts `readConfig` again and does not await it (the result replaces the copy).
+2. **Qualify.** `rewrite` returns `undefined` when `state.off` is set, or when the state holds no run and no flag and `pruneEnabled` is false.
+3. **Pick.** `checkCalls` (rule 7) runs before the pick. With a flag, the flag branch runs as today (reasons `manual` and `inside`). When there is no flag, or `jumpRuns` returned a string for the flag (never after `marks` or a failed save), and `pruneEnabled` and the kind is `'main'` and `main.inFlight > 0` and `state.stopped === undefined`: `autoPick(messages, turns, notes, rules, idleGap)` with the rules from the copy. `idleGap` is true when an earlier body of the kind `'main'` with a main step in flight was seen in this process and `now` minus its time is over the cache lifetime plus 60,000 ms; the lifetime is `TTL_MS['1h']` when `engineMark(body)` holds `ttl: '1h'`, else `TTL_MS['5m']`. Every such body sets that time, after the pick. A string result of `autoPick` becomes `why` and logs no event.
+4. **Jump.** An automatic pick with runs first awaits `readConfig($)` once more: `pruneEnabled` false there means no jump (`why` `'off'`), and the result replaces the copy. Runs from either pick then go the present way: no jump and `prune-skip` `marks` without `canMark`; `saveJump`; `replace`; `logEvent($, 'prune', plan.tokens, reason)` with the pick's reason. `saveJump` stores `calls` as the present record merged with `removedCalls(messages, runs)` (the messages as they stood before the replacement); after an automatic jump it keeps `state.flag`, after a flag jump it drops the flag as today.
+5. **Mark.** The mark is set when `canMark` and one of: a stored note in the body, a jump, `open` with a flag, or the kind `'main'` with a main step in flight and `pruneEnabled`.
+6. **A kept first call.** `unacknowledgedAt` takes the lowest index of a note message of the unsent jump (`Math.min`), so the mark stands before the kept call.
+7. **Read and rerun.** For a body of the kind `'main'` with a main step in flight: `checkCalls(body.messages, state.calls ?? {})`; each read logs `prune-read` with 0 tokens and the tool name as the reason; each rerun logs `prune-rerun` with its tokens and the tool name. These calls never change the body.
+8. The `prune fetch` line gains ` rule=<reason or ->`. `resetFetch` clears the copy, the time, the counts and `sawMain`, and calls `resetReads()`.
+
+- [ ] **Step 1: Write the failing tests** in `autojump.test.ts` (the fake engine; the settings file of the fake holds `pruneEnabled: true` unless a test says otherwise; `enterMainStep` before each dispatch):
+  - `pruneEnabled off, no run, no flag: the event goes on unchanged`: the sent event is the given object; no file is written.
+  - `a missing settings file means off`: the same asserts.
+  - `J1 jumps at a turn end`: threshold 1000, `pruneKeepTurns` 0, 1 finished turn with a run over 1000 tokens that follows an assistant message, a fresh turn. Assert: the prune file and the state file exist before `next` runs; the state holds `calls` with 1 entry for each removed call; the sent body holds the note; the event `prune` has the reason `turn-end`.
+  - `under the threshold nothing changes but the mark`: threshold 500000: no prune file; the sent body differs from the given one only by 1 `cache_control` on the message before the first waiting run.
+  - `a subagent body and a body with no turn line never jump by themselves`: `subBodyOf` and `plainBodyOf` of the J1 body: the sent event is the given object.
+  - `J2 jumps after the gap`: threshold 500000; dispatch 1 fresh body; move the fake clock by 3,660,001 ms; dispatch the next fresh body: reason `idle`. With 3,659,000 ms: no jump. With `bodyOf(messages, { type: 'ephemeral' })`: a jump after 360,001 ms.
+  - `J3 jumps inside a turn`: a running turn with 8 tool messages where W is over 8 x S and over 2,000: reason `inside`; the newest 4 tool messages stand in the sent body.
+  - `the first run keeps its call and the mark stands before it`: a jump whose run starts at the first assistant message: the stored run holds `kept: true`; the sent body holds that assistant message, a results message whose first `tool_result` content is the unwrapped note, and the `cache_control` on the message before the assistant message. The next dispatch of the same full body with 1 more turn makes no second jump for that run.
+  - `an automatic jump keeps a waiting flag`: a flag `{ inside: true }` and a fresh body where J1 jumps: the state after the jump still holds the flag.
+  - `off in the file stops the next jump at once`: dispatch 1 body under the threshold (the copy is read); write `pruneEnabled: false` to the settings file; dispatch the J1 body within 1 s: no jump, no prune file.
+  - `dropSettings reads the file again`: 2 dispatches in 1 s read the settings file 1 time (the test wraps `f.$.fs.read` and counts the reads of the settings path); after `dropSettings()` the next dispatch reads it again; after 30,001 ms the next dispatch starts 1 more read.
+  - `a read and a rerun log 1 event each`: a main body whose last assistant message calls `Read` on a path under `/contextmon/prune/`: 1 `prune-read` event, and none at the second dispatch of that body; after a jump, a new call with the tool and input of a removed call: 1 `prune-rerun` whose tokens are the stored number.
+  - `requestsSeen counts the session's requests`: 3 zeros after `resetFetch`; with `pruneEnabled` on, after 1 main body and 1 `subBodyOf` body: `{ all: 2, checked: 2, main: 1 }`; with `pruneEnabled` off and an empty state, after 2 bodies: `{ all: 2, checked: 0, main: 0 }`; a request of another origin does not count; another session id reads 3 zeros.
+- [ ] **Step 2:** Run the tests. Expected: FAIL.
+- [ ] **Step 3:** Implement the 8 rules.
+- [ ] **Step 4:** Run both checks. Expected: all pass; `fetchflow.ts` is under 400 lines.
+- [ ] **Step 5: Commit** `feat: the prune jumps by itself (pruneEnabled)`
+
+### Task 7: The command says what the hook saw
+
+**Files:**
+- Modify: `plugin/hooks/command.ts` (the `command.run` hook: the prune answer, a `dropSettings()` after each `writeKey`; `configure`: the same; `status`)
+- Test: `plugin/tests/command.test.ts`
+
+**Interfaces:**
+- Consumes: `requestsSeen`, `dropSettings` (Task 6), `loadState`, `PruneState`.
+- Produces: `export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'`
+- Produces: `export function sessionText(seen: { all: number; checked: number; main: number }, state: PruneState): string`: `' This session: <runs> runs replaced; <all> model requests seen; <main> main-loop bodies of <checked> checked.'`, and before the final period `'; prune off: <why>'` when `state.off ?? state.stopped` is set (a state file that could not be read shows as `prune off: state`).
+- Produces: `export function pruneAnswer(text: string, seen: { all: number }): string`: `text`, plus `NO_REQUEST_TEXT` when `seen.all` is 0.
+
+- [ ] **Step 1: Write the failing tests:** `sessionText({ all: 0, checked: 0, main: 0 }, { runs: [], fails: 0 })` is `' This session: 0 runs replaced; 0 model requests seen; 0 main-loop bodies of 0 checked.'`; with 2 runs, `off: 'status 400'` and `{ all: 3, checked: 3, main: 2 }` it is `' This session: 2 runs replaced; 3 model requests seen; 2 main-loop bodies of 3 checked; prune off: status 400.'`; `stopped: 'write'` shows as `prune off: write`. `pruneAnswer('x.', { all: 0 })` is `'x.' + NO_REQUEST_TEXT`; with `all: 1` it is `'x.'`. With the test engine, after `resetFetch()`: `/contextmon prune` answers the flagged text plus `NO_REQUEST_TEXT`, and the flag is stored; `/contextmon` answers `statusText(...)` plus `sessionText(...)` of the fresh session (the present test `status_reads_live_context_config_and_cache` follows); `/contextmon off` and an answer in the config dialog call `dropSettings` (the next `rewrite` reads the settings file again).
+- [ ] **Step 2:** Run the tests. Expected: FAIL.
+- [ ] **Step 3:** Implement: the `command.run` hook reads `requestsSeen(await $.session.id())` and `loadState($)` for both answers.
+- [ ] **Step 4:** Run both checks. Expected: all pass.
+- [ ] **Step 5: Commit** `feat: the command shows the session's prune state`
+
+### Task 8: README and version
+
+**Files:**
+- Modify: `README.md` (sections Commands, Settings, Prune, Files, Stable interface)
+- Modify: `plugin/.claude-plugin/plugin.json` (`version` `0.2.0`)
+
+- [ ] **Step 1:** README. The Commands section says 12 settings questions, and that `/contextmon` also shows the prune settings and the session's prune state. The Files section stays as it is. The Settings table gains the 5 rows with the type, default and range text of the design's "Settings" table. The section "Prune (experimental)" becomes "Prune" and says, in this order: what a prune removes and keeps, and where the removed text is; the 3 jumps in 1 sentence each (turn end at the threshold, idle past the cache lifetime, inside a long turn with the newest 4 tool messages kept); that "kept whole" binds the turn-end and the idle jump while the inside-turn jump can pass the kept turns, and that with the inside-turn jump off each turn-end jump writes the kept turn again; that the first tool call of a session stays with its input; that `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off; a subsection with the heading `Seat` that holds the seat sentence of the design's "Seat" section, and that the automatic jumps need the engine's first-party route while `/contextmon prune` works on every route; the limits of the design's "Known limits" as a list. The Stable interface section names the 5 keys and the events `prune`, `prune-skip`, `prune-off`, `prune-read`, `prune-rerun` with their reasons.
+- [ ] **Step 2:** Set the version. Run both checks and `claude plugin validate plugin`. Expected: all pass.
+- [ ] **Step 3: Commit** `docs: the prune in the README; 0.2.0`
+
+### Task 9: Measure and release (the main session, no coder)
+
+- [ ] **Step 1:** With the build of this branch in the measuring harness, 5 sessions: a first jump (`/contextmon prune 0` after a first turn with tool calls). Pass: in 4 of 5 or more, the change request reads through message 1 and writes under 5,000 tokens (a slow-start session: a full read of the first entry), and the 2 requests after it are warm. Fewer: return to the owner before the release.
+- [ ] **Step 2:** `pruneEnabled` on, threshold 1000: a turn-end jump by itself (event reason `turn-end`); a jump inside a long turn (`inside`); 1 session with a gap past the cache lifetime (`idle`). Each: the cache numbers of the change request and of the next request.
+- [ ] **Step 3:** A background subagent beside a main step with `pruneEnabled` on: its requests show `gate=other` and leave unchanged; the main loop's show `gate=main`.
+- [ ] **Step 4:** 1 interactive session: its main-loop requests show `gate=main`, also after a compaction and after a resume. A request that is no main-loop turn and shows `gate=main`: return to the owner before the release.
+- [ ] **Step 5:** In that interactive session: refuse 1 tool call with a comment. Record where the comment sits in the body and whether its `tool_result` holds `is_error: true`. After a prune of that run the comment must stand in the sent body (the error tail). When it does not: return to the owner before the release.
+- [ ] **Step 6:** P8 again for the 2 prune arms (the note text and the first replacement changed): 20 runs for each arm and kind. Rule: a prune arm more than 10 points under the no-prune arm of the first measurement: return to the owner.
+- [ ] **Step 7:** Write the results into the measurements file. Open the PR, run both checks, merge, tag `v0.2.0`.
+- [ ] **Step 8:** Return to the owner: the install and the public copy.
+
+## Not in this plan
+
+- Riders that leave with their run (the repeated reminder of P13): after 0.2.0 ran in real sessions and the events show its share.
+- The full text for a compaction summary (P5): the design accepts the pruned view.
+- A session whose full conversation is over the window when the prune stops applying (a lost state file): not measured; the design lists it as a known limit.
+- A fork, a body over the window: not measured, no rule changes.
