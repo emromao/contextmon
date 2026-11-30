@@ -361,10 +361,10 @@ and its own compaction check stayed at level `ok`.
 - A prompt sent while a turn runs arrives as a `system` role message between the
   tool steps (a rider). After `/contextmon prune inside` it is still in the sent
   body, right after the note.
-- A refused tool call with a comment: not measured. The headless session of the
-  measuring machine asked for no permission, so no call could be refused.
-  A reading: the comment is the content of that call's `tool_result`, so it would
-  leave with its run and stand in the prune file.
+- A refused tool call: not measured here, because the headless session of the
+  measuring machine asked for no permission. The second part (0.2.0) measured it
+  in an interactive session: the refusal text is the content of that call's
+  `tool_result`, it leaves with its run and stands in the prune file.
 
 ## The guard: an error answer from the hook (second part)
 
@@ -394,8 +394,8 @@ sessions) or the request after a tool result inside a running turn (2 sessions).
   256 after a stop inside a turn).
 - Rule outcome: the guard answers with `{ deny }`. It is the documented form
   of a refusal, and the engine treats both forms alike.
-- Not measured: the interactive screen (the headless answer line is the
-  reading), and a stop of a subagent's or a compaction's request.
+- The interactive screen shows the same answer line (second part, 0.2.0).
+- Not measured: a stop of a subagent's or a compaction's request.
 
 ## Second part (0.2.0): the build after Task 10
 
@@ -457,12 +457,28 @@ A background subagent that reads 6 files while the main loop reads 1.
 - The summary request of `/compact`: `gate=other`, no main step, `stored=2/1`: it
   left with the stored runs replaced.
 - After the compaction: `gate=main`, `stored=0/1`, new tool messages wait.
-- Not measured: an interactive session (it needs a person at the terminal).
+- An interactive session (2 sessions, 15 main-loop requests, 2 of them in a
+  resumed process): `main=1 gate=main` on each. The 4 side requests of these
+  sessions (1 user message, no tools) show `gate=unknown`; 1 of the 4 carries
+  `main=1`.
 
-### A refused tool call with a comment (step 5)
+### A refused tool call (step 5)
 
-Not measured. The headless session asked for no permission (as in P16), so no
-call could be refused. It needs the interactive session.
+Measured in an interactive session that asks for permission. The person refused
+1 tool call (a shell command) at the permission dialog. The dialog of this
+session offered yes and no, and no field for a comment.
+
+- The refusal is the content of that call's `tool_result`: `The user doesn't
+  want to proceed with this tool use. The tool use was rejected (...)`. The turn
+  ends there, with no assistant text.
+- The next prompt joins that `tool_result` in 1 user message, so its request
+  reads as a request inside a turn. `/contextmon prune 0` before that prompt
+  waited (`jump=0`, `why=turn`) and acted at the prompt after it (`jump=7`,
+  `rule=manual`, 142,977 to 133,055 characters): 1 prompt later than its answer
+  text says.
+- The stored run holds the 7 calls of the turn. The prune file shows the refused
+  call with the refusal text.
+- Not measured: a refusal with a comment.
 
 ### P8 again, the 2 prune arms (step 6)
 
@@ -513,12 +529,25 @@ request that reaches it.
   resume 56,678 / 1,491.
 - **A subagent in a blocked session** cannot start: the main request is refused
   first.
-- Not measured: the interactive screen text of a refusal.
+- **The interactive screen of a refusal.** The state file of a pruned session
+  was hidden, and the session was resumed in a new process. The next prompt
+  showed 1 line and made no model request:
+  `A mod's http.fetch hook stopped this request: contextmon: this session was pruned, and the prune could not be applied (state lost). The request was not sent. Type /contextmon prune release to send the full conversation from now on.`
+  The event file holds 1 `prune-block` row with `state lost`.
+  `/contextmon prune release` answered `contextmon: released: from the next
+  request on, this session sends the full conversation (1 cold request). The
+  prune stays off for this session.`, wrote 1 `prune-release` row and removed
+  the tag. The prompt after it was answered.
+- **A state file hidden under a live process** causes no refusal: the process
+  holds its state in memory. In the measured session the file was hidden
+  between `/contextmon prune 0` and the jump; the jump ran from memory and wrote
+  a new state file and the tag.
 
 ## Not measured
 
 - A fork (P2), a title request (none was sent in headless sessions).
 - A body over the window (P14): no model with a small window was at hand.
 - A live body of 400,000 tokens (P9).
-- A refused tool call with a comment (P16).
+- A comment on a refused tool call (P16): the dialog of the measured session
+  had no field for it.
 - The reason inside the API for the cold first jump (P3); its trigger is measured.
