@@ -13,8 +13,9 @@ test('an_absent_state_file_reads_as_empty', async () => {
 test('a_saved_state_is_written_whole_and_read_from_memory', async () => {
   dropMemory()
   const f = fake()
-  await saveState(f.$, { runs: [RUN1], fails: 0, flag: { keep: 1 } })
-  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 0, flag: { keep: 1 } })
+  const state = { runs: [RUN1], fails: 0, flag: { keep: 1 }, calls: { ab12cd34: 7 } }
+  await saveState(f.$, state)
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [{ first: 't1', last: 't2', note: 'N1' }], fails: 0, flag: { keep: 1 }, calls: { ab12cd34: 7 } })
   expect(f.runs.some(argv => argv.join(' ') === 'mkdir -p -m 700 -- /h/.claude/contextmon/prune ' + DIR)).toBe(true)
   expect([...f.files.keys()]).toEqual([DIR + '/state.json'])
   f.files.clear()
@@ -24,6 +25,11 @@ test('a_reload_reads_the_file_and_drops_bad_parts', async () => {
   dropMemory()
   const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [RUN1, { first: 1 }], fails: 1, flag: { keep: 99 }, stopped: 'write', off: 3 }) } })
   expect(await loadState(f.$)).toEqual({ runs: [RUN1], fails: 1, stopped: 'write' })
+})
+test('a_reload_keeps_only_whole_call_token_counts', async () => {
+  dropMemory()
+  const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [], fails: 0, calls: { ab12cd34: 7, bad: 'x', fraction: 1.5, negative: -1 } }) } })
+  expect(await loadState(f.$)).toEqual({ runs: [], fails: 0, calls: { ab12cd34: 7 } })
 })
 test('the_inside_flag_is_read', async () => {
   dropMemory()

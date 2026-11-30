@@ -6,31 +6,32 @@ import { setMemory } from '../hooks/prunestate'
 import { a, call, fetchTest, MARK, out, res, send, sent, sys, u } from './fetchhelp'
 
 const SYS = [u('p1'), sys('S0'), call('t1'), res('t1'), sys('S1'), a('done'), u('p2')]
+const AFTER_ANSWER = [u('p0'), sys(), a('a0'), ...SYS]
 const roles = (messages: BodyMessage[]) => messages.map(m => m.role)
 
 fetchTest('a_note_after_a_system_message_is_a_system_message', async f => {
   await requestPrune(f.$, { keep: 0 })
-  await send(f, SYS)
+  await send(f, AFTER_ANSWER)
   const m: BodyMessage[] = out().messages
-  expect(roles(m)).toEqual(['user', 'system', 'system', 'system', 'assistant', 'user'])
-  expect(out().messages[2].content[0].text.startsWith('<system-reminder>\n[contextmon prune: 1 tool call removed here.')).toBe(true)
+  expect(roles(m)).toEqual(['user', 'system', 'assistant', 'user', 'system', 'system', 'system', 'assistant', 'user'])
+  expect(out().messages[5].content[0].text.startsWith('<system-reminder>\n[contextmon prune: 1 tool call ran here, and the model read the output.')).toBe(true)
   expect(m.some((x, i) => x.role === 'system' && m[i + 1]?.role === 'user')).toBe(false)
   expect(f.events).toEqual(['prune'])
 })
 fetchTest('the_mark_sits_on_the_string_system_message_before_the_first_note', async f => {
   await requestPrune(f.$, { keep: 0 })
-  await send(f, SYS)
-  expect(out().messages[1].content).toEqual([{ type: 'text', text: 'S0', cache_control: MARK }])
-  expect(f.logs.find(line => line.startsWith('contextmon: prune fetch:'))).toContain(' mark=1 ')
+  await send(f, AFTER_ANSWER)
+  expect(out().messages[4].content).toEqual([{ type: 'text', text: 'S0', cache_control: MARK }])
+  expect(f.logs.find(line => line.startsWith('contextmon: prune fetch:'))).toContain(' mark=4 ')
 })
 fetchTest('a_stored_note_keeps_its_role_and_its_bytes_on_the_next_request', async f => {
   await requestPrune(f.$, { keep: 0 })
-  await send(f, SYS)
+  await send(f, AFTER_ANSWER)
   const first = out().messages
-  await send(f, [...SYS, a('ok'), u('p3')])
+  await send(f, [...AFTER_ANSWER, a('ok'), u('p3')])
   expect(sent.length).toBe(2)
-  expect(out().messages[2]).toEqual(first[2])
-  expect(out().messages[1]).toEqual({ role: 'system', content: 'S0' })
+  expect(out().messages[5]).toEqual(first[5])
+  expect(out().messages[4]).toEqual({ role: 'system', content: 'S0' })
 })
 fetchTest('two_notes_in_a_row_follow_the_message_before_the_first', async f => {
   await setMemory(f.$, { runs: [{ first: 't1', last: 't1', note: 'N1' }, { first: 't2', last: 't2', note: 'N2' }], fails: 0 })

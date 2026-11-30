@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { claudeDir, DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { checked, claudeDir, DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
 
@@ -22,8 +22,22 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
   for (const t of [undefined, '', '{', '[]', '"x"', 'null']) expect(parseConfig(t)).toEqual(DEFAULTS)
 })
 
+const PRUNE_DEFAULTS = { pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true }
+
+test('prune settings: defaults, bounds and invalid values', () => {
+  expect(parseConfig(undefined)).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS })
+  for (const [raw, valid] of [[999, undefined], [1000, 1000], [500000, 500000], [500001, undefined], [1000.4, 1000]]) {
+    expect(checked('pruneThresholdTokens', raw)).toBe(valid)
+  }
+  for (const [raw, valid] of [[-1, undefined], [0, 0], [10, 10], [11, undefined]]) {
+    expect(checked('pruneKeepTurns', raw)).toBe(valid)
+  }
+  expect(checked('pruneEnabled', 'yes')).toBeUndefined()
+  expect(parseConfig('{"pruneEnabled":"yes","pruneKeepTurns":3}')).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS, pruneKeepTurns: 3 })
+})
+
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { enabled: false, thresholdPct: 35, answerTimeoutMin: 0, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 50, workflowWaitPts: 0 }
+  const all = { enabled: false, thresholdPct: 35, answerTimeoutMin: 0, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 50, workflowWaitPts: 0, ...PRUNE_DEFAULTS }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"enabled":"yes","thresholdPct":0,"answerTimeoutMin":51,"onTimeout":"x","remindEveryPts":4,"urgencyStepPts":"20","workflowWaitPts":7}')).toEqual(DEFAULTS)
   expect(parseConfig('{"thresholdPct":20.6}').thresholdPct).toBe(21)

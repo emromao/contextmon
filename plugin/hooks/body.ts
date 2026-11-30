@@ -20,8 +20,24 @@ export function parseBody(text: string): Body | undefined {
   }
 }
 
+export function bodyKind(body: Body): 'main' | 'other' | 'unknown' {
+  const first: unknown = Array.isArray(body.system) ? body.system[0] : undefined
+  const line = isObject(first) && typeof first.text === 'string' ? first.text : ''
+  if (line.includes('cc_is_subagent') || Object.hasOwn(body, 'fallbacks')) return 'other'
+  return line.includes('cc_turn_origin=') ? 'main' : 'unknown'
+}
+
 export function blocksOf(m: BodyMessage): Block[] {
   return typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content
+}
+
+export function toolIds(messages: BodyMessage[]): string[] {
+  const ids: string[] = []
+  for (const { content } of messages) {
+    if (!Array.isArray(content)) continue
+    for (const block of content) if (block?.type === 'tool_use' && typeof block.id === 'string') ids.push(block.id)
+  }
+  return ids
 }
 
 export function isToolMessage(m: BodyMessage): boolean {

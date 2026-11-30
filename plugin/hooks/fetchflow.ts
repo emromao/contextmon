@@ -1,21 +1,57 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { countMarks, engineMark, findRun, isFinished, isFresh, isRider, isToolMessage, markTarget, parseBody, runsIn, setMark, shapeOf, startsWithThinking, turnsOf, type BodyMessage, type Span } from './body'
+import { bodyKind, countMarks, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
 import { mainStep } from './cache'
-import { RUN } from './config'
+import { readConfig, RUN, type Config } from './config'
 import { logError, logEvent } from './events'
-import { planJump, replacementFor } from './notes'
-import { ensureDir, loadState, nextFile, saveState, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
+import { adopt, DENY, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
+import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
+import { planJump } from './notes'
+import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState } from './prunestate'
+import { checkCalls, removedCalls, resetReads } from './reads'
+import { replace, replaceStored } from './replace'
+import { TTL_MS } from './rules'
+import { fault, readSwitches, resetSwitches } from './switches'
 
 export const FETCH_TEXT = {
   flagged: (flag: Flag) => ('keep' in flag ? `the next request that opens a turn prunes (${flag.keep} newest finished turns stay whole).` : 'the next request inside a running turn prunes (the newest 4 tool messages stay whole).'),
   off: (why: string) => `no prune: the prune is off for this session (${why}).`,
   write: 'no prune: the state file could not be written.',
+  released: 'released: from the next request on, this session sends the full conversation (1 cold request). The prune stays off for this session.',
+  partly: ' The state file or a tag could not be written: a new process of this session can be pruned again.',
+  nothing: 'nothing to release: this session holds no stored run.',
 } as const
 
 let tail: Promise<void> = Promise.resolve()
 let unsent: string | undefined
-let switches: Promise<(string | undefined)[]> | undefined
+let told: string | undefined
+let settings: { config: Config; at: number; refreshing?: boolean } | undefined
+let settingsRead = 0
+let lastMainAt: number | undefined
+let session: string | undefined
+const emptyCounts = () => ({ all: 0, checked: 0, main: 0 })
+let counts = emptyCounts()
+
+export function requestsSeen(sessionId: string): { all: number; checked: number; main: number } {
+  return session === sessionId ? { ...counts } : emptyCounts()
+}
+
+export function dropSettings(): void {
+  settings = undefined
+  settingsRead++
+}
+
+async function readSettings($: EngineInterface, at: number): Promise<Config> {
+  const read = ++settingsRead
+  const config = await readConfig($)
+  // An older background read must not undo a recheck or an explicit drop.
+  if (read === settingsRead) settings = { config, at }
+  return config
+}
+
+function jumpRules(config: Config): JumpRules {
+  return { thresholdTokens: config.pruneThresholdTokens, keepTurns: config.pruneKeepTurns, idle: config.pruneIdle, insideTurn: config.pruneInsideTurn }
+}
 
 function queue<T>(work: () => Promise<T>): Promise<T> {
   const result = tail.then(work)
@@ -25,38 +61,26 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
 
 export function resetFetch(): void {
   tail = Promise.resolve()
-  unsent = switches = undefined
+  unsent = told = undefined
+  resetSwitches()
+  resetGuard()
+  dropSettings()
+  lastMainAt = session = undefined
+  counts = emptyCounts()
+  resetReads()
+}
+
+export function isEngineMessages(origin: { plugin: string }, e: { url: string; init?: { method?: string } }): boolean {
+  return origin.plugin === 'engine' && e.init?.method === 'POST' && e.url.split('?', 1)[0]!.endsWith('/v1/messages')
 }
 
 export function isModelRequest(origin: { plugin: string }, e: { url: string; init?: { method?: string; body?: unknown } }): boolean {
-  return origin.plugin === 'engine' && e.init?.method === 'POST'
-    && e.url.split('?', 1)[0]!.endsWith('/v1/messages') && typeof e.init.body === 'string'
+  return isEngineMessages(origin, e) && typeof e.init?.body === 'string'
 }
 
-type Replacement = { span: Span; run: StoredRun }
-
-function replace(messages: BodyMessage[], replacements: Replacement[]) {
-  const out: BodyMessage[] = []
-  const notes = new Map<BodyMessage, string>()
-  let at = 0
-  for (const { span, run } of replacements.sort((a, b) => a.span.start - b.span.start)) {
-    out.push(...messages.slice(at, span.start))
-    const replacement = replacementFor(messages, span, run.note, out.at(-1)?.role === 'system' ? 'system' : 'user')
-    notes.set(replacement[0]!, run.first)
-    out.push(...replacement)
-    at = span.end
-  }
-  out.push(...messages.slice(at))
-  return { messages: out, notes }
-}
-
-function replaceStored(messages: BodyMessage[], runs: StoredRun[]) {
-  const found: Replacement[] = []
-  for (const run of runs) {
-    const span = findRun(messages, run.first, run.last)
-    if (span && !found.some(r => r.span.start < span.end && span.start < r.span.end)) found.push({ span, run })
-  }
-  return replace(messages, found)
+function refuse($: EngineInterface, cause: Cause): { deny: string } {
+  void logEvent($, 'prune-block', 0, cause)
+  return { deny: DENY(cause) }
 }
 
 async function remember($: EngineInterface, state: PruneState): Promise<void> {
@@ -74,42 +98,19 @@ async function fail($: EngineInterface, state: PruneState, kind: 'shape' | 'writ
   }
 }
 
-type Turn = Span & { finished: boolean; runs: Span[] }
-
-function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: ReadonlySet<number>, flag: Flag): Span[] | 'turn' | 'few' | 'thinking' | 'norun' | 'nothing' {
-  const last = turns.at(-1)
-  if (!last) return 'turn'
-  const fresh = isFresh(messages, last)
-  const finished = turns.slice(0, -1).filter(t => t.finished)
-  if ('keep' in flag) {
-    if (!fresh) return 'turn'
-    const runs = finished.slice(0, Math.max(0, finished.length - flag.keep)).flatMap(t => t.runs)
-    return runs.length ? runs : turns.length > 1 ? 'nothing' : 'norun'
-  }
-
-  const part = messages.slice(last.start, last.end)
-  const end = part.findLast(m => !isRider(m))
-  if (fresh || end?.role !== 'user' || !isToolMessage(end)) return 'turn'
-  const tools = part.flatMap((m, i) => isToolMessage(m) ? [last.start + i] : [])
-  if (tools.length < 6) return 'few'
-  let kept = tools.length - 4
-  if (messages[tools[kept]!]!.role === 'user') kept--
-  if (part.some(startsWithThinking)) {
-    while (kept >= 0 && !startsWithThinking(messages[tools[kept]!]!)) kept--
-    if (kept < 0) return 'thinking'
-  }
-  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: tools[kept]! }, notes)]
-  return runs.length ? runs : 'norun'
-}
-
-async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[]) {
+async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean) {
   let file: string | undefined
   try {
     const next = await nextFile($, await ensureDir($))
     file = next.file
     const plan = planJump(messages, runs, { ...next, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     await $.fs.write(file, plan.fileText)
-    await saveState($, { runs: [...state.runs, ...plan.runs], fails: 0 })
+    await saveState($, {
+      runs: [...state.runs, ...plan.runs], fails: 0,
+      flag: automatic ? state.flag : undefined,
+      calls: { ...state.calls, ...removedCalls(messages, runs) },
+    })
+    if (epoch) await writeTag($, plan.runs[0]!.first).catch(() => undefined)
     return plan
   } catch {
     if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
@@ -118,26 +119,61 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
 }
 
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
-export async function rewrite($: EngineInterface, text: string): Promise<{ body: string; first?: string } | undefined> {
+export async function rewrite($: EngineInterface, text: string): Promise<{ body: string; first?: string; pruned: boolean } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
-    const state = await loadState($)
-    if (state.off !== undefined || (!state.runs.length && !state.flag)) return undefined
+    const id = await $.session.id()
+    if (session !== id) {
+      session = id
+      counts = emptyCounts()
+    }
+    counts.all++
+    const now = await $.clock.now()
+    const copy = settings
+    let config = copy?.config ?? await readSettings($, now)
+    if (copy && !copy.refreshing && now - copy.at > 30_000) {
+      copy.refreshing = true
+      void readSettings($, now)
+    }
+    let state = await loadState($)
+    const names = await tagsOf($)
+    const isTagged = tagged(names, id)
+    if (state.runs.length && state.off === undefined && isTagged === false) {
+      await writeTag($, state.runs[0]!.first).catch(() => undefined)
+    }
+    if (state.off !== undefined || !state.runs.length) {
+      const cause = engineBody(state, isTagged, text, 'error')
+      if (cause !== 'pass') return { deny: cause }
+    }
+    if (!state.runs.length && state.off === undefined && isTagged === false && names) {
+      const taken = await adopt($, text, names, id)
+      if (taken === 'failed') return undefined
+      if (taken) state = taken
+    }
+    if (state.off !== undefined || (!state.runs.length && !state.flag && !config.pruneEnabled)) return undefined
     const body = parseBody(text)
     if (!body) {
       await fail($, state, 'shape')
-      return undefined
+      const cause = engineBody(state, isTagged, text, 'shape')
+      return cause === 'pass' ? undefined : { deny: cause }
     }
 
+    counts.checked++
+    const kind = bodyKind(body)
+    if (kind === 'main') counts.main++
     const stored = replaceStored(body.messages, state.runs)
+    if (stored.missed > 0) return { deny: 'shape' } as const
     let messages = stored.messages
     const earlier = unsent
     let unacknowledgedAt = Infinity
     const main = mainStep()
+    const open = main.inFlight > 0 && kind !== 'other'
+    const activeMain = main.inFlight > 0 && kind === 'main'
     let waiting = 0
     let marks = 0
     let why = '-'
+    let rule = '-'
     let jump = 0
     let mark: number | undefined
     let newFirst: string | undefined
@@ -146,7 +182,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
       for (const [i, m] of messages.entries()) {
         if (!stored.notes.has(m)) continue
         notes.add(i)
-        if (earlier === stored.notes.get(m)) unacknowledgedAt = i
+        if (earlier === stored.notes.get(m)) unacknowledgedAt = Math.min(unacknowledgedAt, i)
       }
       const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
       waiting = turns.reduce((n, turn) => n + turn.runs.length, 0)
@@ -157,81 +193,101 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
       const stamp = engineMark(body)
       const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
       const flag = state.flag
+      if (activeMain) {
+        const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
+        for (const tool of reads) void logEvent($, 'prune-read', 0, tool)
+        for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
+      }
+      let runs: Span[] | undefined
       if (flag) {
-        const runs = state.stopped !== undefined ? 'stopped' : !main.inFlight ? 'main' : jumpRuns(messages, turns, notes, flag)
-        if (typeof runs === 'string') {
-          why = runs
-          if (runs === 'nothing') {
-            await remember($, { ...state, flag: undefined })
+        const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag)
+        if (typeof picked === 'string') {
+          why = picked
+          if (picked === 'nothing') {
+            state = { ...state, flag: undefined }
+            await remember($, state)
             void logEvent($, 'prune-skip', 0, 'nothing')
           }
-        } else if (!canMark) {
+        } else {
+          runs = picked
+          rule = 'keep' in flag ? 'manual' : 'inside'
+        }
+      }
+      const automatic = !runs && activeMain && config.pruneEnabled && state.stopped === undefined
+      if (automatic) {
+        const ttl = stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
+        const idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
+        const rules = jumpRules(config)
+        let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap)
+        if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
+          config = await readSettings($, now)
+          const updated = jumpRules(config)
+          if (!config.pruneEnabled) picked = 'off'
+          else if (updated.thresholdTokens !== rules.thresholdTokens || updated.keepTurns !== rules.keepTurns
+            || updated.idle !== rules.idle || updated.insideTurn !== rules.insideTurn) {
+            picked = autoPick(messages, turns, notes, updated, idleGap)
+          }
+        }
+        if (typeof picked === 'string') why = picked
+        else {
+          why = '-'
+          runs = picked.runs
+          rule = picked.reason
+        }
+      }
+      if (runs) {
+        if (!canMark) {
           why = 'marks'
           void logEvent($, 'prune-skip', 0, why)
         } else {
-          const plan = await saveJump($, state, messages, runs)
+          const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0)
           if (plan) {
-            messages = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! }))).messages
             newFirst = plan.runs[0]!.first
+            messages = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! }))).messages
             if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
             jump = plan.calls
-            void logEvent($, 'prune', plan.tokens, 'keep' in flag ? 'manual' : 'inside')
+            void logEvent($, 'prune', plan.tokens, rule)
           } else why = 'failed'
         }
       }
-      if (canMark && (stored.notes.size || state.flag || jump)) mark = setMark(messages, markAt, stamp)
+      if (canMark && (stored.notes.size || jump || (flag && open) || (activeMain && config.pruneEnabled))) mark = setMark(messages, markAt, stamp)
     } catch {
+      if (newFirst !== undefined) return { deny: 'error' } as const
       await fail($, await loadState($), 'error').catch(() => undefined)
       messages = stored.messages
-      newFirst = undefined
       mark = undefined
       why = 'failed'
     }
 
+    if (activeMain) lastMainAt = now
     const rewritten = stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
-    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'} marks=${marks} main=${main.inFlight} step=${main.messageCount ?? '-'} why=${why} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
+    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
     if (rewritten === undefined) return undefined
     const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
-    return first === undefined ? { body: rewritten } : { body: rewritten, first }
-  }).catch(() => undefined)
-}
-
-function fault(text: string, original: string): string {
-  const body = parseBody(text)!
-  const stamp = engineMark(parseBody(original)!)
-  if (stamp === undefined) return text
-  let marks = countMarks(body)
-  for (const { content } of body.messages) {
-    if (!Array.isArray(content)) continue
-    for (const block of content) {
-      if (marks >= 5) return JSON.stringify(body)
-      if (block && typeof block === 'object' && !Array.isArray(block) && !Object.hasOwn(block, 'cache_control')) {
-        block.cache_control = stamp
-        marks++
-      }
-    }
-  }
-  return JSON.stringify(body)
-}
-
-export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R> {
-  if (!isModelRequest(origin, e)) return next(e)
-  const text = e.init!.body as string
-  const reading = switches ??= Promise.all([
-    async () => $.env.get('CONTEXTMON_PRUNE_SHAPE'),
-    async () => $.env.get('CONTEXTMON_PRUNE_FAULT'),
-    async () => $.env.get('CONTEXTMON_PRUNE_NORESEND'),
-  ].map(read => read()))
-  const [shape, faulty, noResend] = await reading.catch(() => {
-    if (switches === reading) switches = undefined
-    return []
+    const pruned = state.runs.length > 0 || newFirst !== undefined
+    return first === undefined ? { body: rewritten, pruned } : { body: rewritten, first, pruned }
+  }).catch(async () => {
+    const cause = await mayPass($, text, 'error')
+    return cause === 'pass' ? undefined : { deny: cause }
   })
+}
+
+export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R | { deny: string; value?: undefined }> {
+  if (!isModelRequest(origin, e)) {
+    if (isEngineMessages(origin, e)) {
+      const cause = await queue(() => mayPass($, undefined, 'shape'))
+      if (cause !== 'pass') return refuse($, cause)
+    }
+    return next(e)
+  }
+  const text = e.init!.body as string
+  const [shape, faulty, noResend] = await readSwitches($)
   if (shape === '1') {
     const body = parseBody(text)
     if (body) {
       const { keys, roles, riders, blocks, marks, model, tools, system } = shapeOf(body)
       const { inFlight, messageCount } = mainStep()
-      logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} step=${messageCount ?? '-'} chars=${text.length}`)
+      logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} gate=${bodyKind(body)} step=${messageCount ?? '-'} chars=${text.length}`)
     }
   }
   const r = await rewrite($, text)
@@ -242,21 +298,38 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     checkAbort()
     return next(e)
   }
+  if ('deny' in r) return refuse($, r.deny)
   const body = faulty === '1' ? fault(r.body, text) : r.body
   checkAbort()
   const res = await next({ ...e, init: { ...e.init, body } })
   const status = res.value?.status
   if (status !== undefined && status < 400 && r.first !== undefined && r.first === unsent) unsent = undefined
   if (status !== 400 && status !== 413 && status !== 422) return res
-  if (noResend === '1') {
-    logError($, `contextmon: prune status: ${status} again=-`)
+  if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
+  if (r.pruned) {
+    const id = await $.session.id()
+    if (told !== id) {
+      told = id
+      $.ui.toast(`contextmon: the API answered status ${status} to a pruned request. If each request fails, /contextmon prune release sends the full conversation.`)
+    }
     return res
   }
+  if (noResend === '1') return res
 
-  checkAbort()
+  const resend = await queue(async () => {
+    if ((await loadState($)).runs.length) return undefined
+    checkAbort()
+    // Start the send before another request can store a run; do not hold the queue for the response.
+    try {
+      return { response: next(e) }
+    } catch {
+      return undefined
+    }
+  })
+  if (!resend) return res
   let again: R
   try {
-    again = await next(e)
+    again = await resend.response
   } catch {
     return res
   }
@@ -265,7 +338,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   if (second !== undefined && second < 400) {
     await queue(async () => {
       const state = await loadState($)
-      if (state.off !== undefined) return
+      if (state.off !== undefined || state.runs.length) return
       const off = `status ${status}`
       await remember($, { ...state, off })
       void logEvent($, 'prune-off', 0, off)
@@ -289,6 +362,29 @@ export async function requestPrune($: EngineInterface, flag: Flag): Promise<stri
   })
 }
 
+export async function requestRelease($: EngineInterface): Promise<string> {
+  return queue(async () => {
+    const state = await loadState($)
+    const names = await tagsOf($)
+    if (!state.runs.length && tagged(names, await sessionId($)) === false) return FETCH_TEXT.nothing
+    const next = { ...state, off: 'released', flag: undefined }
+    await setMemory($, next)
+    let ok = state.off !== 'state'
+    if (ok) await saveState($, next).catch(() => { ok = false })
+    await dropTags($).catch(() => { ok = false })
+    void logEvent($, 'prune-release', 0)
+    return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
+  })
+}
+
+export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string } }): Promise<R | { deny: string } | undefined> {
+  if (next.called) return next(e)
+  if (!isEngineMessages(next.origin, e)) return undefined
+  const body = e.init?.body
+  const cause = await mayPass($, typeof body === 'string' ? body : undefined, 'error')
+  return cause === 'pass' ? undefined : refuse($, cause)
+}
+
 export function registerFetch(on: On): void {
-  on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next))
+  on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next)).catch(catchFetch)
 }
