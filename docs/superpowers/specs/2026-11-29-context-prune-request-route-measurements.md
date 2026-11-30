@@ -397,6 +397,124 @@ sessions) or the request after a tool result inside a running turn (2 sessions).
 - Not measured: the interactive screen (the headless answer line is the
   reading), and a stop of a subagent's or a compaction's request.
 
+## Second part (0.2.0): the build after Task 10
+
+The build of the branch at its merge (tag `v0.2.0`), in the same harness. The
+sessions with `pruneEnabled` on used a private settings directory. Numbers are
+read / wrote, in cache tokens of 1 request.
+
+### The first jump (Task 11, step 1)
+
+5 sessions: a first turn with 3 tool calls, 1 turn, `/contextmon prune 0`, 3 turns.
+
+| Session | First request | Change request | The 2 requests after it wrote |
+| --- | --- | --- | --- |
+| 1 | 0 / 44,653 (slow start: request 2 wrote 10,442) | 44,653 / 11,102 | 210, 54 |
+| 2 | 19,490 / 34,615 | 54,105 / 1,679 | 91, 91 |
+| 3 | 19,490 / 33,984 | 53,474 / 1,942 | 308, 54 |
+| 4 | 19,490 / 34,535 | 54,025 / 1,951 | 610, 113 |
+| 5 | 19,490 / 33,950 | 53,440 / 2,105 | 91, 91 |
+
+- Rule outcome: pass in 5 of 5. 4 change requests wrote under 5,000 tokens; the
+  slow-start session read the full first entry. Each jump removed 3 calls and
+  kept the first call (`stored=2/1` in the next request).
+
+### The automatic jumps (step 2)
+
+`pruneEnabled` on, `pruneThresholdTokens` 1000, `pruneKeepTurns` 0.
+
+| Jump | Session | Request before | Change request | Next requests |
+| --- | --- | --- | --- | --- |
+| `turn-end`, 6 calls | a first turn that reads 6 files, then 3 turns | 55,660 / 335 | 53,995 / 1,389 | 55,384 / 673; 56,057 / 158 |
+| `inside`, 1 call | 1 result of 41,856 characters, then 6 files, 1 call for each step | 63,695 / 670 | 54,179 / 1,518 | 55,697 / 294 |
+| `turn-end`, 6 calls | the same session, at its next turn | 56,792 / 293 | 54,784 / 1,570 | 56,354 / 349 |
+| `idle`, 6 calls | a first turn that reads 6 files, a gap of 3,700 s, then 3 turns | 55,752 / 293 | 21,213 / 34,191 | 55,404 / 449; 55,853 / 54 |
+
+- Each jump came by itself, with the event reason of its row.
+- The idle jump ran on an expired cache: its change request read the system
+  part (other sessions kept that entry) and wrote the pruned conversation, 34,191
+  tokens.
+- A reading for the owner: in the first session the turn after the jump
+  answered "OK" and added a correction: "I cannot back up the 6 code words I
+  gave. In this session I made only 1 Read call [...]. That call returned a
+  contextmon prune notice, not the file text." The 6 words were right. With
+  `pruneKeepTurns` 0 a turn-end jump removes the calls of the turn that just
+  ended, and the model took the kept first call with its note for the only
+  call. 1 session; the default (`pruneKeepTurns` 1) keeps that turn whole.
+
+### A subagent beside a main step (step 3)
+
+A background subagent that reads 6 files while the main loop reads 1.
+
+- The 7 requests of the subagent show `gate=other` and left unchanged (no jump,
+  no mark; `stored=0/1` once the main loop had a stored run).
+- The main loop's requests show `gate=main`. A turn-end jump (2 calls) came at
+  the request that the subagent's report opened.
+
+### The gate after a resume and a compaction (step 4, headless part)
+
+- A resumed process: `gate=main`, `stored=2/1`; read 56,215 / wrote 7,817.
+- The summary request of `/compact`: `gate=other`, no main step, `stored=2/1`: it
+  left with the stored runs replaced.
+- After the compaction: `gate=main`, `stored=0/1`, new tool messages wait.
+- Not measured: an interactive session (it needs a person at the terminal).
+
+### A refused tool call with a comment (step 5)
+
+Not measured. The headless session asked for no permission (as in P16), so no
+call could be refused. It needs the interactive session.
+
+### P8 again, the 2 prune arms (step 6)
+
+120 sessions, as in P8, on this build.
+
+| Arm | Kind | Counted | Right | Read the prune file | Read the first file again |
+| --- | --- | --- | --- | --- | --- |
+| `prune 0` | exact | 20 | 20 | 18 | 2 |
+| `prune 0` | cross | 20 | 20 | 0 | 0 |
+| `prune 0` | none | 20 | 20 | 17 | 3 |
+| `prune inside` | exact | 19 | 19 | 19 | 0 |
+| `prune inside` | cross | 20 | 20 | 12 | 0 |
+| `prune inside` | none | 20 | 20 | 20 | 0 |
+
+- Prune arms: 119 of 119 right; 1 run did not count (it did not meet the
+  counting rule of P8: the jump, the fact in the prune file, the call count).
+  Rule outcome: no arm under its no-prune arm of the first measurement.
+- After `prune 0` the model now reads the prune file: 35 of 40 in exact and
+  none. In the first measurement it read the first file again in 40 of 40 and
+  the prune file in 0. The note's first line changed between the 2.
+
+### The guard in live sessions (step 7)
+
+Each case starts from a pruned session (3 calls removed by `/contextmon prune
+0`) and goes on in a new process. A test hook behind contextmon records each
+request that reaches it.
+
+- **The state file deleted.** The first prompt gets the answer line
+  `A mod's http.fetch hook stopped this request: contextmon: this session was
+  pruned, and the prune could not be applied (state lost). The request was not
+  sent. Type /contextmon prune release to send the full conversation from now
+  on.` `/compact` answers `Error during compaction:` and the same line. The
+  events log holds 2 `prune-block` rows with `state lost`. After `/contextmon
+  prune release` (1 `prune-release` row) the next 2 prompts got their answers:
+  read 55,099 / wrote 8,324, then 63,423 / 54. The test hook recorded those 2
+  requests and no other one of the session.
+- **The state file with broken JSON.** The answer line names `state
+  unreadable`; 1 `prune-block` row. The release answers with its second
+  sentence (a new process can be pruned again) and leaves the file as it was;
+  the next 2 prompts: 55,060 / 8,415, then 63,313 / 229.
+- **A fork of a pruned session**, 2 times. Both forks left pruned at their first
+  request (`stored=2/1`), wrote 1 `prune-adopt` row with `1` and their own tag.
+  Cache of the first request: 19,490 / 42,988 in one fork (cold after the
+  system part) and 56,730 / 1,167 in the other. In the warm one a body dump
+  shows every shared message equal to the parent's last body. For the cold one
+  the cause is unknown: the hashes of message 0, message 1 and the tools are
+  equal to the parent's. Controls with no prune: a fork 56,678 / 1,319, a
+  resume 56,678 / 1,491.
+- **A subagent in a blocked session** cannot start: the main request is refused
+  first.
+- Not measured: the interactive screen text of a refusal.
+
 ## Not measured
 
 - A fork (P2), a title request (none was sent in headless sessions).
