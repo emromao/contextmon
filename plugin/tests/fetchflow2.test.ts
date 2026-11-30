@@ -18,11 +18,12 @@ fetchTest('a_note_after_a_system_message_is_a_system_message', async f => {
   expect(m.some((x, i) => x.role === 'system' && m[i + 1]?.role === 'user')).toBe(false)
   expect(f.events).toEqual(['prune'])
 })
-fetchTest('the_mark_sits_on_the_string_system_message_before_the_first_note', async f => {
+fetchTest('the_mark_sits_on_the_message_before_the_system_message_before_the_first_note', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, AFTER_ANSWER)
-  expect(out().messages[4].content).toEqual([{ type: 'text', text: 'S0', cache_control: MARK }])
-  expect(f.logs.find(line => line.startsWith('contextmon: prune fetch:'))).toContain(' mark=4 ')
+  expect(out().messages[3].content).toEqual([{ type: 'text', text: 'p1', cache_control: MARK }])
+  expect(out().messages[4]).toEqual({ role: 'system', content: 'S0' })
+  expect(f.logs.find(line => line.startsWith('contextmon: prune fetch:'))).toContain(' mark=3 ')
 })
 fetchTest('a_stored_note_keeps_its_role_and_its_bytes_on_the_next_request', async f => {
   await requestPrune(f.$, { keep: 0 })
