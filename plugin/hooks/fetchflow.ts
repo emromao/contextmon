@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { bodyKind, countMarks, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
 import { mainStep } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { logError, logEvent } from './events'
@@ -47,6 +47,21 @@ async function readSettings($: EngineInterface, at: number): Promise<Config> {
   // An older background read must not undo a recheck or an explicit drop.
   if (read === settingsRead) settings = { config, at }
   return config
+}
+
+/** The API finds a cache entry about 20 blocks before a mark, and no farther. */
+const LOOK_BACK = 15
+
+/** The start of the first run that waits for a jump: the next jump reads the cache up to the message before it. */
+function firstWaiting(messages: readonly BodyMessage[], isNote: (m: BodyMessage) => boolean): number {
+  const notes = new Set<number>()
+  for (const [i, m] of messages.entries()) if (isNote(m)) notes.add(i)
+  const turns = turnsOf(messages, notes)
+  for (const [i, turn] of turns.entries()) {
+    const run = runsIn(messages, turn, notes)[0]
+    if (run && (i === turns.length - 1 || isFinished(messages, turn))) return run.start
+  }
+  return Infinity
 }
 
 function jumpRules(config: Config): JumpRules {
@@ -176,6 +191,8 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     let rule = '-'
     let jump = 0
     let mark: number | undefined
+    let aheadAt: number | undefined
+    let ahead: number | undefined
     let newFirst: string | undefined
     try {
       const notes = new Set<number>()
@@ -243,25 +260,36 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
           const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0)
           if (plan) {
             newFirst = plan.runs[0]!.first
-            messages = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! }))).messages
+            const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
+            messages = done.messages
+            const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
+            if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) aheadAt = at
             if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
             jump = plan.calls
             void logEvent($, 'prune', plan.tokens, rule)
           } else why = 'failed'
         }
       }
-      if (canMark && (stored.notes.size || jump || (flag && open) || (activeMain && config.pruneEnabled))) mark = setMark(messages, markAt, stamp)
+      if (canMark && (stored.notes.size || jump || (flag && open) || (activeMain && config.pruneEnabled))) {
+        // The next jump needs a cache entry before the first run that stays. Past the look-back from this jump's mark,
+        // only a mark of this request writes it. A request holds 4 marks, so the engine's last mark gives way.
+        if (aheadAt !== undefined) {
+          if (marks >= 3) dropMark(messages)
+          ahead = setMark(messages, aheadAt, stamp)
+        }
+        mark = setMark(messages, markAt, stamp)
+      }
     } catch {
       if (newFirst !== undefined) return { deny: 'error' } as const
       await fail($, await loadState($), 'error').catch(() => undefined)
       messages = stored.messages
-      mark = undefined
+      mark = ahead = undefined
       why = 'failed'
     }
 
     if (activeMain) lastMainAt = now
     const rewritten = stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
-    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
+    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
     if (rewritten === undefined) return undefined
     const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
     const pruned = state.runs.length > 0 || newFirst !== undefined

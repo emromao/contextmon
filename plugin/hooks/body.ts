@@ -201,6 +201,21 @@ export function setMark(messages: BodyMessage[], index: number, mark: unknown): 
   return i
 }
 
+/** Removes the last mark in the messages: the engine's, at the end of the request. */
+export function dropMark(messages: BodyMessage[]): void {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (!Array.isArray(m.content)) continue
+    const j = m.content.findLastIndex(hasMark)
+    if (j < 0) continue
+    const content = m.content.slice()
+    const { cache_control: _, ...block } = content[j]!
+    content[j] = block
+    messages[i] = { ...m, content }
+    return
+  }
+}
+
 export function shapeOf(body: Body): { keys: string; roles: string; riders: string; blocks: string; marks: string; model: string; tools: string; system: string } {
   let roles = ''
   let riders = 0

@@ -238,3 +238,21 @@ fetchTest("requestsSeen counts the session's requests", async f => {
   await send(f)
   expect(counts()).toEqual({ all: 2, checked: 0, main: 0 })
 })
+
+const turn = (i: number) => [u('p' + i), tool('t' + i), big('t' + i), a('done ' + i)]
+for (const [turns, engineMarks, ahead, end] of [
+  [9, 3, true, false],
+  [9, 2, true, true],
+  [2, 3, false, true],
+] as const) {
+  fetchTest(`a jump that keeps 1 of ${turns} turns, on a body with ${engineMarks} marks, marks the place the next jump reads up to`, async f => {
+    config(f, { pruneKeepTurns: 1 })
+    const body = JSON.parse(bodyOf([...Array.from({ length: turns }, (_, i) => turn(i + 1)).flat(), u('next')]))
+    if (engineMarks === 3) body.system.push({ type: 'text', text: 'more', cache_control: MARK })
+    await send(f, JSON.stringify(body))
+    const messages: BodyMessage[] = out().messages
+    const marked = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
+    const stays = messages.findIndex(m => blocksOf(m).some(b => b.type === 'tool_use' && b.id === 't' + turns))
+    expect(marked).toEqual([0, ...(ahead ? [stays - 1] : []), ...(end ? [messages.length - 1] : [])])
+  })
+}
