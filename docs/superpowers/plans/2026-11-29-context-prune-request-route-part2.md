@@ -17,7 +17,7 @@
 - A source file and a test file stay under 400 lines.
 - In a session with no stored run and no tag, a failure before `next` sends the engine's body (F1). In a pruned session the engine's body leaves only when it holds no stored run whole; else each such run is replaced or the hook answers `{ deny }` (design, "Guard"; Task 9). The hook calls `next` once, apart from the resend of F2, and F2 never resends in a session that holds a stored run.
 - With `pruneEnabled` off, no stored run and no flag of `/contextmon prune`, the event object goes to `next` unchanged. The 1 exception: the body holds whole a stored run of another session (Task 10).
-- No request waits for the disk, except: a change request (the prune file and the state file), and the first request of a process (1 read of the state file, 1 read of the settings file, 1 listing of the tags directory), and the check of Task 10 (the state files of the sessions found, and 1 more parse of the body until the check closes).
+- No request waits for the disk, except: a change request (the prune file and the state file), and the first request of a process (1 read of the state file, 1 read of the settings file, 1 listing of the tags directory), a request of a session with a stored run and no tag (the write of the tag), and the check of Task 10 (the state files of the sessions found, and 1 more parse of the body until the check closes).
 - A prompt and a final answer are never changed, moved or dropped. A block before the prune point never changes once it was sent.
 - 1 jump in a request. Order: flag, J2, J1, J3. No jump when the body holds 4 cache marks.
 - The estimate is `estimate` of `body.ts` (JSON characters / 2.6) over the tool messages of a run, riders left out, as `planJump` counts them.

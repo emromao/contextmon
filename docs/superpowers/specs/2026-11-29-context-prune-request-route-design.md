@@ -536,7 +536,8 @@ until fixed."
   cannot be written does not stop the jump: the state holds the run, and each
   later request of a session with a stored run and no tag writes the tag again.
   The hook lists the tags 1 time for a session in a process. A directory that
-  does not exist is an empty list. A listing that fails is not kept: that
+  does not exist is an empty list, and so is a check for the directory that
+  fails (it keeps a machine that never pruned open). A listing that fails is not kept: that
   request does not know the tag (`tags unreadable` when the state holds no
   run), and the next request lists again. A tool call id fits a
   tag when it is 20 to 128 letters, digits, `_` or `-`; another id is written
@@ -585,8 +586,9 @@ rule holds for each of them.
   and that an assistant message follows (R7: the model read the results): the
   same run from 2 sessions 1 time, in the order of the body, and no run that
   overlaps one already taken. No run: the check is closed.
-- The session saves those runs as its own state, then writes its tag, both
-  before the body leaves, and writes 1 `prune-adopt` event; the rewrite goes
+- The session saves those runs as its own state, then writes its tag (a tag that
+  cannot be written is written again later, as after a jump), both before the
+  body leaves, and writes 1 `prune-adopt` event; the rewrite goes
   on. So the first request of a fork leaves pruned and reads the cached prefix
   of its parent. The prune files stay where the other session wrote them; the
   notes name them. The rerun table is not taken. A state that cannot be saved

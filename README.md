@@ -92,11 +92,12 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Riders stay in context: system messages stay separate, and reminder-only user text joins the note.
 - Compaction summarizes the pruned view. It names the prune file but can miss facts that appeared only in removed results.
 - Release sends the full conversation as one cold request and keeps pruning off for the rest of the session.
+- When the API rejects the first pruned request of a session, the session stays pruned: release it if each request fails.
 - A blocked session can also refuse subagent and compaction requests. What the engine shows for those refusals has not been measured.
 - A note for an agent call omits the agent ID; the ID is in the call's output in the prune file.
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
-- A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied.
+- A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
@@ -108,7 +109,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
-- `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump and at a later jump whose body contains no earlier stored run.
+- `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
 
 ## Stable interface
 
@@ -123,7 +124,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
   - `prune-block`: the cause listed in Guard; `tokens` is 0.
   - `prune-release`: no reason; `tokens` is 0.
-  - `prune-adopt`: reserved for fork adoption; `tokens` is 0.
+  - `prune-adopt`: the number of adopted runs; `tokens` is 0.
 - Prune state: `off: 'released'` means pruning is off for this session.
 - Tag file name: `<session id>.<tool call id>`. Tool call IDs must be 20–128 letters, digits, `_` or `-`; other IDs are written as `-`. The content is an ISO timestamp.
 - Compaction dialog header: `Compact`.
