@@ -7,7 +7,7 @@ import * as flow from '../hooks/fetchflow'
 import { unwrapNote } from '../hooks/notes'
 import { callHash } from '../hooks/reads'
 import { settle, type Fake } from './fake'
-import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, subBodyOf, u } from './fetchhelp'
+import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, subBodyOf, sys, u } from './fetchhelp'
 
 const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
 const on = { pruneEnabled: true, pruneThresholdTokens: 1000, pruneKeepTurns: 0 }
@@ -256,3 +256,13 @@ for (const [turns, engineMarks, ahead, end] of [
     expect(marked).toEqual([0, ...(ahead ? [stays - 1] : []), ...(end ? [messages.length - 1] : [])])
   })
 }
+
+fetchTest('the mark stands off a system message, except before the first call of the session', async f => {
+  config(f, { pruneThresholdTokens: 500000 })
+  const marked = () => (out().messages as BodyMessage[]).flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
+  const run = [sys(), tool('t1'), big('t1'), a('done'), u('next')]
+  await send(f, bodyOf([u('p'), ...run]))
+  expect(marked()).toEqual([1, 5])
+  await send(f, bodyOf([u('p'), a('answer'), u('p2'), ...run]))
+  expect(marked()).toEqual([2, 7])
+})

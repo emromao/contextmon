@@ -52,6 +52,13 @@ async function readSettings($: EngineInterface, at: number): Promise<Config> {
 /** The API finds a cache entry about 20 blocks before a mark, and no farther. */
 const LOOK_BACK = 15
 
+/** A system message is no place for a mark: the API can miss the entry there once the message after it changes. The first call of a session stays, so the mark before it stands. */
+function settled(messages: readonly BodyMessage[], at: number): number {
+  if (messages.findIndex(m => m.role === 'assistant') === at + 1) return at
+  while (at > 0 && messages[at]?.role === 'system') at--
+  return at
+}
+
 /** The start of the first run that waits for a jump: the next jump reads the cache up to the message before it. */
 function firstWaiting(messages: readonly BodyMessage[], isNote: (m: BodyMessage) => boolean): number {
   const notes = new Set<number>()
@@ -205,7 +212,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
       waiting = turns.reduce((n, turn) => n + turn.runs.length, 0)
       const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
       const firstChange = Math.min(waitingAt, unacknowledgedAt)
-      const markAt = firstChange === Infinity ? -1 : firstChange - 1
+      const markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
       marks = countMarks(body)
       const stamp = engineMark(body)
       const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
@@ -263,7 +270,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
             const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
             messages = done.messages
             const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
-            if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) aheadAt = at
+            if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) aheadAt = settled(messages, at)
             if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
             jump = plan.calls
             void logEvent($, 'prune', plan.tokens, rule)
