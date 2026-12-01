@@ -2,10 +2,10 @@ import { expect, test } from 'claude-code/testing'
 
 import { logEvent } from '../hooks/events'
 import { catchFetch, requestPrune, resetFetch } from '../hooks/fetchflow'
-import { DENY, engineBody, mayPass, tagName } from '../hooks/guard'
-import { dropMemory, setMemory, type PruneState } from '../hooks/prunestate'
-import { settle } from './fake'
-import { a, bodyOf, call, dispatch, eventOf, fetchTest, ORIGIN, res, send, sent, STATE, u } from './fetchhelp'
+import { engineBody, mayPass, tagName } from '../hooks/guard'
+import { dropMemory, loadState, setMemory, type PruneState } from '../hooks/prunestate'
+import { settle, type Fake } from './fake'
+import { a, bodyOf, call, dispatch, eventOf, fetchTest, given, ORIGIN, res, send, sent, STATE, u } from './fetchhelp'
 
 const TAGS = '/h/.claude/contextmon/tags'
 const TAG = TAGS + '/ca-1.-'
@@ -14,6 +14,13 @@ const stored: PruneState = { ...empty, runs: [{ first: 't1', last: 't2', note: '
 const pruned = { [STATE]: JSON.stringify(stored) }
 const messages = [u('p'), call('t1'), res('t1'), call('t2'), res('t2'), a('done'), u('next')]
 const model = () => eventOf(bodyOf(messages))
+
+async function released(f: Fake, reason: string) {
+  expect((await loadState(f.$)).off).toBe('released')
+  await settle()
+  expect(f.rows.filter(r => r.event === 'prune-release')).toEqual([expect.objectContaining({ tokens: 0, reason })])
+  expect(f.toasts.filter(t => t.includes('stored prune'))).toEqual([expect.stringContaining('(' + reason + ')')])
+}
 
 test('engineBody_rules', () => {
   expect(engineBody({ ...stored, off: 'released' }, true, undefined, 'shape')).toBe('pass')
@@ -58,19 +65,19 @@ fetchTest('mayPass_keeps_known_runs_when_the_directory_listing_rejects', async f
   expect(await mayPass(f.$, 'broken "t1"', 'error')).toBe('error')
 }, { files: { ...pruned, [TAG]: 'tag' }, listFails: TAGS })
 
-fetchTest('a_lost_state_blocks', async f => {
+fetchTest('a_lost_state_releases', async f => {
   f.files.set(TAG, 'tag')
-  expect(await dispatch(f, model())).toEqual({ deny: DENY('state lost') })
-  expect(sent).toEqual([])
-  await settle()
-  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-block', tokens: 0, reason: 'state lost' })])
+  await dispatch(f, model())
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'state lost')
 })
 
-fetchTest('a_tags_directory_that_cannot_be_listed_blocks_a_session_with_no_run', async f => {
+fetchTest('a_tags_directory_that_cannot_be_listed_releases_a_session_with_no_run', async f => {
   const other = TAGS + '/ca-2.-'
   f.files.set(other, 'tag')
-  expect(await dispatch(f, model())).toEqual({ deny: DENY('tags unreadable') })
-  expect(sent).toEqual([])
+  await dispatch(f, model())
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'tags unreadable')
   f.files.set(STATE, pruned[STATE]!)
   dropMemory()
   const event = model()
@@ -83,7 +90,7 @@ fetchTest('a_tags_directory_that_cannot_be_listed_blocks_a_session_with_no_run',
   expect(sent.at(-1)).toBe(event)
 }, { listFails: TAGS })
 
-fetchTest('a_failure_after_a_saved_jump_blocks', async f => {
+fetchTest('a_failure_after_a_saved_jump_releases', async f => {
   await requestPrune(f.$, { keep: 0 })
   const tail = logEvent(f.$, 'prune-skip', 0)
   await tail
@@ -98,18 +105,20 @@ fetchTest('a_failure_after_a_saved_jump_blocks', async f => {
     },
   })
   try {
-    expect(await send(f, messages)).toEqual({ deny: DENY('error') })
+    await send(f, messages)
+    expect(sent.at(-1)).toBe(given.at(-1))
+    await released(f, 'error')
   } finally {
     Reflect.deleteProperty(tail, 'then')
   }
   expect(JSON.parse(saved!).runs).toHaveLength(1)
-  expect(sent).toEqual([])
 })
 
-fetchTest('an_unreadable_state_blocks_with_a_tag_only', async f => {
+fetchTest('an_unreadable_state_releases_with_a_tag_only', async f => {
   f.files.set(TAG, 'tag')
-  expect(await dispatch(f, model())).toEqual({ deny: DENY('state unreadable') })
-  expect(sent).toEqual([])
+  await dispatch(f, model())
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'state unreadable')
   f.files.delete(TAG)
   resetFetch()
   const event = model()
@@ -117,17 +126,19 @@ fetchTest('an_unreadable_state_blocks_with_a_tag_only', async f => {
   expect(sent.at(-1)).toBe(event)
 }, { files: { [STATE]: '{' } })
 
-fetchTest('a_body_that_does_not_parse_blocks_when_it_holds_a_stored_id', async f => {
-  expect(await dispatch(f, eventOf('broken "t2"'))).toEqual({ deny: DENY('shape') })
-  expect(sent).toEqual([])
+fetchTest('a_body_that_does_not_parse_releases_when_it_holds_a_stored_id', async f => {
+  await dispatch(f, eventOf('broken "t2"'))
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'shape')
   const event = eventOf('free')
   await dispatch(f, event)
   expect(sent.at(-1)).toBe(event)
 }, { files: pruned })
 
-fetchTest('a_body_that_is_no_text_blocks_in_a_pruned_session', async f => {
-  expect(await dispatch(f, eventOf({ base64: 'eA==' }))).toEqual({ deny: DENY('shape') })
-  expect(sent).toEqual([])
+fetchTest('a_body_that_is_no_text_releases_in_a_pruned_session', async f => {
+  await dispatch(f, eventOf({ base64: 'eA==' }))
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'shape')
 }, { files: pruned })
 
 fetchTest('a_body_that_is_no_text_waits_for_a_queued_jump', async f => {
@@ -149,17 +160,20 @@ fetchTest('a_body_that_is_no_text_waits_for_a_queued_jump', async f => {
   await settle()
   finish()
   expect(await jump).toEqual({ value: { status: 200 } })
-  expect(await unknown).toEqual({ deny: DENY('shape') })
-  expect(sent).toHaveLength(1)
+  await unknown
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'shape')
+  expect(sent).toHaveLength(2)
 })
 
-fetchTest('a_stored_run_that_is_not_replaced_blocks', async f => {
+fetchTest('a_stored_run_that_is_not_replaced_passes_whole', async f => {
   const malformed = messages.slice()
   malformed[2] = { role: 'user', content: [{ type: 'unknown' }] }
-  expect(await dispatch(f, eventOf(bodyOf(malformed)))).toEqual({ deny: DENY('shape') })
-  expect(sent).toEqual([])
+  await dispatch(f, eventOf(bodyOf(malformed)))
+  expect(sent[0]).toBe(given[0])
+  expect(await loadState(f.$)).toEqual(stored)
   await settle()
-  expect(f.events).toEqual(['prune-block'])
+  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-skip', reason: 'run' })])
 }, { files: pruned })
 
 fetchTest('a_free_body_passes_as_the_same_object', async f => {
@@ -168,13 +182,16 @@ fetchTest('a_free_body_passes_as_the_same_object', async f => {
   expect(sent.at(-1)).toBe(event)
 }, { files: pruned })
 
-fetchTest('a_throw_in_a_pruned_session_blocks', async f => {
+fetchTest('a_throw_in_a_pruned_session_releases', async f => {
   const event = model()
   await dispatch(f, event)
   expect(sent[0]!.init.body).toContain('stored note')
-  f.$.clock.now = async () => { throw new Error('clock failed') }
-  expect(await dispatch(f, event)).toEqual({ deny: DENY('error') })
-  expect(sent.length).toBe(1)
+  const now = f.$.clock.now
+  f.$.clock.now = async () => { f.$.clock.now = now; throw new Error('clock failed') }
+  await dispatch(f, event)
+  expect(sent.at(-1)).toBe(given.at(-1))
+  await released(f, 'error')
+  expect(sent.length).toBe(2)
   f.files.clear()
   dropMemory()
   resetFetch()
@@ -187,7 +204,8 @@ fetchTest('the_catch_handler', async f => {
   const next = Object.assign(async () => response, { called: true, origin: ORIGIN })
   expect(await catchFetch(f.$, model(), next)).toBe(response)
   next.called = false
-  expect(await catchFetch(f.$, model(), next)).toEqual({ deny: DENY('error') })
+  expect(await catchFetch(f.$, model(), next)).toBeUndefined()
+  await released(f, 'error')
   expect(await catchFetch(f.$, eventOf('free'), next)).toBeUndefined()
   next.origin = { plugin: 'other' }
   expect(await catchFetch(f.$, model(), next)).toBeUndefined()
@@ -197,5 +215,5 @@ fetchTest('the_catch_handler', async f => {
   next.origin = ORIGIN
   expect(await catchFetch(f.$, model(), next)).toBeUndefined()
   await settle()
-  expect(f.events).toEqual(['prune-block'])
+  expect(f.events).toEqual(['prune-release'])
 }, { files: pruned })

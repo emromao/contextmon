@@ -4,7 +4,7 @@ import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, markT
 import { mainStep, noteJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { logError, logEvent } from './events'
-import { adopt, DENY, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
+import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
 import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState } from './prunestate'
@@ -24,6 +24,7 @@ export const FETCH_TEXT = {
 
 let tail: Promise<void> = Promise.resolve()
 let unsent: string | undefined
+let skipped: string | undefined
 let told: string | undefined
 let settings: { config: Config; at: number; refreshing?: boolean } | undefined
 let settingsRead = 0
@@ -83,7 +84,7 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
 
 export function resetFetch(): void {
   tail = Promise.resolve()
-  unsent = told = undefined
+  unsent = told = skipped = undefined
   resetSwitches()
   resetGuard()
   dropSettings()
@@ -100,9 +101,12 @@ export function isModelRequest(origin: { plugin: string }, e: { url: string; ini
   return isEngineMessages(origin, e) && typeof e.init?.body === 'string'
 }
 
-function refuse($: EngineInterface, cause: Cause): { deny: string } {
-  void logEvent($, 'prune-block', 0, cause)
-  return { deny: DENY(cause) }
+/** No source is left to apply the stored prune: the request goes whole, and the prune stays off in this session. */
+async function giveUp($: EngineInterface, cause: Cause): Promise<void> {
+  await queue(() => releaseNow($, cause)).catch(() => undefined)
+  try {
+    $.ui.toast(`contextmon: the stored prune could not be applied (${cause}). This session sends the full conversation from now on, and the prune is off in it.`)
+  } catch { /* A toast must not stop the request. */ }
 }
 
 async function remember($: EngineInterface, state: PruneState): Promise<void> {
@@ -141,6 +145,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
 }
 
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
+// deny: the stored prune cannot be applied; handleFetch releases the session.
 export async function rewrite($: EngineInterface, text: string): Promise<{ body: string; first?: string; pruned: boolean } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
@@ -185,7 +190,10 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     const kind = bodyKind(body)
     if (kind === 'main') counts.main++
     const stored = replaceStored(body.messages, state.runs)
-    if (stored.missed > 0) return { deny: 'shape' } as const
+    if (stored.missed > 0 && skipped !== id) {
+      skipped = id
+      void logEvent($, 'prune-skip', 0, 'run')
+    }
     let messages = stored.messages
     const earlier = unsent
     let unacknowledgedAt = Infinity
@@ -311,11 +319,11 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
   })
 }
 
-export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R | { deny: string; value?: undefined }> {
+export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R> {
   if (!isModelRequest(origin, e)) {
     if (isEngineMessages(origin, e)) {
       const cause = await queue(() => mayPass($, undefined, 'shape'))
-      if (cause !== 'pass') return refuse($, cause)
+      if (cause !== 'pass') await giveUp($, cause)
     }
     return next(e)
   }
@@ -337,7 +345,11 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     checkAbort()
     return next(e)
   }
-  if ('deny' in r) return refuse($, r.deny)
+  if ('deny' in r) {
+    await giveUp($, r.deny)
+    checkAbort()
+    return next(e)
+  }
   const body = faulty === '1' ? fault(r.body, text) : r.body
   checkAbort()
   const res = await next({ ...e, init: { ...e.init, body } })
@@ -363,7 +375,11 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       if (undone) {
         checkAbort()
         const retry = await rewrite($, text)
-        if (retry && 'deny' in retry) return refuse($, retry.deny)
+        if (retry && 'deny' in retry) {
+          await giveUp($, retry.deny)
+          checkAbort()
+          return next(e)
+        }
         checkAbort()
         return next(retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
       }
@@ -423,27 +439,34 @@ export async function requestPrune($: EngineInterface, flag: Flag): Promise<stri
   })
 }
 
+async function releaseNow($: EngineInterface, reason?: string): Promise<boolean> {
+  const state = await loadState($)
+  const next = { ...state, off: 'released', flag: undefined }
+  await setMemory($, next)
+  let ok = state.off !== 'state'
+  if (ok) await saveState($, next).catch(() => { ok = false })
+  await dropTags($).catch(() => { ok = false })
+  void logEvent($, 'prune-release', 0, reason)
+  return ok
+}
+
 export async function requestRelease($: EngineInterface): Promise<string> {
   return queue(async () => {
     const state = await loadState($)
     const names = await tagsOf($)
     if (!state.runs.length && tagged(names, await sessionId($)) === false) return FETCH_TEXT.nothing
-    const next = { ...state, off: 'released', flag: undefined }
-    await setMemory($, next)
-    let ok = state.off !== 'state'
-    if (ok) await saveState($, next).catch(() => { ok = false })
-    await dropTags($).catch(() => { ok = false })
-    void logEvent($, 'prune-release', 0)
+    const ok = await releaseNow($)
     return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
   })
 }
 
-export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string } }): Promise<R | { deny: string } | undefined> {
+export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string } }): Promise<R | undefined> {
   if (next.called) return next(e)
   if (!isEngineMessages(next.origin, e)) return undefined
   const body = e.init?.body
   const cause = await mayPass($, typeof body === 'string' ? body : undefined, 'error')
-  return cause === 'pass' ? undefined : refuse($, cause)
+  if (cause !== 'pass') await giveUp($, cause)
+  return undefined
 }
 
 export function registerFetch(on: On): void {

@@ -51,6 +51,7 @@ test('an_unreadable_state_file_turns_the_prune_off_and_a_failed_move_rejects', a
 test('a_failed_write_rejects_and_keeps_the_memory_and_set_memory_holds', async () => {
   dropMemory()
   const f = fake({ writeFails: true })
+  await loadState(f.$)
   await expect(saveState(f.$, { runs: [RUN1], fails: 0 })).rejects.toThrow()
   expect((await loadState(f.$)).runs).toEqual([])
   await setMemory(f.$, { runs: [], fails: 2, stopped: 'write' })
@@ -88,4 +89,34 @@ test('two_saves_at_once_leave_the_file_and_the_memory_on_the_last_one', async ()
 test('the_file_number_follows_the_highest_one', async () => {
   dropMemory()
   expect(await nextFile(fake({ listed: ['p1.md', 'p7.md', 'state.json'] }).$, DIR)).toEqual({ file: DIR + '/p8.md', name: 'p8' })
+})
+
+test('a_reload_uses_the_session_copy_only_for_a_missing_or_broken_file', async () => {
+  dropMemory()
+  const f = fake()
+  const state = { runs: [RUN1], fails: 2 }
+  await saveState(f.$, state)
+  expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state }, { lasts: 'transcript' }]])
+  f.files.clear()
+  dropMemory()
+  expect(await loadState(f.$)).toEqual(state)
+  f.files.set(DIR + '/state.json', '{')
+  dropMemory()
+  expect(await loadState(f.$)).toEqual(state)
+  f.s.id = 'ca-2'
+  expect(await loadState(f.$)).toEqual({ runs: [], fails: 0 })
+})
+test('a_large_state_goes_only_to_the_file', async () => {
+  const f = fake()
+  const state = { runs: [{ ...RUN1, note: 'x'.repeat(95_000) }], fails: 0 }
+  await saveState(f.$, state)
+  expect(f.kept).toEqual([])
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
+})
+test('a_failed_transcript_write_does_not_stop_the_file_write', async () => {
+  const f = fake()
+  f.$.state.set = async () => { throw new Error('copy failed') }
+  const state = { runs: [RUN1], fails: 0 }
+  await saveState(f.$, state)
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
 })

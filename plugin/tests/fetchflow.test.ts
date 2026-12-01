@@ -3,7 +3,6 @@ import { expect } from 'claude-code/testing'
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { FETCH_TEXT, requestPrune, resetFetch } from '../hooks/fetchflow'
-import { DENY } from '../hooks/guard'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
 import { fake, settle } from './fake'
 import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
@@ -215,13 +214,17 @@ fetchTest('stored_runs_are_replaced_outside_a_main_step', async f => {
   await send(f, [...AFTER_ANSWER, u('p2'), call('t3'), res('t3')], { main: false })
   expect(out().messages[4].content[0].text).toContain('2 tool calls ran here, and the model read the output.')
 })
-fetchTest('a_stored_run_that_overlaps_another_blocks', async f => {
+fetchTest('a_stored_run_that_overlaps_another_is_skipped', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [...T1, u('p2')])
   const state = await loadState(f.$)
   await setMemory(f.$, { ...state, runs: [...state.runs, { first: 't2', last: 't2', note: 'X' }] })
-  expect(await send(f, [...T1, u('p2')])).toEqual({ deny: DENY('shape') })
-  expect(sent.length).toBe(1)
+  for (let i = 0; i < 2; i++) {
+    await send(f, [...T1, u('p2')])
+    expect(sent.at(-1)!.init.body).toContain('2 tool calls ran here')
+  }
+  await settle()
+  expect(f.rows.filter(r => r.event === 'prune-skip')).toEqual([expect.objectContaining({ reason: 'run' })])
 })
 fetchTest('a_late_hook_sends_nothing', async f => {
   await requestPrune(f.$, { keep: 0 })

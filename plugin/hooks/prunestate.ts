@@ -1,11 +1,13 @@
 import type { EngineInterface } from 'claude-code'
 
+import type { StoredRun, Flag, PruneState } from '../types'
 import { claudeDir, RUN } from './config'
 
-export type StoredRun = { first: string; last: string; note: string; kept?: true; drop?: number[] }
-export type Flag = { keep: number } | { inside: true }
-/** stopped: no new jump (replacements go on). off: no replacement at all. */
-export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; calls?: Record<string, number> }
+export type { StoredRun, Flag, PruneState }
+
+const KEPT = { plugin: 'contextmon', key: 'prune' } as const
+// The engine keeps at most 100,000 characters a value with the conversation.
+const KEPT_MAX_CHARS = 95_000
 
 // shortcut: memory assumes one process per session, coordinate it when sharing sessions.
 const memory = new Map<string, PruneState>()
@@ -46,16 +48,20 @@ function whole(value: unknown): value is number {
 
 async function readState($: EngineInterface, path: string): Promise<PruneState | undefined> {
   if (!(await $.fs.exists(path))) return undefined
-  const raw = JSON.parse(await $.fs.read(path)) as Record<string, unknown> | null
-  if (!Array.isArray(raw?.runs)) throw new Error('contextmon: invalid prune state')
-  const state: PruneState = { runs: raw.runs.filter(isRun), fails: whole(raw.fails) ? raw.fails : 0 }
-  const flag = raw.flag as { keep?: unknown; inside?: unknown } | null | undefined
+  return parseState(JSON.parse(await $.fs.read(path)))
+}
+
+function parseState(raw: unknown): PruneState {
+  const data = raw as Record<string, unknown> | null
+  if (!Array.isArray(data?.runs)) throw new Error('contextmon: invalid prune state')
+  const state: PruneState = { runs: data.runs.filter(isRun), fails: whole(data.fails) ? data.fails : 0 }
+  const flag = data.flag as { keep?: unknown; inside?: unknown } | null | undefined
   if (whole(flag?.keep) && flag.keep <= 10) state.flag = { keep: flag.keep }
   else if (flag?.inside === true) state.flag = { inside: true }
-  if (typeof raw.stopped === 'string') state.stopped = raw.stopped
-  if (typeof raw.off === 'string') state.off = raw.off
-  if (raw.calls && typeof raw.calls === 'object' && !Array.isArray(raw.calls)) {
-    state.calls = Object.fromEntries(Object.entries(raw.calls).filter(([, tokens]) => whole(tokens)))
+  if (typeof data.stopped === 'string') state.stopped = data.stopped
+  if (typeof data.off === 'string') state.off = data.off
+  if (data.calls && typeof data.calls === 'object' && !Array.isArray(data.calls)) {
+    state.calls = Object.fromEntries(Object.entries(data.calls).filter(([, tokens]) => whole(tokens)))
   }
   return state
 }
@@ -70,15 +76,22 @@ export async function stateOf($: EngineInterface, sessionId: string): Promise<Pr
   }
 }
 
-/** The session's state: from memory, else from disk; never rejects. */
+/** The session's state: from memory, else from disk or the transcript; never rejects. */
 export async function loadState($: EngineInterface): Promise<PruneState> {
   try {
     const id = await sessionId($)
     const cached = memory.get(id)
     if (cached) return cached
-    const read = await readState($, (await pruneRoot($)) + '/' + id + '/state.json')
-      .catch(() => ({ runs: [], fails: 0, off: 'state' }))
-    const state = memory.get(id) ?? read ?? { runs: [], fails: 0 }
+    let read = await readState($, (await pruneRoot($)) + '/' + id + '/state.json')
+      .catch(() => null)
+    const unreadable = read === null
+    if (!read) {
+      try {
+        const copy = (await $.state.get(KEPT)).value
+        if (copy && typeof copy === 'object' && copy.id === id) read = parseState(copy.state)
+      } catch { /* No usable copy. */ }
+    }
+    const state = memory.get(id) ?? read ?? (unreadable ? { runs: [], fails: 0, off: 'state' } : { runs: [], fails: 0 })
     memory.set(id, state)
     return state
   } catch {
@@ -101,6 +114,13 @@ export async function ensureDir($: EngineInterface): Promise<string> {
 function queueWrite($: EngineInterface, state: PruneState, updateMemory: boolean): Promise<void> {
   const write = tail.then(async () => {
     const id = await sessionId($)
+    const value = { id, state }
+    // shortcut: above the limit the transcript keeps an older copy, split the value when a session reaches it
+    if (JSON.stringify(value).length <= KEPT_MAX_CHARS) {
+      try {
+        await $.state.set(KEPT, value, { lasts: 'transcript' })
+      } catch { /* The file below is the first source. */ }
+    }
     const dir = await ensureSessionDir($, id)
     const temp = dir + '/.state.json.' + crypto.randomUUID() + '.tmp'
     try {

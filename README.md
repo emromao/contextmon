@@ -64,36 +64,33 @@ Automatic jumps need the engine's own request line, which it sends only on its f
 
 ### Guard
 
-After a prune, a model request that holds a whole stored run leaves only if the run is replaced. A request without any whole stored run can still pass, such as after a compaction. Turning off `pruneEnabled` or stopping new jumps does not stop replacements.
+When the state file is missing or unreadable, contextmon tries the session’s transcript copy. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
 
-When contextmon blocks a request, the answer line reads:
+A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. Turning off `pruneEnabled` or stopping new jumps does not stop replacements.
 
-> A mod's http.fetch hook stopped this request: contextmon: this session was pruned, and the prune could not be applied (`<cause>`). The request was not sent. Type /contextmon prune release to send the full conversation from now on.
-
-| Cause | When the request is blocked |
+| Cause | When the session releases automatically |
 | --- | --- |
 | `state lost` | A tag exists but there are no stored runs. |
 | `state unreadable` | A tag exists but the state file cannot be read or parsed. |
-| `tags unreadable` | The tags directory cannot be listed and the state has no runs or cannot be read. This can also block a session that never pruned. |
-| `shape` | The body is not text, cannot be parsed and contains a stored run's first or last tool call ID, or contains both IDs of a run that cannot be replaced. |
+| `tags unreadable` | The tags directory cannot be listed and the state has no runs or cannot be read. This can also release a session that never pruned. |
+| `shape` | The body is not text, or cannot be parsed and contains a stored run's first or last tool call ID. |
 | `error` | The hook failed before sending and the body is not text or contains a stored run's first or last tool call ID, or the hook failed after saving a jump. |
 
-Use `/contextmon prune release` to send the full conversation again. The command makes no model request, so it works in a blocked session. It turns pruning off for the session and removes its tags without overwriting unreadable state. If the command reports a partial release, it still holds in the current process but may not survive a restart. A rejected pruned request, including the first jump, is never retried with the full body. Only a request that changed the cache mark without storing a run can take that retry.
+Use `/contextmon prune release` to send the full conversation again. It turns pruning off for the session and removes its tags without overwriting unreadable state. If the command reports a partial release, it still holds in the current process but may not survive a restart.
 
-The guard does not cover a plugin that is disabled, removed, without a seat, or fails to load; a body with only part of a stored run, such as after a rewind; other routes, such as token counting; requests without a session ID; or two processes sharing a session ID. If you delete a session's prune directory, also delete its `tags/<session id>.*` files. Otherwise resuming the session can block with `state lost`.
+The guard does not cover a plugin that is disabled, removed, without a seat, or fails to load; a body with only part of a stored run, such as after a rewind; other routes, such as token counting; requests without a session ID; or two processes sharing a session ID. If you delete a session's prune directory, also delete its `tags/<session id>.*` files. Otherwise resuming without a usable transcript copy can trigger automatic release.
 
 ### Known limits
 
 - The prune file holds text, not image or document blocks from tool results or thinking blocks from removed steps.
 - The first assistant message of the conversation can stay in context with its tool calls and their input (see above); only the results are replaced.
 - On a route without the engine's request line, only manual jumps work.
-- The engine counts the pruned size while the stored conversation grows. Lost or unreadable state blocks a tagged session. After release, a full conversation that exceeds the context window can still fail.
+- The engine counts the pruned size while the stored conversation grows. After release, a full conversation that exceeds the context window can still fail.
 - The prune file is written in one piece; a write over 4 MiB fails and the jump is skipped.
 - Riders stay in context: system messages stay separate, and reminder-only user text joins the note.
 - Compaction summarizes the pruned view. It names the prune file but can miss facts that appeared only in removed results.
 - Release sends the full conversation as one cold request and keeps pruning off for the rest of the session.
 - When the API rejects the first pruned request of a session, the session stays pruned: release it if each request fails.
-- A blocked session can also refuse subagent and compaction requests. What the engine shows for those refusals has not been measured.
 - A note for an agent call omits the agent ID; the ID is in the call's output in the prune file.
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
@@ -118,14 +115,13 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - Prune events and reasons:
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic).
-  - `prune-skip`: `nothing`, `marks`, `shape`, `write`, or `error`.
+  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-cache`: after the request of a jump in the main loop. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
-  - `prune-block`: the cause listed in Guard; `tokens` is 0.
-  - `prune-release`: no reason; `tokens` is 0.
+  - `prune-release`: the cause listed in Guard for an automatic release, no reason for a manual release; `tokens` is 0.
   - `prune-adopt`: the number of adopted runs; `tokens` is 0.
 - Prune state: a stored run’s optional `drop` lists the zero-based system rider numbers omitted from its replacement. The value `off: 'released'` means pruning is off for this session.
 - Tag file name: `<session id>.<tool call id>`. Tool call IDs must be 20–128 letters, digits, `_` or `-`; other IDs are written as `-`. The content is an ISO timestamp.
