@@ -6,8 +6,6 @@ import { logEvent } from './events'
 import { loadState, saveState, sessionId, stateOf, tagsDir, type PruneState, type StoredRun } from './prunestate'
 
 export type Cause = 'state lost' | 'state unreadable' | 'tags unreadable' | 'shape' | 'error'
-export const DENY = (cause: Cause): string =>
-  `contextmon: this session was pruned, and the prune could not be applied (${cause}). The request was not sent. Type /contextmon prune release to send the full conversation from now on.`
 
 const listed = new Map<string, string[]>()
 let checked: string | undefined

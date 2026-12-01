@@ -499,6 +499,8 @@ F4. A pruned session that the person releases (`/contextmon prune release`)
 
 ### Guard (the owner's ruling, 2026-11-29)
 
+**Current rule (0.2.5).** When the state file is missing or unreadable, contextmon tries the session’s transcript copy. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row. The hard guard below records the earlier design.
+
 The owner: "if we trim once, then the session can only continue using the
 trimmed session. if something happens with the trimmer, the session is blocked
 until fixed."

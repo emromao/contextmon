@@ -4,7 +4,6 @@ import { expect, test } from 'claude-code/testing'
 import { enterMainStep } from '../hooks/cache'
 import { configPath } from '../hooks/config'
 import { catchFetch, FETCH_TEXT, handleFetch, registerFetch, requestPrune, requestRelease } from '../hooks/fetchflow'
-import { DENY } from '../hooks/guard'
 import { loadState, setMemory } from '../hooks/prunestate'
 import { settle, type Fake } from './fake'
 import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, ORIGIN, res, send, sent, STATE, u, type FetchEvent } from './fetchhelp'
@@ -138,10 +137,9 @@ fetchTest('a_jump_between_the_send_and_a_400_stops_the_resend', async f => {
   }
 })
 
-fetchTest('release_opens_a_blocked_session', async f => {
+fetchTest('manual_release_removes_only_the_sessions_tags', async f => {
   const second = TAGS + '/ca-1.tool_01234567890123456789', other = TAGS + '/ca-2.-'
   for (const tag of [TAG, second, other]) f.files.set(tag, 'tag')
-  expect(await dispatch(f, model())).toEqual({ deny: DENY('state lost') })
   expect(await requestRelease(f.$)).toBe(FETCH_TEXT.released)
   const event = model()
   await dispatch(f, event)

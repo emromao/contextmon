@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-export type Fake = { $: EngineInterface; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
+export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
 export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'mv')[]; listed?: string[]; env?: Record<string, string> }): Fake {
   const files = new Map(Object.entries(o?.files ?? {}))
@@ -11,7 +11,12 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
   const logs: string[] = []
   const clock = { ms: 1_000_000 }
   const s = { id: o?.id ?? 'ca-1' }
+  const kept: unknown[][] = []
   const $ = {
+    state: {
+      get: async () => ({ value: kept.at(-1)?.[1] }),
+      set: async (...args: unknown[]) => { kept.push(args) },
+    },
     env: { get: async (name: string) => name === 'HOME' ? '/h' : o?.env?.[name] },
     session: { id: async () => s.id },
     clock: { now: async () => clock.ms },
@@ -61,7 +66,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
       log: (text: string, opts?: { to?: string }) => { if (opts?.to === 'debug') logs.push(text) },
     },
   } as unknown as EngineInterface
-  return { $, files, runs, events, rows, toasts, logs, clock, s }
+  return { $, kept, files, runs, events, rows, toasts, logs, clock, s }
 }
 
 /** Lets the unawaited event writes finish. */
