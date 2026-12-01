@@ -3,12 +3,12 @@ import type { EngineInterface } from 'claude-code'
 
 export type Config = {
   enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: 0 | 5 | 10
-  pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean
+  pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
 }
 
 export const DEFAULTS: Config = {
   enabled: true, thresholdPct: 20, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 5,
-  pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true,
+  pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false,
 }
 
 /** The whole-number keys' ranges, both ends in. */

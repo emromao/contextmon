@@ -27,6 +27,11 @@ export function bodyKind(body: Body): 'main' | 'other' | 'unknown' {
   return line.includes('cc_turn_origin=') ? 'main' : 'unknown'
 }
 
+/** A subagent's own model request; a compaction body carries `fallbacks`. */
+export function isSubagent(body: Body): boolean {
+  return bodyKind(body) === 'other' && !Object.hasOwn(body, 'fallbacks')
+}
+
 export function blocksOf(m: BodyMessage): Block[] {
   return typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content
 }

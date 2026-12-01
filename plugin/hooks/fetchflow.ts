@@ -1,13 +1,13 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { mainStep, noteJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { logError, logEvent } from './events'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
-import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState } from './prunestate'
+import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
@@ -88,7 +88,7 @@ export function resetFetch(): void {
   resetSwitches()
   resetGuard()
   dropSettings()
-  lastMainAt = session = undefined
+  lastMainAt = session = sub = undefined
   counts = emptyCounts()
   resetReads()
 }
@@ -144,9 +144,78 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
   }
 }
 
+// shortcut: the runs of subagent bodies stay in memory, so a pruned subagent that outlives the process sends 1 full request; store them when that costs.
+let sub: { session: string; runs: StoredRun[]; off?: true } | undefined
+/** A run names its own tool call ids, so 1 list serves every subagent of the session; past the cap the subagent of the oldest run sends its full body. */
+const SUB_RUNS_MAX = 400
+
+function stopSub($: EngineInterface, id: string, reason: string): void {
+  sub = { session: id, runs: [], off: true }
+  void logEvent($, 'prune-off', 0, 'sub ' + reason)
+  $.ui.toast(`contextmon: subagent requests stay whole from now on in this session: ${reason}.`)
+}
+
+/** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: { runs: StoredRun[] }, chars: number, now: number): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
+  const stored = replaceStored(body.messages, [...state.runs, ...pool.runs])
+  let messages = stored.messages
+  const notes = new Set<number>()
+  for (const [i, m] of messages.entries()) if (stored.notes.has(m)) notes.add(i)
+  const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
+  const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
+  const markAt = waitingAt === Infinity ? -1 : settled(messages, waitingAt - 1)
+  const marks = countMarks(body)
+  const stamp = engineMark(body)
+  const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
+  let picked: AutoPick | 'nomark' | 'stopped' = !canMark ? 'nomark' : state.stopped !== undefined ? 'stopped' : autoPick(messages, turns, notes, jumpRules(config), false)
+  if (typeof picked !== 'string') {   // a jump waits for the settings file, as in the main loop
+    const fresh = await readSettings($, now)
+    if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
+    picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
+  }
+  let jump = 0
+  let aheadAt: number | undefined
+  if (typeof picked !== 'string') {
+    let file: string | undefined
+    try {
+      const next = await nextFile($, await ensureDir($))
+      file = next.file
+      const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      await $.fs.write(file, plan.fileText)
+      const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
+      pool.runs.push(...plan.runs)
+      if (pool.runs.length > SUB_RUNS_MAX) pool.runs.splice(0, pool.runs.length - SUB_RUNS_MAX)
+      messages = done.messages
+      const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
+      if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
+        const target = settled(messages, at)
+        if (target > markAt) aheadAt = target
+      }
+      jump = plan.calls
+      void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason)
+    } catch {
+      if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
+      stopSub($, id, 'write')
+      return undefined
+    }
+  }
+  let mark: number | undefined
+  let ahead: number | undefined
+  if (canMark) {
+    if (aheadAt !== undefined) {
+      if (marks >= 3) dropMark(messages)
+      ahead = setMark(messages, aheadAt, stamp)
+    }
+    mark = setMark(messages, markAt, stamp)
+  }
+  const rewritten = stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
+  logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
+  return rewritten === undefined ? undefined : { body: rewritten, pruned: stored.notes.size > 0 || jump > 0, sub: true }
+}
+
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
 // deny: the stored prune cannot be applied; handleFetch releases the session.
-export async function rewrite($: EngineInterface, text: string): Promise<{ body: string; first?: string; pruned: boolean } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string): Promise<{ body: string; first?: string; pruned: boolean; sub?: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -189,6 +258,13 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     counts.checked++
     const kind = bodyKind(body)
     if (kind === 'main') counts.main++
+    if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
+      const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (sub = { session: id, runs: [] })
+      if (!pool.off) {
+        const done = await rewriteSub($, id, state, body, config, pool, text.length, now)
+        if (done !== 'off') return done
+      }
+    }
     const stored = replaceStored(body.messages, state.runs)
     if (stored.missed > 0 && skipped !== id) {
       skipped = id
@@ -354,6 +430,20 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   checkAbort()
   const res = await next({ ...e, init: { ...e.init, body } })
   const status = res.value?.status
+  if (r.sub) {
+    if (status !== 400 && status !== 413 && status !== 422) return res
+    // A subagent must not fail for a prune: the engine's body goes out once. When it passes, the rewrite was the cause.
+    checkAbort()
+    let again: R
+    try {
+      again = await next(e)
+    } catch {
+      return res
+    }
+    const second = again.value?.status
+    if (second !== undefined && second < 400) await queue(async () => stopSub($, await $.session.id(), `status ${status}`)).catch(() => undefined)
+    return again
+  }
   if (status !== undefined && status < 400 && r.first !== undefined && r.first === unsent) unsent = undefined
   if (status !== 400 && status !== 413 && status !== 422) return res
   if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
@@ -454,7 +544,8 @@ export async function requestRelease($: EngineInterface): Promise<string> {
   return queue(async () => {
     const state = await loadState($)
     const names = await tagsOf($)
-    if (!state.runs.length && tagged(names, await sessionId($)) === false) return FETCH_TEXT.nothing
+    const id = await sessionId($)
+    if (!state.runs.length && tagged(names, id) === false && !(sub?.session === id && sub.runs.length)) return FETCH_TEXT.nothing
     const ok = await releaseNow($)
     return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
   })
