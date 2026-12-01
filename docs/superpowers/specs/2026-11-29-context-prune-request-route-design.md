@@ -81,7 +81,8 @@ contextmon changes only what is sent.
 ## Non-goals (this version)
 
 - Subagent loops: the replay has no numbers for them. The main loop only.
-- A summary that a model writes.
+- A summary that a model writes. The study of 2026-12-01 measured it and the owner
+  closed it: `2026-12-01-summary-idea-study.md`.
 - A second stage that shrinks old notes: the replay gives 0.06 points.
 - A rolling prune (see "Approaches").
 - A prune through the engine's rewind: parked by the owner.
