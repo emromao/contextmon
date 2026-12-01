@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
-import { applyCuts, candidates, dedupeSections } from '../hooks/cuts'
-import { a, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
+import { applyCuts, candidates, dedupeSections, imageWriter } from '../hooks/cuts'
+import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
+import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
 import { configPath } from '../hooks/config'
 import { blocksOf, type BodyMessage } from '../hooks/body'
@@ -77,4 +78,28 @@ test('a sole reminder stays and near misses are not candidates', () => {
   const messages = [u(reminder)], [c] = candidates(messages)
   expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
   expect(candidates([u(agent.replace('rr', 'r')), u('<system-reminder>\n[contextmon prune: saved]'), a(skill)])).toEqual([])
+})
+
+test('a repeat cut whose later copy is gone leaves the block', () => {
+  const messages = [{ role: 'user', content: [{ type: 'text', text: 'x' }, { type: 'text', text: reminder }] }], [c] = candidates(messages)
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
+})
+
+test('the image writer skips data that is not base64', async () => {
+  const paths: string[] = []
+  const save = imageWriter({ fs: { write: async (path: string) => { paths.push(path) } } } as never, '/d/p1.md')
+  expect(await save({ ...image, source: { ...image.source, data: 'a b!' } })).toBeUndefined()
+  expect(await save(image)).toBe('/d/i1-1.png')
+  expect(paths).toEqual(['/d/i1-1.png'])
+})
+
+fetchTest('a refused jump takes its cuts with it', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneSkills: true }))
+  await requestPrune(f.$, { keep: 0 })
+  answers.push(400)
+  await send(f, [u('before'), call('a'), { ...res('a'), content: [...blocksOf(res('a')), { type: 'text', text: skill }] }, a('done'), u('open')])
+  await settle()
+  const state = JSON.parse(f.files.get(STATE)!)
+  expect([state.runs, state.cuts]).toEqual([[], undefined])
+  expect(JSON.stringify(out().messages)).toContain('rules')
 })

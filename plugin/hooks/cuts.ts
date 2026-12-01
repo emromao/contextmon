@@ -8,6 +8,7 @@ import { hashText } from './reads'
 
 const fileStart = '<system-reminder>\nResult of calling the Read tool:'
 const skillStart = 'Base directory for this skill:'
+const MAX_IMAGE_CHARS = 16 * 2 ** 20 // base64 chars, about 12 MiB of image
 const setting = { image: 'pruneImages', agent: 'pruneAgentResults', skill: 'pruneSkills', file: 'pruneRestoredFiles', repeat: 'pruneRepeats' } as const
 export const enabledCut = (config: Config, c: StoredCut) => config.pruneEnabled && config[setting[c.kind]]
 
@@ -52,12 +53,14 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessa
   if (!cuts.length) return messages
   let out = messages
   // Work backwards so deleting a block keeps earlier block indexes valid.
-  for (const c of candidates(messages).reverse()) {
+  const all = candidates(messages)
+  for (const c of all.slice().reverse()) {
     const cut = cuts.find(x => x.key === c.key && x.nth === c.nth)
     if (!cut) continue
     const m = out[c.i]!, blocks = blocksOf(m).slice()
     if (cut.kind === 'repeat') {
-      if ('cache_control' in c.block || blocks.length === 1) continue
+      // After a fork or a rewind the later copy can be gone: then this copy is the newest and stays.
+      if ('cache_control' in c.block || blocks.length === 1 || !all.some(x => x.key === c.key && x.nth > c.nth)) continue
       blocks.splice(c.j, 1)
     } else {
       const text = c.kind === 'agent' ? c.text.slice(0, c.start) + cut.note + c.text.slice(c.end) : cut.note!
@@ -95,9 +98,10 @@ export function imageWriter($: EngineInterface, file: string) {
   let n = 0
   return async (block: Block) => {
     const image = imageOf(block)
-    if (!image) return
+    if (!image || image.data.length > MAX_IMAGE_CHARS || image.data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data)) return
     const path = file.replace(/\/p(\d+)\.md$/, '/i$1-' + ++n + '.' + image.ext)
     try {
+      // A crash in this write leaves a partial file that no note names: the state is saved after it.
       await $.fs.write(path, { base64: image.data })
       return path
     } catch { /* A failed archive leaves the block whole. */ }

@@ -108,7 +108,10 @@ export async function adopt($: EngineInterface, text: string, names: readonly st
     checked = id
     return undefined
   }
-  const state = { runs, fails: 0 }
+  // shortcut: cuts are adopted only together with a run; a relative with cuts and no run gives none.
+  const seen = new Set<string>()
+  const cuts = states.filter(s => s.off === undefined).flatMap(s => s.cuts ?? []).filter(c => !seen.has(c.key + ' ' + c.nth) && !!seen.add(c.key + ' ' + c.nth))
+  const state: PruneState = { runs, fails: 0, ...(cuts.length ? { cuts } : {}) }
   try {
     await saveState($, state)
   } catch {

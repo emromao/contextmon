@@ -146,7 +146,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
     const archive = { file, fileText: plan.fileText, image }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentResults || config.pruneRepeats)
       ? await planCuts(done.messages, config, state.cuts ?? [], { start: runs[0]!.start, end: done.messages.indexOf(cutEnd) }, archive) : undefined
-    const cuts = [...state.cuts ?? [], ...added?.cuts ?? []]
+    const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
     await $.fs.write(file, archive.fileText)
     await saveState($, {
       ...(cuts.length ? { cuts } : {}), runs: [...state.runs, ...plan.runs], fails: 0,
@@ -502,7 +502,9 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
         const state = await loadState($)
         const i = state.runs.findIndex(run => run.first === r.first)
         if (i < 0) return false
-        await remember($, { ...state, runs: state.runs.slice(0, i), flag: undefined, stopped: `status ${status}` })
+        const gone = new Set(state.runs.slice(i).map(run => run.first))
+        const cuts = state.cuts?.filter(c => c.run === undefined || !gone.has(c.run))
+        await remember($, { ...state, cuts: cuts?.length ? cuts : undefined, runs: state.runs.slice(0, i), flag: undefined, stopped: `status ${status}` })
         if (unsent === r.first) unsent = undefined
         if (i === 0) await dropTags($)
         void logEvent($, 'prune-off', 0, `status ${status}`)
