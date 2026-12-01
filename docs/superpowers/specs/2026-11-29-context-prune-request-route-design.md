@@ -271,7 +271,8 @@ back as 1 cold request (the designer's call).
 
 - A **stored run**: the id of its first tool call, the id of its last tool call,
   its note text, which names the prune file, and the `kept` flag of "Shape of a
-  replacement". A run is found in a body by those ids, so
+  replacement". An optional `drop` lists the zero-based system rider numbers omitted
+  from the replacement; without it every system rider stays. A run is found in a body by those ids, so
   the state fits every later body, whatever the engine did to other messages.
 - The list of stored runs lives in memory and in
   `<claude config dir>/contextmon/prune/<session id>/state.json`. A jump writes
@@ -609,6 +610,7 @@ jump removed):
 
 - `prune`, with `reason` `turn-end`, `idle`, `inside` or `manual`.
 - `prune-skip`, with `reason` `nothing`, `marks`, `write`, `shape` or `error`.
+- `prune-status`, with `reason` `status <n>` for a pruned request refused with 400, 413 or 422.
 - `prune-off`, with the reason; also when F3 stops new jumps.
 - `prune-read` and `prune-rerun`, with the meaning of the 2026-11-28 design, read
   from the body: the hook checks each new tool call of a main-loop body once (by

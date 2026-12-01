@@ -83,16 +83,22 @@ fetchTest('no_resend_in_a_pruned_session', async f => {
     expect(await dispatch(f, model())).toEqual({ value: { status: 400 } })
     expect(sent.length).toBe(i + 1)
     expect(f.toasts).toEqual(['contextmon: the API answered status 400 to a pruned request. If each request fails, /contextmon prune release sends the full conversation.'])
-    expect((await loadState(f.$)).off).toBeUndefined()
+    expect(await loadState(f.$)).toEqual(stored)
+    await settle()
+    expect(f.events.filter(name => name === 'prune-status')).toHaveLength(i + 1)
   }
 })
 
-fetchTest('no_resend_on_the_first_jumps_change_request', async f => {
+fetchTest('a_refused_first_jump_removes_its_tag_and_resends', async f => {
   answers.push(400)
-  expect(await jump(f)).toEqual({ value: { status: 400 } })
-  expect(sent.length).toBe(1)
-  expect(f.toasts).toHaveLength(1)
-  expect((await loadState(f.$)).off).toBeUndefined()
+  expect(await jump(f)).toEqual({ value: { status: 200 } })
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toBe(given[0])
+  expect(tags(f)).toEqual([])
+  await settle()
+  expect(JSON.parse(f.files.get(STATE)!)).toMatchObject({ runs: [], stopped: 'status 400' })
+  expect(f.events).toEqual(['prune', 'prune-status', 'prune-off'])
+  expect(await send(f, messages)).toEqual({ value: { status: 200 } })
 })
 
 fetchTest('a_body_with_the_mark_alone_keeps_F2', async f => {

@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 
-export type StoredRun = { first: string; last: string; note: string; kept?: true }
+export type StoredRun = { first: string; last: string; note: string; kept?: true; drop?: number[] }
 export type Flag = { keep: number } | { inside: true }
 /** stopped: no new jump (replacements go on). off: no replacement at all. */
 export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; calls?: Record<string, number> }
@@ -37,6 +37,7 @@ function isRun(value: unknown): value is StoredRun {
   const run = value as Partial<StoredRun> | null
   return typeof run?.first === 'string' && typeof run.last === 'string' && typeof run.note === 'string'
     && (run.kept === undefined || run.kept === true)
+    && (run.drop === undefined || (Array.isArray(run.drop) && run.drop.every(whole)))
 }
 
 function whole(value: unknown): value is number {
