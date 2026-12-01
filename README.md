@@ -120,6 +120,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic).
   - `prune-skip`: `nothing`, `marks`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
+  - `prune-cache`: after the request of a jump in the main loop. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.

@@ -279,7 +279,7 @@ fetchTest('a_failed_write_gives_no_jump_and_two_failures_stop_the_jumps', async 
 fetchTest('a_failed_state_move_removes_the_prune_file_and_sends_no_note', async f => {
   await setMemory(f.$, { runs: [], fails: 0, flag: { keep: 0 } })
   const writeFile = f.$.fs.write, written: string[] = []
-  f.$.fs.write = (path, text) => { written.push(path); return writeFile(path, text) }
+  f.$.fs.write = ((path, text) => { written.push(path); return writeFile(path, text) }) as typeof writeFile
   const messages = [...T1, u('p2')]
   await send(f, messages)
   expect(written).toContain(P1)

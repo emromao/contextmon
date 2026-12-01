@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type BodyMessage, type Span } from './body'
-import { mainStep } from './cache'
+import { mainStep, noteJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { logError, logEvent } from './events'
 import { adopt, DENY, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
@@ -277,6 +277,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
             if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
             jump = plan.calls
             void logEvent($, 'prune', plan.tokens, rule)
+            noteJump()
           } else why = 'failed'
         }
       }
