@@ -39,6 +39,7 @@ Built on Claude Code 2.1.332.
 | `pruneKeepTurns` | int | 1 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
+| `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 
 ## Prune
 
@@ -95,6 +96,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
 - A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
+- With `pruneSubagents` on, a subagent request follows the automatic rules above, without the idle jump. Its runs stay in memory: after a new process, a pruned subagent sends its full conversation once, as a cold request. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests stay whole for the rest of the session. Release covers subagent requests too.
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
@@ -110,15 +112,15 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, and `pruneInsideTurn`.
+- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, and `pruneSubagents`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - Prune events and reasons:
-  - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic).
+  - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside` or `sub-turn-end`.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-cache`: after the request of a jump in the main loop. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
-  - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned.
+  - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
   - `prune-release`: the cause listed in Guard for an automatic release, no reason for a manual release; `tokens` is 0.

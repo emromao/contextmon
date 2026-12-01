@@ -24,7 +24,7 @@ export function parseArgs(args: string): 'status' | 'on' | 'off' | 'config' | 'h
 
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
   const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
-  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}.`
+  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}.`
 }
 
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'
@@ -51,6 +51,7 @@ export const QUESTIONS: readonly { key: keyof Config; question: string }[] = [
   { key: 'pruneKeepTurns', question: 'Prune: how many of the newest finished turns stay whole?' },
   { key: 'pruneIdle', question: 'Prune after an idle gap past the cache lifetime: on or off?' },
   { key: 'pruneInsideTurn', question: 'Prune inside a long running turn: on or off?' },
+  { key: 'pruneSubagents', question: 'Prune subagent requests too: on or off?' },
 ]
 
 const ON_OFF = ['On', 'Off']
@@ -67,6 +68,7 @@ const PRESETS: Record<keyof Config, readonly string[]> = {
   pruneKeepTurns: ['0', '1', '2'],
   pruneIdle: ON_OFF,
   pruneInsideTurn: ON_OFF,
+  pruneSubagents: ON_OFF,
 }
 const NOW = ' (now)'
 
