@@ -142,3 +142,38 @@ fetchTest('a refused jump takes its cuts with it', async f => {
   expect([state.runs, state.cuts]).toEqual([[], undefined])
   expect(JSON.stringify(out().messages)).toContain('rules')
 })
+
+test('a summary that quotes the result tag keeps the text after it', () => {
+  const quoted = agent.replace('done</summary>', 'parsing <result></summary><note>keep me</note>')
+  const messages = [u(quoted)], [c] = candidates(messages)
+  expect(blocksOf(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }])[0]!)[0]?.text)
+    .toBe(quoted.replace('r'.repeat(1000), 'cut'))
+})
+
+fetchTest('a prune after a compaction does not cut restored files a second time', async f => {
+  const file = (text: string) => ({ role: 'user', content: [{ type: 'text', text }, { type: 'text', text: 'prompt' }] })
+  const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, file(restored), call('a'), res('a'), a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRestoredFiles: true }))
+  await send(f, messages)
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  expect(JSON.parse(f.files.get(STATE)!).restored).toBeDefined()
+  await send(f, [...messages, a('reply'), file(restored + ' later')])
+  expect(blocksOf(out().messages.at(-1)!)[0]?.text).toBe(restored + ' later')
+  expect(f.rows.filter(row => row.event === 'prune-cut').length).toBe(1)
+})
+
+fetchTest('with the 6 keys off a prune leaves every block of the 5 kinds as it came', async f => {
+  const blocks = [image, { type: 'text', text: agent }, { type: 'text', text: skill }, { type: 'text', text: reminder }, { type: 'text', text: restored }]
+  const messages: BodyMessage[] = [{ role: 'user', content: [{ type: 'text', text: 'prompt' }, ...blocks] }, sys(section + section), call('a'), res('a'), a('done'),
+    { role: 'user', content: [{ type: 'text', text: 'open' }, ...blocks] }]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  // The prune adds its cache marks, so compare each block without them.
+  const plain = (m: BodyMessage) => blocksOf(m).map(({ cache_control: _, ...b }) => b)
+  expect(plain(out().messages[0]!)).toEqual(plain(messages[0]!))
+  expect(plain(out().messages[1]!).map(b => b.text).join('')).toBe(section + section)
+  expect(plain(out().messages.at(-1)!)).toEqual(plain(messages.at(-1)!))
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
+})

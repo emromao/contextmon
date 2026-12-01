@@ -26,7 +26,8 @@ function candidate(block: Block) {
   let kind: StoredCut['kind'], label = '', start = 0, end = text.length
   const open = '<task-notification>'
   if (trimmed.startsWith(open) || (trimmed.startsWith('<system-reminder>') && text.includes('\n' + open))) {
-    start = text.indexOf('<result>') + 8
+    // The result element comes after the summary; a summary can quote the tag.
+    start = text.indexOf('<result>', Math.max(0, text.indexOf('</summary>'))) + 8
     end = text.indexOf('</result>', start)
     // A block with 2 notifications stays whole: 1 cut cannot name which result it took.
     if (start < 8 || end - start < 1000 || text.indexOf(open) !== text.lastIndexOf(open)) return

@@ -149,7 +149,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
     await $.fs.write(file, archive.fileText)
     await saveState($, {
-      ...(cuts.length ? { cuts } : {}), runs: [...state.runs, ...plan.runs], fails: 0,
+      ...(cuts.length ? { cuts } : {}), ...(state.restored === undefined ? {} : { restored: state.restored }), runs: [...state.runs, ...plan.runs], fails: 0,
       flag: automatic ? state.flag : undefined,
       calls: { ...state.calls, ...removedCalls(messages, runs) },
     })
