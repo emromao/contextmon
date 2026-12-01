@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
-import { enterMainStep, lastRequestMs, mainStep, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
+import { enterMainStep, lastRequestMs, mainStep, noteJump, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -80,4 +80,33 @@ test('registerCache: a main step sets lastRequestMs, a subagent step does not', 
   for await (const _ of $.turn.step({ ...step, agentId: 'a1' })) {}
   expect(lastRequestMs()).toBe(1000)
   expect(inFlight[1]).toBe(0)
+})
+
+test('registerCache: the step of a jump logs what its request read from the cache, wrote and missed', async ($, on) => {
+  const lines: string[] = []
+  const usage = { input_tokens: 8, output_tokens: 67, cache_read_input_tokens: 21000, cache_creation_input_tokens: 41000, model: 'm' }
+  let jumps = true
+  registerCache(((event: 'turn.step', hook: HookFor<'turn.step'>) => on(event, async function* ($, step, next) {
+    const result = { turnId: step.turnId, index: step.index, answer: '', toolUses: [], stopReason: null, usage }
+    const stream = Object.assign((async function* () { return result })(), { result: Promise.resolve(result) })
+    const engine = {
+      ...$,
+      clock: { ...$.clock, now: async () => 1000 },
+      env: { get: async (name: string) => (name === 'HOME' ? '/h' : undefined) },
+      session: { ...$.session, id: async () => 's1', usage: async () => ({ promptCache: { isWarm: true, ttl: '1h', lastMissCauses: ['messages_rewritten', 'unknown'] } }) },
+      process: { run: async (argv: readonly string[]) => (lines.push(argv.at(-1)!), { stdout: '', exitCode: 0, stderr: '' }) },
+    } as unknown as EngineInterface
+    return yield* hook(engine, step, Object.assign(() => {
+      if (jumps) noteJump()
+      return stream
+    }, next))
+  })) as On)
+  const step = { turnId: 't1', index: 0, model: 'm', messageCount: 1 }
+  for await (const _ of $.turn.step(step)) {}
+  for (let i = 0; i < 500 && !lines.length; i++) await Promise.resolve()
+  expect(lines.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:01.000Z', session: 's1', event: 'prune-cache', tokens: 21000, reason: 'write 41000, miss messages_rewritten+unknown' }])
+  jumps = false
+  for await (const _ of $.turn.step({ ...step, index: 1 })) {}
+  for (let i = 0; i < 500; i++) await Promise.resolve()
+  expect(lines).toHaveLength(1)
 })

@@ -1,6 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
+import { logEvent } from './events'
 import type { Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -31,17 +32,29 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 }
 
 let last: number | undefined
-const steps = new Set<{ messageCount: number }>()
+const steps = new Set<{ messageCount: number; jumped?: true }>()
 
 export function lastRequestMs(): number | undefined {
   return last
 }
 
-/** A step of the main loop starts; the returned function ends it. */
-export function enterMainStep(messageCount: number): () => void {
-  const step = { messageCount }
+/** A step of the main loop starts; the returned function ends it and tells if its request made a jump. */
+export function enterMainStep(messageCount: number): () => boolean {
+  const step: { messageCount: number; jumped?: true } = { messageCount }
   steps.add(step)
-  return () => { steps.delete(step) }
+  return () => (steps.delete(step), step.jumped === true)
+}
+
+/** The request of the newest step in flight made a jump. */
+export function noteJump(): void {
+  const step = [...steps].at(-1)
+  if (step) step.jumped = true
+}
+
+/** What a jump's request read from the cache and wrote, with the engine's causes of its latest miss; never rejects. */
+async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }): Promise<void> {
+  const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
+  await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${usage.cache_creation_input_tokens ?? 0}` + (causes?.length ? ', miss ' + causes.join('+') : ''))
 }
 
 export function mainStep(): { inFlight: number; messageCount?: number } {
@@ -55,7 +68,9 @@ export function registerCache(on: On): void {
     const leave = enterMainStep(step.messageCount)
     try {
       void $.clock.now().then(t => void (last = t), () => undefined)
-      return yield* next(step)
+      const result = yield* next(step)
+      if (leave() && result.usage) void logCache($, result.usage)
+      return result
     } finally {
       leave()
     }
