@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { StoredRun, Flag, PruneState } from '../types'
+import type { StoredCut, StoredRun, Flag, PruneState } from '../types'
 import { claudeDir, RUN } from './config'
 
 export type { StoredRun, Flag, PruneState }
@@ -55,11 +55,15 @@ function parseState(raw: unknown): PruneState {
   const data = raw as Record<string, unknown> | null
   if (!Array.isArray(data?.runs)) throw new Error('contextmon: invalid prune state')
   const state: PruneState = { runs: data.runs.filter(isRun), fails: whole(data.fails) ? data.fails : 0 }
+  if (Array.isArray(data.cuts)) state.cuts = data.cuts.filter((cut): cut is StoredCut => cut && typeof cut.key === 'string' && whole(cut.nth)
+    && ['image', 'agent', 'skill', 'repeat', 'file'].includes(cut.kind) && cut.key.startsWith(cut.kind + ':')
+    && (cut.kind === 'repeat' ? cut.note === undefined : typeof cut.note === 'string'))
   const flag = data.flag as { keep?: unknown; inside?: unknown } | null | undefined
   if (whole(flag?.keep) && flag.keep <= 10) state.flag = { keep: flag.keep }
   else if (flag?.inside === true) state.flag = { inside: true }
   if (typeof data.stopped === 'string') state.stopped = data.stopped
   if (typeof data.off === 'string') state.off = data.off
+  if (typeof data.restored === 'string') state.restored = data.restored
   if (data.calls && typeof data.calls === 'object' && !Array.isArray(data.calls)) {
     state.calls = Object.fromEntries(Object.entries(data.calls).filter(([, tokens]) => whole(tokens)))
   }

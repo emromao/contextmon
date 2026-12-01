@@ -40,6 +40,12 @@ Built on Claude Code 2.1.332.
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 | `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
+| `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
+| `pruneAgentResults` | bool | false | on: a jump moves an old subagent result of 1000 chars or more to the prune file; needs `pruneEnabled` |
+| `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
+| `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
+| `pruneRestoredFiles` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
+| `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
 
 ## Prune
 
@@ -83,6 +89,14 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 
 ### Known limits
 
+- shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. Store a position anchor when a measurement shows it.
+- A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
+- The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
+- A cut image whose file is deleted cannot come back.
+- An image in the first prompt of a session, or in the first prompt after a compaction, is not cut: the session's start context follows that prompt, and a cut there writes all of it to the cache again.
+- With `pruneRestoredFiles` on, a file attached to the first prompt after a compaction is cut with the restored files.
+- `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
+- `pruneRepeatSections` found no repeated section in 12 measured sessions.
 - The prune file holds text, not image or document blocks from tool results or thinking blocks from removed steps.
 - The first assistant message of the conversation can stay in context with its tool calls and their input (see above); only the results are replaced.
 - On a route without the engine's request line, only manual jumps work.
@@ -107,16 +121,18 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/config.json`: settings. A missing or invalid value uses its default; changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
+- `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, and `pruneSubagents`.
+- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - Prune events and reasons:
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside` or `sub-turn-end`.
+  - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-cache`: after the request of a jump in the main loop. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.

@@ -1,12 +1,15 @@
 // contextmon's settings: one JSON file under the Claude config dir, read on every use.
 import type { EngineInterface } from 'claude-code'
 
-export type Config = {
+export const CUT_KEYS = ['pruneImages', 'pruneAgentResults', 'pruneSkills', 'pruneRepeats', 'pruneRestoredFiles', 'pruneRepeatSections'] as const
+
+export type Config = Record<typeof CUT_KEYS[number], boolean> & {
   enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: 0 | 5 | 10
   pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
 }
 
 export const DEFAULTS: Config = {
+  pruneImages: false, pruneAgentResults: false, pruneSkills: false, pruneRepeats: false, pruneRestoredFiles: false, pruneRepeatSections: false,
   enabled: true, thresholdPct: 20, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 5,
   pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false,
 }

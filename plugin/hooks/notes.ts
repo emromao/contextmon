@@ -51,15 +51,15 @@ export function shortText({ tool, input, result }: Call): string {
   return ''
 }
 
-function resultText(block: Block, placeholders = true): string {
+function resultText(block: Block, placeholders = true, images?: ReadonlyMap<Block, string>): string {
   const { content } = block
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return content.flatMap((part: Block) => part?.type === 'text' && typeof part.text === 'string'
-    ? [part.text] : placeholders ? [typeof part?.type === 'string' ? `[${part.type}]` : ''] : []).join('\n')
+    ? [part.text] : placeholders ? [typeof part?.type === 'string' ? (images?.has(part) ? `[image: ${images.get(part)}]` : `[${part.type}]`) : ''] : []).join('\n')
 }
 
-export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string }): JumpPlan {
+export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
   const lines = [`# contextmon prune ${o.name} · session ${o.sessionId} · ${o.iso}`, '']
   let calls = 0
   let tokens = 0
@@ -89,7 +89,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
       for (const b of blocksOf(m)) {
         if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
         last = b.tool_use_id
-        results.set(last, resultText(b))
+        results.set(last, resultText(b, true, o.images))
       }
     }
 

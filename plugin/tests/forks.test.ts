@@ -129,3 +129,9 @@ fetchTest('a_session_with_a_stored_run_never_takes', async f => {
   expect(sent.at(-1)!.init.body).not.toContain('first note')
   expect(reads).toEqual([])
 }, { files: { ...parent, [STATE]: JSON.stringify({ runs: [run(3, 3, 'own note')], fails: 0 }) } })
+
+const cut = { key: 'skill:5:abc', nth: 0, kind: 'skill', note: 'cut note' }
+fetchTest('a_fork_takes_the_cuts_with_the_runs', async f => {
+  await dispatch(f, model())
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toEqual([cut])
+}, { files: { ...tag, [PARENT]: JSON.stringify({ ...state, cuts: [cut] }) } })

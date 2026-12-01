@@ -22,7 +22,7 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
   for (const t of [undefined, '', '{', '[]', '"x"', 'null']) expect(parseConfig(t)).toEqual(DEFAULTS)
 })
 
-const PRUNE_DEFAULTS = { pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false }
+const PRUNE_DEFAULTS = { pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false, pruneImages: false, pruneAgentResults: false, pruneSkills: false, pruneRepeats: false, pruneRestoredFiles: false, pruneRepeatSections: false }
 
 test('prune settings: defaults, bounds and invalid values', () => {
   expect(parseConfig(undefined)).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS })
