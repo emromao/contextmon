@@ -2,6 +2,7 @@ import { expect } from 'claude-code/testing'
 
 import type { BodyMessage } from '../hooks/body'
 import { configPath } from '../hooks/config'
+import { FETCH_TEXT, requestRelease } from '../hooks/fetchflow'
 import { settle, type Fake } from './fake'
 import { answers, dispatch, eventOf, fetchTest, out, P1, res, sent, STATE, strip, subBodyOf, u } from './fetchhelp'
 
@@ -58,4 +59,24 @@ fetchTest('the API refuses a pruned subagent request: the engine body goes out, 
   const next = eventOf(subBodyOf([...run('a'), tool('a5'), res('a5')]))
   await dispatch(f, next)
   expect(sent.at(-1)).toBe(next)
+})
+
+fetchTest('release covers a session where only subagent requests were pruned', async f => {
+  config(f)
+  await dispatch(f, eventOf(subBodyOf(run('a'))))
+  expect(await requestRelease(f.$)).toBe(FETCH_TEXT.released)
+  const next = eventOf(subBodyOf([...run('a'), tool('a5'), res('a5')]))
+  await dispatch(f, next)
+  expect(sent.at(-1)).toBe(next)
+})
+
+fetchTest('pruneSubagents turned off in the settings file stops the jump of a subagent body', async f => {
+  config(f)
+  await dispatch(f, eventOf(subBodyOf([u('prompt b'), tool('b1'), res('b1')])))
+  config(f, { pruneSubagents: false })
+  f.clock.ms += 1
+  const event = eventOf(subBodyOf(run('a')))
+  await dispatch(f, event)
+  expect(sent.at(-1)).toBe(event)
+  expect(f.rows).toEqual([])
 })

@@ -156,7 +156,7 @@ function stopSub($: EngineInterface, id: string, reason: string): void {
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: { runs: StoredRun[] }, chars: number): Promise<{ body: string; pruned: boolean; sub: true } | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: { runs: StoredRun[] }, chars: number, now: number): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
   const stored = replaceStored(body.messages, [...state.runs, ...pool.runs])
   let messages = stored.messages
   const notes = new Set<number>()
@@ -167,7 +167,12 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const marks = countMarks(body)
   const stamp = engineMark(body)
   const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
-  const picked = !canMark ? 'nomark' : state.stopped !== undefined ? 'stopped' : autoPick(messages, turns, notes, jumpRules(config), false)
+  let picked: AutoPick | 'nomark' | 'stopped' = !canMark ? 'nomark' : state.stopped !== undefined ? 'stopped' : autoPick(messages, turns, notes, jumpRules(config), false)
+  if (typeof picked !== 'string') {   // a jump waits for the settings file, as in the main loop
+    const fresh = await readSettings($, now)
+    if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
+    picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
+  }
   let jump = 0
   let aheadAt: number | undefined
   if (typeof picked !== 'string') {
@@ -255,7 +260,10 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     if (kind === 'main') counts.main++
     if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
       const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (sub = { session: id, runs: [] })
-      if (!pool.off) return rewriteSub($, id, state, body, config, pool, text.length)
+      if (!pool.off) {
+        const done = await rewriteSub($, id, state, body, config, pool, text.length, now)
+        if (done !== 'off') return done
+      }
     }
     const stored = replaceStored(body.messages, state.runs)
     if (stored.missed > 0 && skipped !== id) {
@@ -536,7 +544,8 @@ export async function requestRelease($: EngineInterface): Promise<string> {
   return queue(async () => {
     const state = await loadState($)
     const names = await tagsOf($)
-    if (!state.runs.length && tagged(names, await sessionId($)) === false) return FETCH_TEXT.nothing
+    const id = await sessionId($)
+    if (!state.runs.length && tagged(names, id) === false && !(sub?.session === id && sub.runs.length)) return FETCH_TEXT.nothing
     const ok = await releaseNow($)
     return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
   })
