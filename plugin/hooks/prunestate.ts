@@ -63,6 +63,7 @@ function parseState(raw: unknown): PruneState {
   else if (flag?.inside === true) state.flag = { inside: true }
   if (typeof data.stopped === 'string') state.stopped = data.stopped
   if (typeof data.off === 'string') state.off = data.off
+  if (typeof data.restored === 'string') state.restored = data.restored
   if (data.calls && typeof data.calls === 'object' && !Array.isArray(data.calls)) {
     state.calls = Object.fromEntries(Object.entries(data.calls).filter(([, tokens]) => whole(tokens)))
   }

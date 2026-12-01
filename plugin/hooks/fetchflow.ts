@@ -9,7 +9,7 @@ import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, write
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
 import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
-import { checkCalls, removedCalls, resetReads } from './reads'
+import { checkCalls, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
 import { fault, readSwitches, resetSwitches } from './switches'
@@ -419,19 +419,16 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     if (activeMain) lastMainAt = now
     const before = messages
     if (kind === 'main' && config.pruneEnabled) {
-      const first = body.messages.find(m => m.role === 'user')
-      const lastUser = body.messages.findLastIndex(m => m.role === 'user')
-      // A compact command can carry an old assistant reply between the summary and restored files.
-      if (config.pruneRestoredFiles && first && (!body.messages.some(m => m.role === 'assistant') ||
-        (body.messages.slice(lastUser + 1).every(m => m.role === 'system') && blocksOf(body.messages[lastUser]!).some(b =>
-          b?.type === 'text' && typeof b.text === 'string' && b.text.startsWith('<command-name>/compact</command-name>'))))
-        && blocksOf(first)[0]?.type === 'text' && String(blocksOf(first)[0]?.text).startsWith('This session is being continued from a previous conversation')) {
+      const opener = blocksOf(body.messages.find(m => m.role === 'user') ?? { role: 'user', content: [] })[0]
+      const summary = opener?.type === 'text' && typeof opener.text === 'string' && opener.text.startsWith('This session is being continued from a previous conversation') ? opener.text : undefined
+      // Each compaction writes a new summary, so the first request that shows an unseen summary is the first after it.
+      const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
+      if (config.pruneRestoredFiles && seen !== undefined && state.restored !== seen) {
+        // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
         const added = await planCuts(messages, config, cuts, { start: 0, end: messages.length })
-        if (added.cuts.length) {
-          cuts = [...cuts, ...added.cuts]
-          await saveState($, { ...state, cuts })
-          cutEvents($, added.stats)
-        }
+        cuts = [...cuts, ...added.cuts]
+        await saveState($, { ...await loadState($), ...(cuts.length ? { cuts } : {}), restored: seen })
+        cutEvents($, added.stats)
       }
       if (cuts.length) messages = applyCuts(messages, cuts.filter(c => enabledCut(config, c)))
       if (config.pruneRepeatSections) messages = dedupeSections(messages)

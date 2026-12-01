@@ -5,6 +5,7 @@ import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
 import { configPath } from '../hooks/config'
 import { blocksOf, type BodyMessage } from '../hooks/body'
+import { dropMemory } from '../hooks/prunestate'
 
 const config = configPath(STATE.split('/contextmon/')[0]!)
 const reminder = '<system-reminder> old'
@@ -54,8 +55,10 @@ for (const [kind, key, value] of examples) {
     if (kind === 'repeat') expect(first.split(reminder).length).toBe(2)
     else expect(first.includes(JSON.stringify(cuts[0].note).slice(1, -1))).toBe(true)
     if (kind === 'file') {
-      await send(f, [...messages, a('reply'), u(restored)])
-      expect(blocksOf(out().messages.at(-1))[0]?.text).toBe(restored)
+      // A later request of the same summary never cuts, also when it looks like the one after a compact command.
+      const later = { role: 'user', content: [restored + ' 2', '<command-name>/compact</command-name>'].map(text => ({ type: 'text', text })) }
+      await send(f, [...messages, a('reply'), later])
+      expect(blocksOf(out().messages.at(-1))[0]?.text).toBe(restored + ' 2')
     }
     f.files.set(config, JSON.stringify({ pruneEnabled: true }))
     dropSettings()
@@ -74,6 +77,10 @@ fetchTest('system hook segments: remove exact older copies and replay only with 
   expect(out().messages).not.toContainEqual(hook(style))
   const cuts = JSON.parse(f.files.get(STATE)!).cuts
   expect(applyCuts(messages.slice(0, 5), cuts)).toEqual(messages.slice(0, 5))
+  // A stored segment cut survives a reload of the state file.
+  dropMemory()
+  await send(f, messages)
+  expect(out().messages[1]).toEqual(hook('unique'))
   const protectedMessages = messages.map((m, i) => i === 5 ? { ...m, extra: true } : m)
   expect(applyCuts(protectedMessages, cuts)[5]).toEqual(protectedMessages[5])
 })
@@ -108,6 +115,7 @@ fetchTest('images in removed results go to disk without a stored cut', async f =
 test('a sole reminder stays and near misses are not candidates', () => {
   const messages = [u(reminder)], [c] = candidates(messages)
   expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
+  expect(candidates([u(agent + agent)])).toEqual([])
   expect(candidates([u(agent.replace('rr', 'r')), u('<system-reminder>\n[contextmon prune: saved]'), a(skill)])).toEqual([])
 })
 

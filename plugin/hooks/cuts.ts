@@ -24,10 +24,12 @@ function candidate(block: Block) {
   if (block?.type !== 'text' || typeof block.text !== 'string') return
   const text = block.text, trimmed = text.trimStart()
   let kind: StoredCut['kind'], label = '', start = 0, end = text.length
-  if (text.includes('<task-notification>')) {
+  const open = '<task-notification>'
+  if (trimmed.startsWith(open) || (trimmed.startsWith('<system-reminder>') && text.includes('\n' + open))) {
     start = text.indexOf('<result>') + 8
-    end = text.lastIndexOf('</result>')
-    if (start < 8 || end - start < 1000) return
+    end = text.indexOf('</result>', start)
+    // A block with 2 notifications stays whole: 1 cut cannot name which result it took.
+    if (start < 8 || end - start < 1000 || text.indexOf(open) !== text.lastIndexOf(open)) return
     kind = 'agent'; label = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? ''
   } else if (text.startsWith(skillStart)) {
     kind = 'skill'; label = text.split('\n', 1)[0]!.slice(skillStart.length).trim()
@@ -67,7 +69,7 @@ function systemRepeats(messages: BodyMessage[], select: (i: number, cut: StoredC
       if (!segments) return [block]
       const kept = segments.filter(s => {
         if (s.length < 40) return true
-        const key = 'segment:' + s.length + ':' + hashText(s), nth = counts.get(key) ?? 0
+        const key = 'repeat:segment:' + s.length + ':' + hashText(s), nth = counts.get(key) ?? 0
         counts.set(key, nth + 1)
         const cut = { kind: 'repeat' as const, key, nth }
         if (latest.get(s)! <= i || !select(i, cut)) return true
@@ -102,7 +104,7 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessa
     if (out === messages) out = messages.slice()
     out[c.i] = { ...m, content: typeof m.content === 'string' ? String(blocks[0]!.text) : blocks }
   }
-  if (cuts.some(c => c.key.startsWith('segment:'))) {
+  if (cuts.some(c => c.key.startsWith('repeat:segment:'))) {
     const changes = systemRepeats(messages, (_, c) => cuts.some(x => x.key === c.key && x.nth === c.nth))
     if (changes.length && out === messages) out = messages.slice()
     for (const { i, message } of changes.reverse()) out.splice(i, 1, ...(message ? [message] : []))
