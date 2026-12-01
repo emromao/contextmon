@@ -166,6 +166,8 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
   }
   for (const c of all) {
     const { key, nth, kind } = c
+    // An image in the first prompt sits before the start context: a cut there rebuilds all of it.
+    if (kind === 'image' && !messages.slice(0, c.i).some(m => m.role === 'assistant')) continue
     if (c.i < range.start || c.i >= range.end || !config[setting[kind]] || (kind === 'file') === !!jump || prior.some(x => x.key === key && x.nth === nth)) continue
     let note: string | undefined
     if (kind === 'repeat') {

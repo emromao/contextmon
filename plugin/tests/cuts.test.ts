@@ -33,15 +33,14 @@ for (const [kind, key, value] of examples) {
       { role: 'user', content: 'This session is being continued from a previous conversation' }, sys(''), a('DONE'), u('<system-reminder> called Read'),
       { role: 'user', content: [restored, '<command-name>/compact</command-name>', 'next prompt'].map(text => ({ type: 'text', text })) },
       { role: 'system', content: [{ type: 'text', text: 'tools' }] },
-    ] : [kind === 'image' ? prompt : u('before'), call('a'), kind === 'image' ? res('a') :
+    ] : [...(kind === 'image' ? [u('first'), a('hi'), prompt] : [u('before')]), call('a'), kind === 'image' ? res('a') :
       { ...res('a'), content: [...blocksOf(res('a')), kind === 'agent' ? notification : block] }, a('done'),
       { ...u('open'), content: [{ type: 'text', text: 'open' }, block] }]
     f.files.set(config, JSON.stringify({ pruneEnabled: true, [key]: true }))
     if (kind !== 'file') await requestPrune(f.$, { keep: 0 })
     await send(f, messages)
     if (kind === 'image') {
-      expect(blocksOf(out().messages[0]).at(-1)?.cache_control).toBeUndefined()
-      expect(blocksOf(out().messages[0])[1]?.cache_control).toEqual({})
+      expect(blocksOf(out().messages[2])[1]).toEqual({ type: 'text', text: JSON.parse(f.files.get(STATE)!).cuts[0].note, cache_control: {} })
     }
     const cuts = JSON.parse(f.files.get(STATE)!).cuts
     expect(cuts.map((c: { kind: string }) => c.kind)).toEqual([kind])
@@ -176,4 +175,13 @@ fetchTest('with the 6 keys off a prune leaves every block of the 5 kinds as it c
   expect(plain(out().messages[1]!).map(b => b.text).join('')).toBe(section + section)
   expect(plain(out().messages.at(-1)!)).toEqual(plain(messages.at(-1)!))
   expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
+})
+
+fetchTest('an image in the first prompt stays', async f => {
+  const prompt = { role: 'user', content: [{ type: 'text', text: 'prompt' }, image] }
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneImages: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, [prompt, call('a'), res('a'), a('done'), u('open')])
+  expect(blocksOf(out().messages[0])[1]?.source).toEqual(image.source)
+  expect(JSON.parse(f.files.get(STATE)!).cuts ?? []).toEqual([])
 })
