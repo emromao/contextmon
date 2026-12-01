@@ -1,6 +1,6 @@
 # Block cuts: a measurement build
 
-Status: measurement build on the branch `measure/block-cuts`. Not for release. Each rule sits behind its own config key, default off.
+Status: released in 0.2.7 after the measurement. Each rule sits behind its own config key, default off. Changes after the measurement: an image in the first prompt of a session, or in the first prompt after a compaction, stays; in a system message, a repeated part under 40 chars stays. The README holds the current limits.
 
 ## Goal
 

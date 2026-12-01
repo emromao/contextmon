@@ -43,7 +43,7 @@ Built on Claude Code 2.1.332.
 | `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
 | `pruneAgentResults` | bool | false | on: a jump moves an old subagent result of 1000 chars or more to the prune file; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
-| `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder of 40 chars or more; the newest copy stays; needs `pruneEnabled` |
+| `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
 | `pruneRestoredFiles` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
 | `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
 
@@ -93,11 +93,10 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
 - The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
 - A cut image whose file is deleted cannot come back.
-- An image in the first prompt of a session is not cut: the session's start context follows that prompt, and a cut there writes all of it to the cache again.
+- An image in the first prompt of a session, or in the first prompt after a compaction, is not cut: the session's start context follows that prompt, and a cut there writes all of it to the cache again.
 - With `pruneRestoredFiles` on, a file attached to the first prompt after a compaction is cut with the restored files.
 - `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
 - `pruneRepeatSections` found no repeated section in 12 measured sessions.
-
 - The prune file holds text, not image or document blocks from tool results or thinking blocks from removed steps.
 - The first assistant message of the conversation can stay in context with its tool calls and their input (see above); only the results are replaced.
 - On a route without the engine's request line, only manual jumps work.
