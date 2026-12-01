@@ -26,10 +26,22 @@ for (const [kind, key, value] of examples) {
     else expect(changed[0]?.content).toEqual([{ type: 'text', text: kind === 'agent' ? agent.replace('r'.repeat(1000), 'cut') : 'cut', cache_control: {} }])
   })
   fetchTest(key + ': cuts only in range, persists and replays', async f => {
-    const messages: BodyMessage[] = kind === 'file' ? [u('This session is being continued from a previous conversation'), u(restored)] : [u('before'), call('a'), ...(kind === 'image' ? [res('a'), a('done'), { role: 'user', content: [{ type: 'text', text: '[Image #1]' }, block] }] : [{ ...res('a'), content: [...blocksOf(res('a')), block] }]), a('done'), { ...u('open'), content: [{ type: 'text', text: 'open' }, block] }]
+    const prompt = { role: 'user', content: [{ type: 'text', text: 'prompt' }, { ...image, cache_control: {} }, { type: 'text', text: '[Image: source: /pic]' }] }
+    const notification = { type: 'text', text: '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n' + agent }
+    const messages: BodyMessage[] = kind === 'file' ? [
+      { role: 'user', content: 'This session is being continued from a previous conversation' }, sys(''), a('DONE'), u('<system-reminder> called Read'),
+      { role: 'user', content: [restored, '<command-name>/compact</command-name>', 'next prompt'].map(text => ({ type: 'text', text })) },
+      { role: 'system', content: [{ type: 'text', text: 'tools' }] },
+    ] : [kind === 'image' ? prompt : u('before'), call('a'), kind === 'image' ? res('a') :
+      { ...res('a'), content: [...blocksOf(res('a')), kind === 'agent' ? notification : block] }, a('done'),
+      { ...u('open'), content: [{ type: 'text', text: 'open' }, block] }]
     f.files.set(config, JSON.stringify({ pruneEnabled: true, [key]: true }))
     if (kind !== 'file') await requestPrune(f.$, { keep: 0 })
     await send(f, messages)
+    if (kind === 'image') {
+      expect(blocksOf(out().messages[0]).at(-1)?.cache_control).toBeUndefined()
+      expect(blocksOf(out().messages[0])[1]?.cache_control).toEqual({})
+    }
     const cuts = JSON.parse(f.files.get(STATE)!).cuts
     expect(cuts.map((c: { kind: string }) => c.kind)).toEqual([kind])
     if (kind === 'image') expect(f.files.get(P1.replace('p1.md', 'i1-1.png'))).toEqual({ base64: image.source.data })
@@ -41,12 +53,31 @@ for (const [kind, key, value] of examples) {
     expect(JSON.stringify(out().messages)).toBe(first)
     if (kind === 'repeat') expect(first.split(reminder).length).toBe(2)
     else expect(first.includes(JSON.stringify(cuts[0].note).slice(1, -1))).toBe(true)
+    if (kind === 'file') {
+      await send(f, [...messages, a('reply'), u(restored)])
+      expect(blocksOf(out().messages.at(-1))[0]?.text).toBe(restored)
+    }
     f.files.set(config, JSON.stringify({ pruneEnabled: true }))
     dropSettings()
     await send(f, messages)
     expect(JSON.stringify(out().messages)).not.toBe(first)
   })
 }
+fetchTest('system hook segments: remove exact older copies and replay only with a later message', async f => {
+  const style = 'hook success: ' + 'x'.repeat(40)
+  const hook = (text: string) => ({ role: 'system', content: [{ type: 'text', text }] })
+  const messages = [u('prompt'), hook(style + '\n\nunique'), call('a'), res('a'), a('done'), hook(style), u('open'), hook(style + '\n\nnew')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRepeats: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  expect(out().messages[1]).toEqual(hook('unique'))
+  expect(out().messages).not.toContainEqual(hook(style))
+  const cuts = JSON.parse(f.files.get(STATE)!).cuts
+  expect(applyCuts(messages.slice(0, 5), cuts)).toEqual(messages.slice(0, 5))
+  const protectedMessages = messages.map((m, i) => i === 5 ? { ...m, extra: true } : m)
+  expect(applyCuts(protectedMessages, cuts)[5]).toEqual(protectedMessages[5])
+})
+
 test('sections: exact duplicates only, within a system message', () => {
   const block = { type: 'text', text: section }
   const marked = { ...block, cache_control: {} }

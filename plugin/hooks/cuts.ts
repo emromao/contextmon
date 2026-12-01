@@ -24,7 +24,7 @@ function candidate(block: Block) {
   if (block?.type !== 'text' || typeof block.text !== 'string') return
   const text = block.text, trimmed = text.trimStart()
   let kind: StoredCut['kind'], label = '', start = 0, end = text.length
-  if (trimmed.startsWith('<task-notification>')) {
+  if (text.includes('<task-notification>')) {
     start = text.indexOf('<result>') + 8
     end = text.lastIndexOf('</result>')
     if (start < 8 || end - start < 1000) return
@@ -49,6 +49,39 @@ export function candidates(messages: readonly BodyMessage[]) {
   }))
 }
 
+// System hook output is joined into paragraphs; only copies in a different, later message count.
+function systemRepeats(messages: BodyMessage[], select: (i: number, cut: StoredCut) => boolean) {
+  const latest = new Map<string, number>(), counts = new Map<string, number>()
+  const parts = messages.map((m, i) => m.role !== 'system' ? [] : blocksOf(m).map(block => {
+    if (block?.type !== 'text' || typeof block.text !== 'string') return
+    const segments = block.text.split('\n\n')
+    for (const s of segments) if (s.length >= 40) latest.set(s, i)
+    return segments
+  }))
+  return messages.flatMap((m, i) => {
+    if (!parts[i]!.length) return []
+    const removed: { cut: StoredCut; chars: number }[] = []
+    let wouldDropMark = false
+    const blocks = blocksOf(m).flatMap((block, j) => {
+      const segments = parts[i]![j]
+      if (!segments) return [block]
+      const kept = segments.filter(s => {
+        if (s.length < 40) return true
+        const key = 'segment:' + s.length + ':' + hashText(s), nth = counts.get(key) ?? 0
+        counts.set(key, nth + 1)
+        const cut = { kind: 'repeat' as const, key, nth }
+        if (latest.get(s)! <= i || !select(i, cut)) return true
+        removed.push({ cut, chars: s.length }); return false
+      })
+      if (kept.length === segments.length) return [block]
+      if (!kept.length && 'cache_control' in block) wouldDropMark = true
+      return kept.length ? [{ ...block, text: kept.join('\n\n') }] : []
+    })
+    if (!removed.length || wouldDropMark || (!blocks.length && Object.keys(m).length !== 2)) return []
+    return [{ i, removed, message: blocks.length ? { ...m, content: typeof m.content === 'string' ? String(blocks[0]!.text) : blocks } : undefined }]
+  })
+}
+
 export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessage[] {
   if (!cuts.length) return messages
   let out = messages
@@ -68,6 +101,11 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessa
     }
     if (out === messages) out = messages.slice()
     out[c.i] = { ...m, content: typeof m.content === 'string' ? String(blocks[0]!.text) : blocks }
+  }
+  if (cuts.some(c => c.key.startsWith('segment:'))) {
+    const changes = systemRepeats(messages, (_, c) => cuts.some(x => x.key === c.key && x.nth === c.nth))
+    if (changes.length && out === messages) out = messages.slice()
+    for (const { i, message } of changes.reverse()) out.splice(i, 1, ...(message ? [message] : []))
   }
   return out
 }
@@ -113,6 +151,16 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
   let section = 0, line = jump?.fileText.split('\n').length ?? 0
   const all = candidates(messages)
   const remaining = messages.map(m => blocksOf(m).length)
+  let firstChange = Infinity
+  if (jump && config.pruneRepeats) {
+    const changes = systemRepeats(messages, (i, c) => i >= range.start && i < range.end && !prior.some(x => x.key === c.key && x.nth === c.nth))
+    const stat = { count: 0, chars: 0 }
+    for (const { i, removed } of changes) {
+      firstChange = Math.min(firstChange, i)
+      for (const { cut, chars } of removed) { cuts.push(cut); stat.count++; stat.chars += chars }
+    }
+    if (stat.count) stats.set('repeat', stat)
+  }
   for (const c of all) {
     const { key, nth, kind } = c
     if (c.i < range.start || c.i >= range.end || !config[setting[kind]] || (kind === 'file') === !!jump || prior.some(x => x.key === key && x.nth === nth)) continue
@@ -134,11 +182,12 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
       line++
       note = kind === 'agent' ? '[contextmon prune: the result left the context; read ' + where + ' to get it back.]' : '[contextmon prune: the text of the skill in ' + c.label + ' was here. It left the context; load the skill again when you need its rules, or read ' + where + '.]'
     }
+    firstChange = Math.min(firstChange, c.i)
     cuts.push({ key, nth, kind, ...(note === undefined ? {} : { note }) })
     const stat = stats.get(kind) ?? { count: 0, chars: 0 }
     stat.count++; stat.chars += c.end - c.start - (note?.length ?? 0); stats.set(kind, stat)
   }
-  return { cuts, stats }
+  return { cuts, stats, firstChange }
 }
 
 export function cutEvents($: EngineInterface, stats: Map<string, { count: number; chars: number }>) {

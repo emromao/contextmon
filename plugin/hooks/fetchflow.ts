@@ -125,7 +125,7 @@ async function fail($: EngineInterface, state: PruneState, kind: 'shape' | 'writ
   }
 }
 
-async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutEnd?: BodyMessage) {
+async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, cutEnd?: BodyMessage) {
   let file: string | undefined
   try {
     const next = await nextFile($, await ensureDir($))
@@ -145,7 +145,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
     const archive = { file, fileText: plan.fileText, image }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentResults || config.pruneRepeats)
-      ? await planCuts(done.messages, config, state.cuts ?? [], { start: runs[0]!.start, end: done.messages.indexOf(cutEnd) }, archive) : undefined
+      ? await planCuts(done.messages, config, state.cuts ?? [], { start: cutStart, end: done.messages.indexOf(cutEnd) }, archive) : undefined
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
     await $.fs.write(file, archive.fileText)
     await saveState($, {
@@ -162,7 +162,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
       }
       cutEvents($, added.stats)
     }
-    return { ...plan, done, cuts }
+    return { ...plan, done, cuts, firstCut: added?.firstChange ?? Infinity }
   } catch {
     if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
     await fail($, state, 'write')
@@ -323,7 +323,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
       waiting = turns.reduce((n, turn) => n + turn.runs.length, 0)
       const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
       const firstChange = Math.min(waitingAt, unacknowledgedAt)
-      const markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
+      let markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
       marks = countMarks(body)
       const stamp = engineMark(body)
       const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
@@ -379,11 +379,13 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
           const keep = !automatic && flag && 'keep' in flag ? flag.keep : config.pruneKeepTurns
           const kept = finished[Math.max(0, finished.length - keep)] ?? turns.at(-1)!
           const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
-          const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0, config, cutEnd)
+          const cutStart = turns.find(t => t.end > runs[0]!.start)!.start
+          const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
           if (plan) {
             newFirst = plan.runs[0]!.first
             const done = plan.done
             cuts = plan.cuts
+            if (plan.firstCut < firstChange) markAt = settled(messages, plan.firstCut - 1)
             messages = done.messages
             const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
             if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
@@ -418,7 +420,11 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     const before = messages
     if (kind === 'main' && config.pruneEnabled) {
       const first = body.messages.find(m => m.role === 'user')
-      if (config.pruneRestoredFiles && first && !body.messages.some(m => m.role === 'assistant')
+      const lastUser = body.messages.findLastIndex(m => m.role === 'user')
+      // A compact command can carry an old assistant reply between the summary and restored files.
+      if (config.pruneRestoredFiles && first && (!body.messages.some(m => m.role === 'assistant') ||
+        (body.messages.slice(lastUser + 1).every(m => m.role === 'system') && blocksOf(body.messages[lastUser]!).some(b =>
+          b?.type === 'text' && typeof b.text === 'string' && b.text.startsWith('<command-name>/compact</command-name>'))))
         && blocksOf(first)[0]?.type === 'text' && String(blocksOf(first)[0]?.text).startsWith('This session is being continued from a previous conversation')) {
         const added = await planCuts(messages, config, cuts, { start: 0, end: messages.length })
         if (added.cuts.length) {
