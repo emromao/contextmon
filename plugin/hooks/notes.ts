@@ -4,6 +4,8 @@ export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n<
 
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
+// shortcut: the refusal sentence puts the lead early; deeper matches are quoted output. Use structured refusal data when available.
+const SAID_LEAD_LIMIT = 300
 
 export function unwrapNote(note: string): string {
   return note.replace(/^<system-reminder>\n/, '').replace(/\n<\/system-reminder>$/, '')
@@ -101,10 +103,10 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
   const words: Block[] = []
   for (const m of removed) {
     for (const b of blocksOf(m)) {
-      if (b?.type !== 'tool_result') continue
+      if (b?.type !== 'tool_result' || b.is_error !== true) continue
       const text = resultText(b, false)
       const lead = text.indexOf(SAID_LEAD)
-      if (lead !== -1) words.push({ type: 'text', text: '[the user said, at a refused tool call] ' + text.slice(lead + SAID_LEAD.length).trim() })
+      if (lead !== -1 && lead < SAID_LEAD_LIMIT) words.push({ type: 'text', text: '[the user said, at a refused tool call] ' + text.slice(lead + SAID_LEAD.length).trim() })
     }
   }
   const results = messages[run.start + 1]

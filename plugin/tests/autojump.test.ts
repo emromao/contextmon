@@ -105,6 +105,18 @@ fetchTest('J3 jumps inside a turn', async f => {
   expect(out().messages.slice(-4)).toEqual(JSON.parse(text).messages.slice(-4))
 })
 
+fetchTest('an inside jump keeps the end mark when only system riders follow the jump mark', async f => {
+  config(f)
+  const start: BodyMessage = { role: 'user', content: [{ type: 'text', text: 'p', cache_control: MARK }] }
+  const before: BodyMessage = { role: 'assistant', content: 'before the run' }
+  const riders = Array.from({ length: 21 }, () => sys())
+  const messages = [start, before, sys(), tool('t1'), big('t1'), tool('t2'), big('t2'), ...riders, tool('t3'), res('t3'), tool('t4'), res('t4')]
+  await send(f, bodyOf(messages))
+  expect(f.rows.map(row => row.reason)).toEqual(['inside'])
+  expect(out().messages[1].content[0].cache_control).toEqual(MARK)
+  expect(out().messages.at(-1).content.at(-1).cache_control).toEqual(MARK)
+})
+
 fetchTest('the first run keeps its call and the mark stands before it', async f => {
   config(f)
   answers.push(500) // The jump is still unacknowledged on the next request.
