@@ -345,6 +345,28 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   if (status !== 400 && status !== 413 && status !== 422) return res
   if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
   if (r.pruned) {
+    void logEvent($, 'prune-status', 0, `status ${status}`)
+    // shortcut: a 400 for a too-long prompt also stops new jumps; read the error body when the engine gives it to the hook.
+    if (r.first !== undefined && status !== 413 && noResend !== '1') {
+      const undone = await queue(async () => {
+        const state = await loadState($)
+        const i = state.runs.findIndex(run => run.first === r.first)
+        if (i < 0) return false
+        await remember($, { ...state, runs: state.runs.slice(0, i), flag: undefined, stopped: `status ${status}` })
+        if (unsent === r.first) unsent = undefined
+        if (i === 0) await dropTags($)
+        void logEvent($, 'prune-off', 0, `status ${status}`)
+        $.ui.toast(`contextmon: the API refused a jump (status ${status}). The jump is undone and the prune makes no new jump in this session.`)
+        return true
+      })
+      if (undone) {
+        checkAbort()
+        const retry = await rewrite($, text)
+        if (retry && 'deny' in retry) return refuse($, retry.deny)
+        checkAbort()
+        return next(retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
+      }
+    }
     const id = await $.session.id()
     if (told !== id) {
       told = id

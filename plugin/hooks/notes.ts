@@ -12,20 +12,43 @@ export function unwrapNote(note: string): string {
 }
 
 export type Call = { id: string; tool: string; input: Record<string, unknown>; result: string }
-export type RunPlan = { first: string; last: string; note: string; kept?: true }
+export type RunPlan = { first: string; last: string; note: string; kept?: true; drop?: number[] }
 export type JumpPlan = { runs: RunPlan[]; fileText: string; calls: number; tokens: number }
 
 export function shortText({ tool, input, result }: Call): string {
-  const ask = tool === 'AskUserQuestion'
-  let text: string
-  if (ask) {
-    const question: unknown = Array.isArray(input.questions) ? input.questions[0]?.question : undefined
-    text = `"${typeof question === 'string' ? question : ''}" -> ${result}`
-  } else {
-    text = [input.description, input.file_path, input.path, input.pattern, input.command, input.url, input.query]
-      .find(value => typeof value === 'string') ?? ''
+  const collapse = (text: string) => text.replace(/\s+/g, ' ')
+  if (tool === 'AskUserQuestion') {
+    const questions = Array.isArray(input.questions) ? input.questions : []
+    const reply = collapse(result)
+    const found: { question: string; marker: number; start: number }[] = []
+    let from = 0
+    for (const entry of questions) {
+      if (typeof entry?.question !== 'string') continue
+      const question = collapse(entry.question)
+      const marker = '"' + question + '"="'
+      const at = reply.indexOf(marker, from)
+      if (at < 0) {
+        if (!found.length) break
+        continue
+      }
+      from = at + marker.length
+      found.push({ question, marker: at, start: from })
+    }
+    if (found.length) return found.map(({ question, start }, i) => {
+      const end = reply.lastIndexOf('"', (found[i + 1]?.marker ?? reply.length) - 1)
+      return '"' + [...question].slice(0, 80).join('') + '" -> ' + reply.slice(start, end)
+    }).join('; ')
+    const q: unknown = questions[0]?.question
+    return [...collapse('"' + (typeof q === 'string' ? q : '') + '" -> ' + result)].slice(0, 200).join('')
   }
-  return [...text.replace(/\s+/g, ' ')].slice(0, ask ? 200 : 80).join('')
+  for (const key of ['description', 'file_path', 'path', 'pattern', 'command', 'url', 'query']) {
+    const value = input[key]
+    if (typeof value !== 'string') continue
+    const chars = [...collapse(value)]
+    if ((key === 'file_path' || key === 'path') && chars.length > 80) return '…' + chars.slice(-79).join('')
+    return chars.slice(0, 80).join('')
+  }
+  return ''
 }
 
 function resultText(block: Block, placeholders = true): string {
@@ -41,8 +64,22 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
   let calls = 0
   let tokens = 0
   const firstAssistant = messages.findIndex(m => m.role === 'assistant')
+  const lastPlain = new Map<string, number>()
+  messages.forEach((m, i) => {
+    if (m.role === 'system' && Object.keys(m).length === 2 && !blocksOf(m).some(b => b && Object.hasOwn(b, 'cache_control'))) {
+      lastPlain.set(JSON.stringify(m), i)
+    }
+  })
   const plans = runs.map((run): RunPlan => {
-    const core = messages.slice(run.start, run.end).filter(m => !isRider(m))
+    const removed = messages.slice(run.start, run.end)
+    const drop: number[] = []
+    let rider = 0
+    removed.forEach((m, i) => {
+      if (!isRider(m) || m.role !== 'system') return
+      if ((lastPlain.get(JSON.stringify(m)) ?? -1) > run.start + i) drop.push(rider)
+      rider++
+    })
+    const core = removed.filter(m => !isRider(m))
     const toolMessages = core.filter(isToolMessage)
     tokens += estimate(toolMessages, { start: 0, end: toolMessages.length })
     const results = new Map<string, string>()
@@ -89,17 +126,18 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     const kept = run.start === firstAssistant && next?.role === 'user' && isToolMessage(next)
       && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r =>
         r?.type === 'tool_result' && r.tool_use_id === b.id))
-    return { first: first ?? '', last, note: wrapNote([heading, ...notes].join('\n')), ...(kept ? { kept: true } : {}) }
+    return { first: first ?? '', last, note: wrapNote([heading, ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
   })
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }
 
 /** A user rider's text joins the note: a user message after a system message is refused. */
-export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, role: 'user' | 'system', kept: boolean): { note: BodyMessage[]; riders: BodyMessage[] } {
+export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, role: 'user' | 'system', kept: boolean, drop: readonly number[] = []): { note: BodyMessage[]; riders: BodyMessage[] } {
   const removed = messages.slice(run.start, run.end)
   const riders = removed.filter(isRider)
   const userText = riders.filter(m => m.role === 'user').flatMap(m => blocksOf(m).map(b => ({ type: 'text', text: b.text })))
-  const system = riders.filter(m => m.role === 'system')
+  // shortcut: drop holds positions, so a rider that leaves an old run shifts them; store a content hash when that happens.
+  const system = riders.filter(m => m.role === 'system').filter((_, i) => !drop.includes(i))
   const words: Block[] = []
   for (const m of removed) {
     for (const b of blocksOf(m)) {

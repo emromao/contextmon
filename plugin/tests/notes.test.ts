@@ -2,6 +2,8 @@ import { expect, test } from 'claude-code/testing'
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { planJump, replacementFor, shortText, wrapNote } from '../hooks/notes'
 
+import { replaceStored } from '../hooks/replace'
+
 const u = (text: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text }] })
 const a = (text: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'text', text }] })
 const call = (id: string, say = ''): BodyMessage => ({ role: 'assistant', content: [...(say ? [{ type: 'text', text: say }] : []), { type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }] })
@@ -58,7 +60,7 @@ test('a_result_with_an_image_keeps_a_placeholder_and_a_string_result_is_read', (
 })
 test('short_text_of_a_call', () => {
   expect(shortText({ id: 't', tool: 'Bash', input: { command: 'ls  -la\nxyz', description: 'list files' }, result: '' })).toBe('list files')
-  expect(shortText({ id: 't', tool: 'Read', input: { file_path: '/w/' + 'x'.repeat(100) }, result: '' }).length).toBe(80)
+  expect(shortText({ id: 't', tool: 'Read', input: { file_path: '/w/' + 'x'.repeat(100) + '/end' }, result: '' })).toBe('…' + 'x'.repeat(75) + '/end')
   expect(shortText({ id: 't', tool: 'Bash', input: { command: 'a\n  b' }, result: '' })).toBe('a b')
   expect(shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which dir?' }] }, result: 'abc' })).toBe('"Which dir?" -> abc')
 })
@@ -155,4 +157,28 @@ test('the heading says that the calls ran', () => {
   expect(planJump(FIRST, [RUN], { ...O, file: 'F' }).runs[0]!.note.split('\n')[1]).toBe(
     '[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read F to get it back.]',
   )
+})
+
+test('dialog_labels_keep_each_answer_whole', () => {
+  const q = '🟢'.repeat(100), answer = 'a'.repeat(500)
+  const label = (questions: string[], result: string) => shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: questions.map(question => ({ question })) }, result })
+  expect(label([q], `User has answered your questions: "${q}"="Yes, do it". You can now continue.`)).toBe('"' + '🟢'.repeat(80) + '" -> Yes, do it')
+  expect(label(['First?', 'Next?'], '"First?"="say "yes"", "Next?"="' + answer + '"')).toBe('"First?" -> say "yes"; "Next?" -> ' + answer)
+})
+
+test('only_earlier_plain_system_riders_leave_and_stored_choices_do_not_change', () => {
+  const plain = sys('repeat'), unique = sys('only')
+  const marked = { role: 'system', content: [{ type: 'text', text: 'repeat', cache_control: {} }] }
+  const extra = { ...plain, other: true }
+  const riders = [plain, unique, plain, marked, extra, plain, marked, extra]
+  const body = [call('a'), res('a'), ...riders, call('b'), res('b'), a('done')]
+  const span = { start: 0, end: body.length - 1 }
+  const later = [...body, plain]
+  const runs = planJump(body, [span], O).runs
+  expect(runs[0]!.drop).toEqual([0, 2])
+  expect(planJump(later, [span], O).runs[0]!.drop).toEqual([0, 2, 5])
+  const replaced = replaceStored(body, runs).messages
+  expect(replaced.slice(2, -1)).toEqual([unique, marked, extra, plain, marked, extra])
+  expect(replaceStored(later, runs).messages).toEqual([...replaced, plain])
+  expect(replaceStored(body, [{ first: 'a', last: 'b', note: 'N' }]).messages.slice(1, -1)).toEqual(riders)
 })

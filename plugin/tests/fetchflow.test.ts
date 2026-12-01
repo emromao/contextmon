@@ -287,28 +287,32 @@ fetchTest('a_failed_state_move_removes_the_prune_file_and_sends_no_note', async 
   expect(f.files.has(P1)).toBe(false)
   expect(out().messages.map(strip)).toEqual(messages)
 }, { fails: ['mv'] })
-fetchTest('a_400_on_a_change_request_does_not_resend_or_turn_prune_off', async f => {
+fetchTest('a_refused_later_jump_resends_only_acknowledged_notes', async f => {
   await requestPrune(f.$, { keep: 0 })
-  answers.push(400, 200)
-  const res = await send(f, [...T1, u('p2')])
-  expect('deny' in res ? undefined : res.value.status).toBe(400)
-  expect(sent.length).toBe(1)
-  expect((await loadState(f.$)).off).toBeUndefined()
-  expect(f.toasts.length).toBe(1)
-  const again = await send(f, [...T1, u('p2')])
-  expect('deny' in again ? undefined : again.value.status).toBe(200)
-  expect(sent.length).toBe(2)
-  expect(sent[1]).not.toBe(given[1])
+  await send(f, [...T1, u('p2')])
+  const before = (await loadState(f.$)).runs
+  await requestPrune(f.$, { keep: 0 })
+  answers.push(400)
+  const messages = [...T1, ...T2, u('next')]
+  expect(await send(f, messages)).toEqual({ value: { status: 200 } })
+  expect(sent).toHaveLength(3)
+  expect(sent[1]!.init.body).toContain('p2.md')
+  expect(sent[2]!.init.body).toContain('p1.md')
+  expect(sent[2]!.init.body).not.toContain('p2.md')
+  await settle()
+  expect(JSON.parse(f.files.get(STATE)!)).toMatchObject({ runs: before, stopped: 'status 400' })
+  expect(f.events.filter(event => event !== 'prune-rerun')).toEqual(['prune', 'prune', 'prune-status', 'prune-off'])
+  expect(await requestPrune(f.$, { keep: 0 })).toBe(FETCH_TEXT.off('status 400'))
+  await send(f, messages)
+  expect(sent.at(-1)!.init.body).not.toContain('p2.md')
 })
-fetchTest('a_second_400_still_does_not_resend_or_turn_prune_off', async f => {
+fetchTest('a_413_leaves_the_new_jump_in_place', async f => {
   await requestPrune(f.$, { keep: 0 })
-  answers.push(400, 400)
-  for (let i = 0; i < 2; i++) {
-    const res = await send(f, [...T1, u('p2')])
-    expect('deny' in res ? undefined : res.value.status).toBe(400)
-    expect(sent.length).toBe(i + 1)
-  }
-  expect((await loadState(f.$)).off).toBeUndefined()
+  answers.push(413)
+  expect(await send(f, [...T1, u('p2')])).toEqual({ value: { status: 413 } })
+  expect(sent).toHaveLength(1)
+  expect((await loadState(f.$)).runs).toHaveLength(1)
+  expect((await loadState(f.$)).stopped).toBeUndefined()
 })
 fetchTest('bad_json_is_a_shape_failure_and_the_request_goes_on', async f => {
   await requestPrune(f.$, { keep: 0 })

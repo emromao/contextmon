@@ -119,13 +119,14 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - Prune events and reasons:
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic).
   - `prune-skip`: `nothing`, `marks`, `shape`, `write`, or `error`.
-  - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when pruning is disabled for the session after a rejected request succeeds unpruned.
+  - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
+  - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
   - `prune-block`: the cause listed in Guard; `tokens` is 0.
   - `prune-release`: no reason; `tokens` is 0.
   - `prune-adopt`: the number of adopted runs; `tokens` is 0.
-- Prune state: `off: 'released'` means pruning is off for this session.
+- Prune state: a stored run’s optional `drop` lists the zero-based system rider numbers omitted from its replacement. The value `off: 'released'` means pruning is off for this session.
 - Tag file name: `<session id>.<tool call id>`. Tool call IDs must be 20–128 letters, digits, `_` or `-`; other IDs are written as `-`. The content is an ISO timestamp.
 - Compaction dialog header: `Compact`.
 
