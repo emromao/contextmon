@@ -158,7 +158,11 @@ export function ridersOf(messages: readonly BodyMessage[], run: Span): BodyMessa
 }
 
 export function estimate(messages: readonly BodyMessage[], span: Span): number {
-  return Math.ceil(messages.slice(span.start, span.end).reduce((chars, m) => chars + JSON.stringify(m).length, 0) / 2.6)
+  return estimateChars(messages.slice(span.start, span.end).reduce((chars, m) => chars + JSON.stringify(m).length, 0))
+}
+
+export function estimateChars(chars: number): number {
+  return Math.ceil(chars / 2.6)
 }
 
 function hasMark(value: unknown): boolean {

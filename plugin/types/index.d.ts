@@ -3,7 +3,8 @@ export type AskState = 'idle' | 'off' | { armed: number }
 export type StoredRun = { first: string; last: string; note: string; kept?: true; drop?: number[] }
 export type Flag = { keep: number } | { inside: true }
 /** stopped: no new jump (replacements go on). off: no replacement at all. */
-export type PruneState = { runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; calls?: Record<string, number> }
+export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 'skill' | 'repeat' | 'file'; note?: string }
+export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; calls?: Record<string, number> }
 
 declare module 'claude-code' {
   interface PluginState {

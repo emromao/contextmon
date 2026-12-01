@@ -3,7 +3,10 @@ import { blocksOf, isToolMessage, type BodyMessage, type Span } from './body'
 const judged = new Set<string>()
 
 export function callHash(tool: string, input: unknown): string {
-  const text = tool + '\n' + JSON.stringify(input ?? {})
+  return hashText(tool + '\n' + JSON.stringify(input ?? {}))
+}
+
+export function hashText(text: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
   return (hash >>> 0).toString(16).padStart(8, '0')

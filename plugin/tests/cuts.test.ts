@@ -1,0 +1,80 @@
+import { expect, test } from 'claude-code/testing'
+import { applyCuts, candidates, dedupeSections } from '../hooks/cuts'
+import { a, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
+import { dropSettings, requestPrune } from '../hooks/fetchflow'
+import { configPath } from '../hooks/config'
+import { blocksOf, type BodyMessage } from '../hooks/body'
+
+const config = configPath(STATE.split('/contextmon/')[0]!)
+const reminder = '<system-reminder> old'
+const skill = 'Base directory for this skill: /skill\nrules'
+const agent = '<task-notification><summary>done</summary><result>' + 'r'.repeat(1000) + '</result></task-notification>'
+const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGk=' } }
+const restored = '<system-reminder>\nResult of calling the Read tool:\nfile contents'
+const section = '## heading\n' + 't'.repeat(200) + '\n'
+const examples = [ ['image', 'pruneImages', image], ['agent', 'pruneAgentResults', agent], ['skill', 'pruneSkills', skill], ['repeat', 'pruneRepeats', reminder], ['file', 'pruneRestoredFiles', restored] ] as const
+for (const [kind, key, value] of examples) {
+  const block = typeof value === 'string' ? { type: 'text', text: value } : value
+  test(kind + ': numbered candidates, marks and later copies', () => {
+    const messages = [0, 1].map(() => ({ role: 'user', content: [{ ...block, cache_control: {} }] }))
+    const [first, second] = candidates(messages)
+    expect([first?.kind, first?.nth, second?.nth]).toEqual([kind, 0, 1])
+    const changed = applyCuts(messages, [{ key: first!.key, kind, nth: 0, ...(kind === 'repeat' ? {} : { note: 'cut' }) }])
+    expect(changed[1]).toEqual(messages[1])
+    if (kind === 'repeat') expect(changed).toEqual(messages)
+    else expect(changed[0]?.content).toEqual([{ type: 'text', text: kind === 'agent' ? agent.replace('r'.repeat(1000), 'cut') : 'cut', cache_control: {} }])
+  })
+  fetchTest(key + ': cuts only in range, persists and replays', async f => {
+    const messages: BodyMessage[] = kind === 'file' ? [u('This session is being continued from a previous conversation'), u(restored)] : [u('before'), call('a'), ...(kind === 'image' ? [res('a'), a('done'), { role: 'user', content: [{ type: 'text', text: '[Image #1]' }, block] }] : [{ ...res('a'), content: [...blocksOf(res('a')), block] }]), a('done'), { ...u('open'), content: [{ type: 'text', text: 'open' }, block] }]
+    f.files.set(config, JSON.stringify({ pruneEnabled: true, [key]: true }))
+    if (kind !== 'file') await requestPrune(f.$, { keep: 0 })
+    await send(f, messages)
+    const cuts = JSON.parse(f.files.get(STATE)!).cuts
+    expect(cuts.map((c: { kind: string }) => c.kind)).toEqual([kind])
+    if (kind === 'image') expect(f.files.get(P1.replace('p1.md', 'i1-1.png'))).toEqual({ base64: image.source.data })
+    if (kind === 'skill' || kind === 'agent') expect(f.files.get(P1)?.includes('## b1 ' + kind)).toBe(true)
+    // Acknowledging the jump retires its temporary cache mark; compare steady replays.
+    await send(f, messages)
+    const first = JSON.stringify(out().messages)
+    await send(f, messages)
+    expect(JSON.stringify(out().messages)).toBe(first)
+    if (kind === 'repeat') expect(first.split(reminder).length).toBe(2)
+    else expect(first.includes(JSON.stringify(cuts[0].note).slice(1, -1))).toBe(true)
+    f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+    dropSettings()
+    await send(f, messages)
+    expect(JSON.stringify(out().messages)).not.toBe(first)
+  })
+}
+test('sections: exact duplicates only, within a system message', () => {
+  const block = { type: 'text', text: section }
+  const marked = { ...block, cache_control: {} }
+  expect(dedupeSections([{ role: 'system', content: [block, marked] }])[0]?.content).toEqual([block, { ...marked, text: '' }])
+  expect(dedupeSections([sys(section + section), u(section + section)])).toEqual([sys(section), u(section + section)])
+})
+fetchTest('pruneRepeatSections: a system message changes without a jump', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRepeatSections: true }))
+  await send(f, [sys(section + section), u('open')])
+  expect(out().messages[0]).toEqual(sys(section))
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  dropSettings()
+  await send(f, [sys(section + section), u('open')])
+  expect(out().messages[0]).toEqual(sys(section + section))
+})
+
+fetchTest('images in removed results go to disk without a stored cut', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneImages: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, [u('before'), call('a'), { role: 'user', content: [{ ...blocksOf(res('a'))[0]!, content: [image] }] }, a('done'), u('open')])
+  const path = P1.replace('p1.md', 'i1-1.png')
+  expect(f.files.get(path)).toEqual({ base64: image.source.data })
+  expect(f.files.get(P1)).toContain('[image: ' + path + ']')
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
+  expect(f.rows.some(row => row.event === 'prune-cut' && row.reason === 'image 1')).toBe(true)
+})
+
+test('a sole reminder stays and near misses are not candidates', () => {
+  const messages = [u(reminder)], [c] = candidates(messages)
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
+  expect(candidates([u(agent.replace('rr', 'r')), u('<system-reminder>\n[contextmon prune: saved]'), a(skill)])).toEqual([])
+})
