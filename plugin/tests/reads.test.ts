@@ -37,6 +37,13 @@ test('removed calls record input and result tokens and match reruns by tool and 
   expect(checkCalls([call('t4', 'Other', input)], removed)).toEqual(EMPTY)
 })
 
+test('removed calls with empty input do not count as reruns', () => {
+  resetReads()
+  const body = [call('t1', 'Tool', {})]
+  const removed = removedCalls(body, [{ start: 0, end: 1 }])
+  expect(checkCalls([call('t2', 'Tool', {})], removed)).toEqual(EMPTY)
+})
+
 test('only the newest assistant message with calls is judged', () => {
   resetReads()
   const input = { command: 'ls' }

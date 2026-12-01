@@ -270,7 +270,10 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
             const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
             messages = done.messages
             const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
-            if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) aheadAt = settled(messages, at)
+            if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
+              const target = settled(messages, at)
+              if (target > markAt) aheadAt = target
+            }
             if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
             jump = plan.calls
             void logEvent($, 'prune', plan.tokens, rule)

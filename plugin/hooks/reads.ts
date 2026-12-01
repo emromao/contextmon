@@ -41,6 +41,7 @@ export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<R
       if (b?.type !== 'tool_use' || typeof b.id !== 'string' || typeof b.name !== 'string' || judged.has(b.id)) continue
       judged.add(b.id)
       if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) reads.push(b.name)
+      if (typeof b.input !== 'object' || b.input === null || Object.keys(b.input).length === 0) continue
       const hash = callHash(b.name, b.input)
       if (Object.hasOwn(removed, hash)) reruns.push({ tool: b.name, tokens: removed[hash]! })
     }

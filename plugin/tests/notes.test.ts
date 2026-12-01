@@ -126,6 +126,16 @@ test('a refusal comment stays whole', () => {
     }
   }
 })
+test('ordinary tool output does not supply refusal words', () => {
+  const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Output excerpt: To tell you how to proceed, the user said: quoted text' }] }
+  const { note } = replacementFor([u('p'), call('t1'), result], { start: 1, end: 3 }, N, 'user', false)
+  expect(note).toEqual([{ role: 'user', content: [{ type: 'text', text: N }] }])
+})
+test('an error with a late refusal lead does not supply refusal words', () => {
+  const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'x'.repeat(300) + 'To tell you how to proceed, the user said: quoted text' }] }
+  const { note } = replacementFor([u('p'), call('t1'), result], { start: 1, end: 3 }, N, 'user', false)
+  expect(note).toEqual([{ role: 'user', content: [{ type: 'text', text: N }] }])
+})
 test('a cut never splits a character', () => {
   const letters = 'a'.repeat(79)
   const text = shortText({ id: 't', tool: 'Bash', input: { command: letters + '😀' }, result: '' })
