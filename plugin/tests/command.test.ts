@@ -17,7 +17,7 @@ test('parseArgs', () => {
   expect(parseArgs('prune release')).toBe('release')
 })
 test('prune questions follow the compact settings', () => {
-  expect(QUESTIONS.map(q => q.key).slice(-6)).toEqual(['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'])
+  expect(QUESTIONS.map(q => q.key).slice(-8)).toEqual(['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents', 'entryRepeats', 'entrySkills'])
 })
 test('optionsFor: the current value first, 4 labels at most', () => {
   expect(optionsFor('thresholdPct', DEFAULTS)).toEqual(['20 (now)', '30', '40'])
@@ -43,7 +43,7 @@ test('valueFrom: labels, numbers in range, nothing else', () => {
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
   const text = statusText(DEFAULTS, 33.6, '1h')
-  expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off.')).toBe(true)
+  expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off.')).toBe(true)
   expect(text.startsWith('on. Threshold 20%')).toBe(true)
   for (const part of ['20%', '34%', '10 min', '1h', 'nothing', '10 points', '20 points', '5 points']) expect(text).toContain(part)
   expect(statusText({ ...DEFAULTS, enabled: false, workflowWaitPts: 0 }, 1, '5m')).toContain('Workflow wait off')
@@ -128,16 +128,17 @@ async function openConfig($: Engine, on: On) {
 
 test('config_dialog_writes_each_answer', async ($, on) => {
   const b = await openConfig($, on)
-  for (const [i, label] of ['Off', '30', '5', 'Compact', '5', '10', 'Off', 'On', '20000', '0', 'Off', 'Off', 'On'].entries()) {
+  for (const [i, label] of ['Off', '30', '5', 'Compact', '5', '10', 'Off', 'On', '20000', '0', 'Off', 'Off', 'On', 'On', 'On'].entries()) {
     expect(b.open[i]?.header).toBe('contextmon')
     b.open[i]!.answer(label)
     await b.settle()
   }
-  expect(b.open.length).toBe(13)
-  expect(b.writes.length).toBe(13)
-  expect(JSON.parse(b.writes[12]!)).toEqual({
+  expect(b.open.length).toBe(15)
+  expect(b.writes.length).toBe(15)
+  expect(JSON.parse(b.writes[14]!)).toEqual({
     enabled: false, thresholdPct: 30, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 0,
     pruneEnabled: true, pruneThresholdTokens: 20000, pruneKeepTurns: 0, pruneIdle: false, pruneInsideTurn: false, pruneSubagents: true,
+    entryRepeats: true, entrySkills: true,
   })
   // The engine draws the plugin's name before a log line: the line carries none of its own.
   expect(b.logs.length).toBe(1)

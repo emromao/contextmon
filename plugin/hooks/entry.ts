@@ -1,0 +1,78 @@
+// The entry rules: rows the engine injects, before they are stored. Repeats of the output style reminder are
+// dropped, and after a compaction the skills block keeps only each skill's name and path.
+import type { EngineInterface, On } from 'claude-code'
+
+import { readConfig } from './config'
+import { estimateChars } from './body'
+import { logError, logEvent } from './events'
+
+export const NOTE = '[contextmon: the text of this skill left the context at the compaction. If its rules still apply to the work, load it again with the Skill tool and its name: that is a reload, not a new run.]'
+const SEP = '\n\n---\n\n'
+// The first section starts the rest; each later one follows a separator.
+const SECTION = /(?:^|\n\n---\n\n)### Skill: ([^\n]*)\nPath: ([^\n]*)/g
+
+/** The skills block with each section cut to its name, path and NOTE; the text itself when that saves nothing. */
+export function skillStubs(text: string): string {
+  const found = [...text.matchAll(SECTION)]
+  if (found.length === 0) return text
+  // The header keeps its separator; a block that starts with a section has none.
+  const head = text.slice(0, found[0]!.index) + (found[0]![0].startsWith('### ') ? '' : SEP)
+  const out = head + found.map(([, name, path]) => `### Skill: ${name}\nPath: ${path}\n\n${NOTE}`).join(SEP)
+  return out.length < text.length ? out : text
+}
+
+// Copies seen per session, loop and text: `<session>\0<agentId or main>\0<text>`. Memory only.
+const counts = new Map<string, number>()
+// Sessions this process resumed, until their first main turn ends: the engine asks the stored rows again.
+const resumed = new Set<string>()
+
+/** Undefined: pass; null: drop; a string: the new text. */
+async function decide($: EngineInterface, e: { type: string; text: string; origin: { kind: string }; agentId?: string }): Promise<string | null | undefined> {
+  if (e.origin.kind !== 'engine' || (e.type !== 'output_style' && e.type !== 'invoked_skills')) return undefined
+  const cfg = await readConfig($)
+  if (e.type === 'invoked_skills') {
+    if (!cfg.entrySkills) return undefined
+    const text = skillStubs(e.text)
+    if (text === e.text) return undefined
+    const chars = e.text.length - text.length
+    await logEvent($, 'entry-cut', estimateChars(chars), `skills ${chars}`)
+    return text
+  }
+  if (!cfg.entryRepeats) return undefined
+  const id = await $.session.id()
+  if (resumed.has(id)) return undefined
+  // Read and count with no await between: the engine asks for several rows at overlapping times.
+  const key = `${id}\0${e.agentId ?? 'main'}\0${e.text}`
+  const seen = counts.get(key) ?? 0
+  counts.set(key, seen + 1)
+  if (seen % 10 === 0) return undefined
+  await logEvent($, 'entry-cut', estimateChars(e.text.length), `style ${e.text.length}`)
+  return null
+}
+
+export function registerEntry(on: On): void {
+  on('prompt.attachment', async ($, e, next) => {
+    const d = await decide($, e as never).catch((err: unknown) => void logError($, `contextmon: the entry rules: ${err}`))
+    if (d === null) return { text: null }
+    return next(d === undefined ? e : { ...e, text: d })
+  })
+  on('classic.SessionStart', async (_$, e, next) => {
+    if (e.source === 'resume') resumed.add(e.session_id)
+    return next(e)
+  })
+  on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId === undefined) await $.session.id().then(id => void resumed.delete(id), (err: unknown) => logError($, `contextmon: the entry rules' turn end: ${err}`))
+    return r
+  })
+  on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {
+    const done = await next(e)
+    if (done.messages !== undefined) {
+      await $.session.id().then(
+        id => { for (const key of counts.keys()) if (key.startsWith(id + '\0')) counts.delete(key) },
+        (err: unknown) => logError($, `contextmon: the entry rules' compaction: ${err}`),
+      )
+    }
+    return done
+  })
+}

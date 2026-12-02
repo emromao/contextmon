@@ -46,6 +46,8 @@ Built on Claude Code 2.1.332.
 | `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
 | `pruneRestoredFiles` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
 | `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
+| `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
+| `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
 
 ## Prune
 
@@ -114,6 +116,12 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
+## Entry rules
+
+The entry rules change a row the engine adds before it is stored, so the row stays changed in later requests. They apply to subagent rows too and log an `entry-cut` event per change.
+- `entryRepeats` counts the copies of each output style reminder text per session and subagent, in memory. A compaction starts the count again. In a process that resumed a session, every row passes until the first turn ends, so the stored rows the engine asks again keep their answer. Limit: with 9 of 10 copies gone, the output style can drift.
+- `entrySkills` replaces each skill's text with a note to load it again. Limit: the model gets a skill's rules back only with a Skill call.
+
 ## Files
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
@@ -127,7 +135,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`.
+- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`, `entryRepeats`, `entrySkills`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - Prune events and reasons:

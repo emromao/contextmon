@@ -1,0 +1,111 @@
+// The entry rules: the output style reminder's repeats and the skills block after a compaction.
+import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import type { Config } from '../hooks/config'
+import { NOTE, skillStubs } from '../hooks/entry'
+import { engine, turnEnd } from './engine'
+
+const STYLE = 'Plain Mill output style is active. Keep it short.'
+const style = (text = STYLE, agentId?: string) => ({ type: 'output_style', text, origin: { kind: 'engine' as const }, ...(agentId === undefined ? {} : { agentId }) }) as never
+const skills = (text: string) => ({ type: 'invoked_skills', text, origin: { kind: 'engine' as const } }) as never
+const HEADER = 'The following skills were invoked EARLIER in this session. Follow them.'
+const SEP = '\n\n---\n\n'
+const stub = (name: string, path: string) => `### Skill: ${name}\nPath: ${path}\n\n${NOTE}`
+const THREE = [
+  HEADER,
+  '### Skill: alpha-tool\nPath: /p/alpha/SKILL.md\n\nAlpha body.\n\n---\n\nStill alpha.\n\n### Skill: fake-one\nno path here',
+  '### Skill: beta-tool\nPath: /p/beta/SKILL.md\n\n' + 'Beta body. '.repeat(100),
+  '### Skill: gamma-tool\nPath: /p/gamma/SKILL.md\n\nGamma body.',
+].join(SEP)
+
+/** The engine beneath plus a bottom prompt.attachment hook that hands the text back. */
+function setup(on: On, config: Partial<Config> = {}) {
+  const b = engine(on, { config })
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  on('classic.SessionStart', (_, e) => e as never)
+  on('clock.now', () => ({ value: 0 }) as never)
+  return b
+}
+
+async function ask($: { prompt: { attachment: (e: never) => Promise<{ text: string | null }> } }, e: never, times: number) {
+  const out: (string | null)[] = []
+  for (let i = 0; i < times; i++) out.push((await $.prompt.attachment(e)).text)
+  return out
+}
+
+test('entry: at the defaults every row passes', async ($, on) => {
+  const b = setup(on)
+  expect(await ask($, style(), 12)).toEqual(Array(12).fill(STYLE))
+  expect((await $.prompt.attachment(skills(THREE))).text).toBe(THREE)
+  expect(b.events).toEqual([])
+})
+
+test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async ($, on) => {
+  const b = setup(on, { entryRepeats: true })
+  const out = await ask($, style(), 12)
+  expect(out.map((t, i) => (t === null ? i + 1 : 0)).filter(Boolean)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 12])
+  expect(out[0]).toBe(STYLE)
+  expect(out[10]).toBe(STYLE)
+  expect(b.events.filter(n => n === 'entry-cut').length).toBe(10)
+})
+
+test('entryRepeats: overlapping asks still pass only 1 copy', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  const out = await Promise.all(Array.from({ length: 10 }, () => $.prompt.attachment(style())))
+  expect(out.filter(r => r.text !== null).length).toBe(1)
+})
+
+test('entryRepeats: a new text, another type or a subagent count apart', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  await ask($, style(), 2)
+  expect((await $.prompt.attachment(style('Other Mill output style is active.'))).text).toBe('Other Mill output style is active.')
+  expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBe(STYLE)
+  expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBeNull()
+  const other = { type: 'todo_reminder', text: STYLE, origin: { kind: 'engine' } } as never
+  expect(await ask($, other, 3)).toEqual([STYLE, STYLE, STYLE])
+  const hook = { type: 'output_style', text: STYLE, origin: { kind: 'hook', event: 'SessionStart' } } as never
+  expect(await ask($, hook, 3)).toEqual([STYLE, STYLE, STYLE])
+})
+
+test('entryRepeats: a compaction resets the counters', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  await ask($, style(), 3)
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
+  expect(await ask($, style(), 2)).toEqual([STYLE, null])
+})
+
+test('entryRepeats: a resumed session passes every row until its first turn ends', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  await $.classic.SessionStart({ source: 'resume', session_id: 'ca-1' })
+  expect(await ask($, style(), 4)).toEqual([STYLE, STYLE, STYLE, STYLE])
+  await $.turn.complete(turnEnd())
+  expect(await ask($, style(), 2)).toEqual([STYLE, null])
+})
+
+test('entrySkills: 3 sections become stubs, the header stays, bodies go', async ($, on) => {
+  const b = setup(on, { entrySkills: true })
+  const want = [HEADER, stub('alpha-tool', '/p/alpha/SKILL.md'), stub('beta-tool', '/p/beta/SKILL.md'), stub('gamma-tool', '/p/gamma/SKILL.md')].join(SEP)
+  expect(skillStubs(THREE)).toBe(want)
+  expect((await $.prompt.attachment(skills(THREE))).text).toBe(want)
+  expect(b.events).toEqual(['entry-cut'])
+})
+
+test('skillStubs: the trailing note goes, 0 sections or no gain keep the text', () => {
+  const noted = THREE + SEP + 'Some skill text was left out to save space.'
+  expect(skillStubs(noted)).toBe(skillStubs(THREE))
+  expect(skillStubs(HEADER)).toBe(HEADER)
+  const tiny = HEADER + SEP + '### Skill: t\nPath: /t\n\nx'
+  expect(skillStubs(tiny)).toBe(tiny)
+})
+
+test('entry: a failing dependency passes the row', async ($, on) => {
+  // The settings say on, and the session id throws.
+  on('env.get', () => ({ value: '/h' }) as never)
+  on('fs.exists', () => ({ value: true }))
+  on('fs.read', () => ({ value: JSON.stringify({ entryRepeats: true }) }) as never)
+  on('session.id', () => { throw new Error('no id') })
+  on('ui.log', () => ({ value: undefined }) as never)
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  expect(await ask($, style(), 3)).toEqual([STYLE, STYLE, STYLE])
+})
