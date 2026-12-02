@@ -8,16 +8,16 @@ import { logError, logEvent } from './events'
 
 export const NOTE = '[contextmon: the text of this skill left the context at the compaction. If its rules still apply to the work, load it again with the Skill tool and its name: that is a reload, not a new run.]'
 const SEP = '\n\n---\n\n'
-// The first section starts the rest; each later one follows a separator.
-const SECTION = /(?:^|\n\n---\n\n)### Skill: ([^\n]*)\nPath: ([^\n]*)/g
+// The first section follows the header's blank line (or a separator, or starts the text); each later one follows a separator.
+const SECTION = /(^|\n\n---\n\n|\n\n)### Skill: ([^\n]*)\nPath: ([^\n]*)/g
 
 /** The skills block with each section cut to its name, path and NOTE; the text itself when that saves nothing. */
 export function skillStubs(text: string): string {
-  const found = [...text.matchAll(SECTION)]
+  // A later blank-line match is a lookalike inside a skill's text.
+  const found = [...text.matchAll(SECTION)].filter((m, i) => i === 0 || m[1] === SEP)
   if (found.length === 0) return text
-  // The header keeps its separator; a block that starts with a section has none.
-  const head = text.slice(0, found[0]!.index) + (found[0]![0].startsWith('### ') ? '' : SEP)
-  const out = head + found.map(([, name, path]) => `### Skill: ${name}\nPath: ${path}\n\n${NOTE}`).join(SEP)
+  const head = text.slice(0, found[0]!.index) + found[0]![1]
+  const out = head + found.map(([, , name, path]) => `### Skill: ${name}\nPath: ${path}\n\n${NOTE}`).join(SEP)
   return out.length < text.length ? out : text
 }
 

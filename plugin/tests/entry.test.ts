@@ -99,6 +99,14 @@ test('skillStubs: the trailing note goes, 0 sections or no gain keep the text', 
   expect(skillStubs(tiny)).toBe(tiny)
 })
 
+test('skillStubs: the engine joins its header and the first section with a blank line', () => {
+  const lead = HEADER + '\n\nIMPORTANT: do not run them again.\n\n'
+  const one = lead + '### Skill: alpha-tool\nPath: /p/alpha/SKILL.md\n\n' + 'Alpha body. '.repeat(100) + '\n\n### Skill: inner\nPath: /p/inner\n\nquoted in the body'
+  expect(skillStubs(one)).toBe(lead + stub('alpha-tool', '/p/alpha/SKILL.md'))
+  const two = one + SEP + '### Skill: beta-tool\nPath: /p/beta/SKILL.md\n\nBeta body.'
+  expect(skillStubs(two)).toBe(lead + [stub('alpha-tool', '/p/alpha/SKILL.md'), stub('beta-tool', '/p/beta/SKILL.md')].join(SEP))
+})
+
 test('entry: a failing dependency passes the row', async ($, on) => {
   // The settings say on, and the session id throws.
   on('env.get', () => ({ value: '/h' }) as never)
