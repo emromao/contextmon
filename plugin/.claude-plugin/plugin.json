@@ -1,6 +1,6 @@
 {
   "name": "contextmon",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Asks to compact at a task boundary, past a context threshold",
   "types": "./types/index.d.ts"
 }
