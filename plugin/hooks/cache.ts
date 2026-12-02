@@ -1,8 +1,8 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
-import { logEvent } from './events'
-import type { Ttl } from './rules'
+import { logError, logEvent } from './events'
+import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
 const SCRIPT = 'f=$(ls -t -- "$1"/projects/*/"$2".jsonl 2>/dev/null | head -n 1); [ -n "$f" ] || exit 0; tail -c 8388608 -- "$f" | grep \'"isSidechain":false\' | grep -o \'"cache_creation":{[^}]*}\' | grep \'_input_tokens":[1-9]\' | tail -n 5'
@@ -61,15 +61,54 @@ export function mainStep(): { inFlight: number; messageCount?: number } {
   return { inFlight: steps.size, ...[...steps].at(-1) }
 }
 
+type Streams = Map<string, { prefix: number; atMs: number; misses: number }>
+
+/** Counts the cache misses in a row of 1 stream (the main loop or 1 subagent) and reports the 3rd; never rejects. `at` is the start of the request. */
+async function alarm(streams: Streams, $: EngineInterface, agentId: string | undefined, at: Promise<number>, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null): Promise<void> {
+  try {
+    if (!usage) return
+    const key = agentId ?? 'main'
+    const now = await at
+    const read = usage.cache_read_input_tokens ?? 0
+    const write = usage.cache_creation_input_tokens ?? 0
+    // Only the main loop past 5 minutes needs the transcript read for its lifetime.
+    const seen = streams.get(key)
+    const ttlMs = agentId === undefined && seen && now - seen.atMs > TTL_MS['5m'] && await sessionTtl($, await $.session.id()) === '1h' ? TTL_MS['1h'] : TTL_MS['5m']
+    // No await from here to the set: steps that overlap must not lose a count, and a failed report must not repeat.
+    const prev = streams.get(key)
+    if (!prev && streams.size >= 200) streams.delete(streams.keys().next().value!)
+    // A request after the cache lifetime explains its own low read: it neither counts nor clears.
+    const live = prev !== undefined && now - prev.atMs <= ttlMs
+    // Under 20,000 tokens a miss costs too little to report.
+    const misses = !prev ? 0 : !live ? prev.misses : prev.prefix >= 20000 && read < prev.prefix / 2 ? prev.misses + 1 : 0
+    streams.set(key, { prefix: read + write, atMs: now, misses })
+    if (prev && live && misses === 3) {
+      const name = agentId === undefined ? 'main' : 'subagent ' + agentId.slice(0, 8)
+      await logEvent($, 'cache-alarm', write, `${name}: 3 misses, read ${read} of ${prev.prefix}`)
+      await $.ui.toast(`contextmon: ${name} missed the prompt cache on 3 requests in a row. Each request now writes about ${Math.round(write / 1000)}k tokens again.`)
+    }
+  } catch (error) {
+    try { await logError($, String(error)) } catch { /* Debug output must not break the step. */ }
+  }
+}
+
 export function registerCache(on: On): void {
+  const streams: Streams = new Map()
   on('turn.step', async function* ($, step, next) {
+    // A failed clock gives NaN: the alarm then never counts the step.
+    const at = $.clock.now().catch(() => NaN)
+    if (step.agentId !== undefined) {
+      const result = yield* next(step)
+      await alarm(streams, $, step.agentId, at, result.usage)
+      return result
+    }
     // The cache lifetime counts from the main loop's last model request.
-    if (step.agentId !== undefined) return yield* next(step)
     const leave = enterMainStep(step.messageCount)
     try {
-      void $.clock.now().then(t => void (last = t), () => undefined)
+      void at.then(t => { if (Number.isFinite(t)) last = t })
       const result = yield* next(step)
       if (leave() && result.usage) void logCache($, result.usage)
+      await alarm(streams, $, undefined, at, result.usage)
       return result
     } finally {
       leave()
