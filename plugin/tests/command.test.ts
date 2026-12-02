@@ -1,9 +1,10 @@
 import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
-import { HELP_TEXT, NO_REQUEST_TEXT, QUESTIONS, optionsFor, parseArgs, pruneAnswer, registerCommand, sessionText, statusText, valueFrom } from '../hooks/command'
+import { HELP_TEXT, NO_REQUEST_TEXT, parseArgs, pruneAnswer, registerCommand, sessionText, statusText } from '../hooks/command'
 import { DEFAULTS } from '../hooks/config'
 import { FETCH_TEXT, resetFetch, rewrite } from '../hooks/fetchflow'
+import { save } from '../hooks/panel'
 import { dropMemory, pruneDir } from '../hooks/prunestate'
 import { engine } from './engine'
 import { fake, settle } from './fake'
@@ -13,33 +14,8 @@ const run = ($: Engine, args = '') => $.command.run({ command: 'contextmon', arg
 
 test('parseArgs', () => {
   expect([' ', 'on', ' OFF ', 'config', 'x', 'on off', ' Prune ', 'prune 3', 'prune INSIDE', 'prune 11', 'prune x', 'prune 1 2'].map(parseArgs))
-    .toEqual(['status', 'on', 'off', 'config', 'help', 'help', { prune: { keep: 0 } }, { prune: { keep: 3 } }, { prune: { inside: true } }, 'help', 'help', 'help'])
+    .toEqual(['panel', 'on', 'off', 'help', 'help', 'help', { prune: { keep: 0 } }, { prune: { keep: 3 } }, { prune: { inside: true } }, 'help', 'help', 'help'])
   expect(parseArgs('prune release')).toBe('release')
-})
-test('prune questions follow the compact settings', () => {
-  expect(QUESTIONS.map(q => q.key).slice(-6)).toEqual(['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'])
-})
-test('optionsFor: the current value first, 4 labels at most', () => {
-  expect(optionsFor('thresholdPct', DEFAULTS)).toEqual(['20 (now)', '30', '40'])
-  expect(optionsFor('thresholdPct', { ...DEFAULTS, thresholdPct: 25 })).toEqual(['25 (now)', '20', '30', '40'])
-  expect(optionsFor('pruneThresholdTokens', { ...DEFAULTS, pruneThresholdTokens: 15000 })).toEqual(['15000 (now)', '5000', '10000', '20000'])
-  expect(optionsFor('pruneKeepTurns', DEFAULTS)).toEqual(['1 (now)', '0', '2'])
-  expect(optionsFor('pruneEnabled', DEFAULTS)).toEqual(['Off (now)', 'On'])
-  expect(optionsFor('enabled', DEFAULTS)).toEqual(['On (now)', 'Off'])
-  expect(optionsFor('workflowWaitPts', DEFAULTS)).toEqual(['5 (now)', 'Off', '10'])
-  expect(optionsFor('onTimeout', DEFAULTS)).toEqual(['Nothing (now)', 'Compact'])
-})
-test('valueFrom: labels, numbers in range, nothing else', () => {
-  expect(valueFrom('enabled', 'Off')).toBe(false)
-  expect(valueFrom('enabled', 'On (now)')).toBe(true)
-  expect(valueFrom('onTimeout', 'Compact')).toBe('compact')
-  expect(valueFrom('workflowWaitPts', 'Off')).toBe(0)
-  expect(valueFrom('workflowWaitPts', '7')).toBeUndefined()
-  expect(valueFrom('pruneThresholdTokens', '20000')).toBe(20000)
-  expect(valueFrom('pruneKeepTurns', '0')).toBe(0)
-  expect(valueFrom('thresholdPct', '30')).toBe(30)
-  expect(valueFrom('answerTimeoutMin', '0')).toBe(0)
-  for (const bad of ['abc', '-5', '1e9', '20.5', '0', '']) expect(valueFrom('thresholdPct', bad)).toBeUndefined()
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
   const text = statusText(DEFAULTS, 33.6, '1h')
@@ -117,56 +93,7 @@ test('status_reads_live_context_config_and_cache', async ($, on) => {
   expect(await run($)).toEqual({ text: statusText({ ...DEFAULTS, enabled: false }, 33.6, '1h') + sessionText(noRequests, emptyState) })
 })
 
-async function openConfig($: Engine, on: On) {
-  const clock = mock.clock(on)
-  const b = engine(on)
-  await bind($)
-  expect(await run($, 'config')).toEqual({ text: 'the config dialog opens.' })
-  await clock.settle()
-  return { ...b, settle: clock.settle }
-}
-
-test('config_dialog_writes_each_answer', async ($, on) => {
-  const b = await openConfig($, on)
-  for (const [i, label] of ['Off', '30', '5', 'Compact', '5', '10', 'Off', 'On', '20000', '0', 'Off', 'Off', 'On'].entries()) {
-    expect(b.open[i]?.header).toBe('contextmon')
-    b.open[i]!.answer(label)
-    await b.settle()
-  }
-  expect(b.open.length).toBe(13)
-  expect(b.writes.length).toBe(13)
-  expect(JSON.parse(b.writes[12]!)).toEqual({
-    enabled: false, thresholdPct: 30, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 0,
-    pruneEnabled: true, pruneThresholdTokens: 20000, pruneKeepTurns: 0, pruneIdle: false, pruneInsideTurn: false, pruneSubagents: true,
-  })
-  // The engine draws the plugin's name before a log line: the line carries none of its own.
-  expect(b.logs.length).toBe(1)
-  expect(b.logs[0]!.startsWith('off. Threshold 30%')).toBe(true)
-})
-test('config_dialog_esc_keeps_earlier_answers', async ($, on) => {
-  const b = await openConfig($, on)
-  b.open[0]!.answer('Off')
-  await b.settle()
-  b.open[1]!.answer('30')
-  await b.settle()
-  b.open[2]!.fail()
-  await b.settle()
-  expect(b.open.length).toBe(3)
-  expect(b.writes.map(text => JSON.parse(text))).toEqual([{ enabled: false }, { enabled: false, thresholdPct: 30 }])
-})
-test('config_dialog_bad_other_keeps_the_value', async ($, on) => {
-  const b = await openConfig($, on)
-  b.open[0]!.answer('Off')
-  await b.settle()
-  b.open[1]!.other('abc')
-  await b.settle()
-  expect(b.toasts).toEqual(['contextmon: thresholdPct stays 20: "abc" is not valid.'])
-  expect(b.writes.map(text => JSON.parse(text))).toEqual([{ enabled: false }])
-  expect(b.open.length).toBe(3)
-  b.open[2]!.fail()
-  await b.settle()
-})
-test('off and a config answer make the next rewrite reread settings', async () => {
+test('off and a pane change make the next rewrite reread settings', async () => {
   resetFetch()
   dropMemory()
   let reads = 0
@@ -184,12 +111,6 @@ test('off and a config answer make the next rewrite reread settings', async () =
     if (event === 'command.run') command = hook
   }) as On)
   f.$.clock.after = (_, fn) => { void Promise.resolve().then(fn); return { cancel: () => {} } }
-  const answers = ['On']
-  f.$.ui.ask = async () => {
-    const answer = answers.shift()
-    if (answer === undefined) throw new Error('dialog closed')
-    return answer
-  }
   f.$.session.usage = async () => ({ context: { window: 100 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
   const request = () => rewrite(f.$, '{}')
   const expectReread = async () => {
@@ -202,8 +123,7 @@ test('off and a config answer make the next rewrite reread settings', async () =
   await expectReread()
   expect(await command(f.$, { args: 'off' })).toEqual({ text: 'off.' })
   await expectReread()
-  expect(await command(f.$, { args: 'config' })).toEqual({ text: 'the config dialog opens.' })
-  await settle()
+  await save(f.$, 'thresholdPct', 30)
   await expectReread()
 })
 
@@ -215,6 +135,8 @@ test('the status answer reads the stored runs and the request counts', async () 
     runs: [{ first: 't1', last: 't2', note: 'N1' }], fails: 0,
   }))
   f.$.session.usage = async () => ({ context: { window: 100 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
+  // Where no surface draws the pane, the command answers with the status text.
+  f.$.ui.open = async () => ({ isPlaced: false, reason: 'no surface in a test' })
   let command!: ($: EngineInterface, e: { args: string }) => Promise<{ text: string }>
   registerCommand(((event: string, _: unknown, hook: typeof command) => {
     if (event === 'command.run') command = hook
