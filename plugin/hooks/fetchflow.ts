@@ -171,18 +171,24 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
 }
 
 // shortcut: the runs of subagent bodies stay in memory, so a pruned subagent that outlives the process sends 1 full request; store them when that costs.
-let sub: { session: string; runs: StoredRun[]; off?: true } | undefined
+let sub: { session: string; runs: StoredRun[]; calls: Map<string, Record<string, number>>; off?: true } | undefined
 /** A run names its own tool call ids, so 1 list serves every subagent of the session; past the cap the subagent of the oldest run sends its full body. */
 const SUB_RUNS_MAX = 400
 
 function stopSub($: EngineInterface, id: string, reason: string): void {
-  sub = { session: id, runs: [], off: true }
+  sub = { session: id, runs: [], calls: new Map(), off: true }
   void logEvent($, 'prune-off', 0, 'sub ' + reason)
   $.ui.toast(`contextmon: subagent requests stay whole from now on in this session: ${reason}.`)
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: { runs: StoredRun[] }, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
+  if (agent !== undefined) {
+    const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {})
+    for (const tool of reads) void logEvent($, 'prune-read', 0, tool, agent)
+    for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
+    if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
+  }
   const stored = replaceStored(body.messages, [...state.runs, ...pool.runs])
   let messages = stored.messages
   const notes = new Set<number>()
@@ -211,6 +217,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
       pool.runs.push(...plan.runs)
       if (pool.runs.length > SUB_RUNS_MAX) pool.runs.splice(0, pool.runs.length - SUB_RUNS_MAX)
+      if (agent !== undefined) {
+        if (!pool.calls.has(agent) && pool.calls.size >= 50) pool.calls.delete(pool.calls.keys().next().value!)
+        pool.calls.set(agent, { ...pool.calls.get(agent), ...removedCalls(messages, picked.runs) })
+      }
       messages = done.messages
       const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
       if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
@@ -294,7 +304,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
     const kind = bodyKind(body)
     if (kind === 'main') counts.main++
     if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
-      const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (sub = { session: id, runs: [] })
+      const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (sub = { session: id, runs: [], calls: new Map() })
       if (!pool.off) {
         const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
         if (done !== 'off') return done
