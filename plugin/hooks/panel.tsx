@@ -4,11 +4,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView } from '../types'
-import { sessionTtl } from './cache'
 import { type Config, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings } from './fetchflow'
-import { loadState } from './prunestate'
 import { readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
@@ -21,6 +19,8 @@ const OFF_BG = '#b3261e'
 const HEADING_BG = '#3a3a3a'
 const HEADING_FG = '#ffffff'
 const CHANGED_FG = 'yellow'
+// The title row of a saving table: bold cyan, so each table starts apart from its rows.
+const TABLE_HEAD_FG = 'cyan'
 // A changed setting: a mark before its name. The name column and the control column, so every control and reset start in one column.
 const NAME_WIDTH = 22
 const CONTROL_WIDTH = 14
@@ -65,11 +65,8 @@ const message = (err: unknown): string => err instanceof Error ? err.message : S
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
 export async function refresh($: EngineInterface, keepOpen = true): Promise<void> {
-  const id = await $.session.id()
-  const [cfg, { context }, ttl, state, saved] = await Promise.all([readConfig($), $.session.usage(), sessionTtl($, id), loadState($), readSaved($)])
-  const pct = context.percent ?? (context.window > 0 ? (100 * (context.tokens ?? 0)) / context.window : 0)
-  const off = state.off ?? state.stopped
-  const next: PanelView = { cfg, pct: Math.round(pct), ttl, runs: state.runs.length, ...(saved === undefined ? {} : { saved }), ...(off === undefined ? {} : { off }) }
+  const [cfg, saved] = await Promise.all([readConfig($), readSaved($)])
+  const next: PanelView = { cfg, ...(saved === undefined ? {} : { saved }) }
   await update($, view, prev => keepOpen && prev?.open !== undefined ? { ...next, open: prev.open } : next)
 }
 
@@ -211,9 +208,14 @@ export function registerPanel(on: On): void {
     )
     return (
       <Box flexDirection="column">
-        <Text>Context {v.pct}% · cache {v.ttl} · {v.runs} runs replaced{v.off === undefined ? '' : ` · prune off: ${v.off}`}</Text>
+        <Box width="100%" backgroundColor={HEADING_BG}>
+          <Text bold color={HEADING_FG}>Metrics</Text>
+        </Box>
         <Box flexDirection="column" marginY={1}>
-          {savedTable(v.saved).map((line, i) => <Text key={`saved-${i}`} bold={i === 0}>{line}</Text>)}
+          {savedTable(v.saved).map((line, i, all) => {
+            const head = i === 0 || all[i - 1] === ' '
+            return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
+          })}
         </Box>
         <Box flexDirection="row" gap={1}>
           <Box flexGrow={1} />
