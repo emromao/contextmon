@@ -5,7 +5,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView } from '../types'
 import { sessionTtl } from './cache'
-import { type Config, CUT_KEYS, checked, RANGES, readConfig, writeKey } from './config'
+import { type Config, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, requestPrune, requestRelease } from './fetchflow'
 import { loadState } from './prunestate'
@@ -20,7 +20,8 @@ const OFF_BG = '#b3261e'
 // A group header bar: lighter than the pane, so each group starts at a glance.
 const HEADING_BG = '#3a3a3a'
 const HEADING_FG = '#ffffff'
-// The name column and the control column, so every control and every recommendation starts in one column.
+const CHANGED_FG = 'yellow'
+// A changed setting: a mark before its name. The name column and the control column, so every control and reset start in one column.
 const NAME_WIDTH = 22
 const CONTROL_WIDTH = 14
 // A pick shows its value cut or padded to this, then the ▾: "[ 10000   ▾ ]" fits CONTROL_WIDTH.
@@ -44,31 +45,6 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
   onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
   workflowWaitPts: [{ value: '0', label: 'off' }, { value: '5', label: '5' }, { value: '10', label: '10' }],
-}
-
-/** The recommended value of each setting and its reason, shown dim at the right of its row. */
-export const ADVICE: Record<keyof Config, string> = {
-  enabled: 'on · asks to compact at a task end',
-  thresholdPct: '20 · the default',
-  answerTimeoutMin: '10 · the default',
-  onTimeout: 'nothing · you decide each compact',
-  remindEveryPts: '10 · the default',
-  urgencyStepPts: '20 · the default',
-  workflowWaitPts: '5 · the default',
-  pruneEnabled: 'on · frees context; the cuts need it',
-  pruneThresholdTokens: '10000 · the default',
-  pruneKeepTurns: '1 · the last turn stays whole',
-  pruneIdle: 'on · the default',
-  pruneInsideTurn: 'on · the default',
-  pruneSubagents: 'off · a new process resends it whole',
-  pruneImages: 'on · the image stays as a file',
-  pruneAgentResults: 'on · the result stays in the prune file',
-  pruneSkills: 'on · the body stays in the prune file',
-  pruneRepeats: 'off · measured on 1 short reminder only',
-  pruneRestoredFiles: 'on · the path stays, a Read gets it back',
-  pruneRepeatSections: 'off · no repeat found in 12 sessions',
-  entryRepeats: 'off · not measured yet',
-  entrySkills: 'off · not measured yet',
 }
 
 /** The buttons of a whole-number key: its presets and the current value, ascending. */
@@ -186,6 +162,15 @@ export function registerPanel(on: On): void {
       // A value set in the file outside the list still shows as the current pick.
       return listed.some(c => c.value === String(value)) ? listed : [...listed, { value: String(value), label: String(value) }]
     }
+    const labelOf = (key: keyof Config, value: unknown): string =>
+      typeof value === 'boolean' ? (value ? 'On' : 'Off') : CHOICES[key]?.find(c => c.value === String(value))?.label ?? String(value)
+    const changed = (key: keyof Config) => v.cfg[key] !== DEFAULTS[key]
+    // A changed setting gets 1 press back to its default, the default named on the button.
+    const reset = (key: keyof Config) => changed(key) ? (
+      <Button key={`reset-${key}`} label={`↺ ${labelOf(key, DEFAULTS[key])}`} onPress={() => fire(save($, key, DEFAULTS[key]))}>
+        {cell(`↺ ${labelOf(key, DEFAULTS[key])}`, CONTROL_BG)}
+      </Button>
+    ) : null
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
       if (typeof value === 'boolean') {
@@ -197,26 +182,27 @@ export function registerPanel(on: On): void {
           </Button>
         )
       }
-      return pickButton(key, choicesOf(key).find(c => c.value === String(value))?.label ?? String(value))
+      return pickButton(key, labelOf(key, value))
     }
-    // The open list: 1 row per option under its row, ● on the current one; a whole-number key adds its "other" field.
+    // The open list: 1 row per option under its row, ● on the current one, the default named; a whole-number key adds its "other" field.
     const optionRows = (key: keyof Config) => {
       if (v.open !== key) return []
       const current = String(v.cfg[key])
       const toValue = (picked: string): unknown => key === 'onTimeout' ? picked : Number(picked)
       const rows = choicesOf(key).map(o => (
-        <Box flexDirection="row" marginLeft={NAME_WIDTH + 1}>
+        <Box flexDirection="row" gap={1} marginLeft={NAME_WIDTH + 3}>
           <Button key={`pick-${key}:${o.value}`} label={`${o.value === current ? '●' : ' '} ${o.label}`}
             onPress={() => fire(toggleList($, key).then(() => save($, key, toValue(o.value))))}>
             {cell(`${o.value === current ? '●' : ' '} ${o.label.padEnd(VALUE_WIDTH)}`, o.value === current ? ON_BG : CONTROL_BG)}
           </Button>
+          {o.value === String(DEFAULTS[key]) ? <Text dimColor>default</Text> : null}
         </Box>
       ))
       if (!(key in RANGES)) return rows
       const range = key as keyof typeof RANGES
       const [min, max] = RANGES[range]
       return [...rows, (
-        <Box flexDirection="row" marginLeft={NAME_WIDTH + 1}>
+        <Box flexDirection="row" marginLeft={NAME_WIDTH + 3}>
           <Input key={key + '-other'} placeholder={`other, ${min}-${max}`} submitLabel="save" onSubmit={text => {
             const typed = typedValue(range, text)
             if (typed === undefined) $.ui.toast(`contextmon: ${key} stays ${current}: "${text}" is no whole number in ${min}-${max}.`)
@@ -253,9 +239,10 @@ export function registerPanel(on: On): void {
             {group.keys.map(key => (
               <Box flexDirection="column">
                 <Box flexDirection="row" gap={1}>
+                  <Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text>
                   <Text>{key.padEnd(NAME_WIDTH)}</Text>
                   <Box width={CONTROL_WIDTH}>{control(key)}</Box>
-                  <Text dimColor>{ADVICE[key]}</Text>
+                  {reset(key)}
                 </Box>
                 {optionRows(key)}
               </Box>

@@ -1,7 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { DEFAULTS } from '../hooks/config'
-import { ADVICE, GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
+import { DEFAULTS, parseConfig } from '../hooks/config'
+import { GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
 
@@ -12,9 +12,8 @@ test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('thresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
   expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
-test('every setting has a control and a recommendation in the pane', () => {
+test('every setting has a control in the pane', () => {
   expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).sort())
-  expect(Object.keys(ADVICE).sort()).toEqual(Object.keys(DEFAULTS).sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
   expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
@@ -29,6 +28,8 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await ui.press({ key: 'pruneSkills' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true })
+  expect(await ui.find({ key: 'reset-pruneEnabled' })).toBeUndefined()
+  expect((await ui.find({ key: 'reset-pruneSkills' }))?.props.label).toBe('↺ Off')
   expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
   await ui.press({ key: 'set-thresholdPct' })
   await settle()
@@ -46,4 +47,8 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   expect(b.writes.length).toBe(2)
   expect(b.toasts.length).toBe(1)
   expect(b.toasts[0]!.startsWith('contextmon: thresholdPct stays 30: "500"')).toBe(true)
+  await ui.press({ key: 'reset-thresholdPct' })
+  await settle()
+  expect(parseConfig(b.writes.at(-1)).thresholdPct).toBe(20)
+  expect(await ui.find({ key: 'reset-thresholdPct' })).toBeUndefined()
 })
