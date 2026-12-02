@@ -58,7 +58,8 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days and 
     'Input removed         │ 0%              │ 50%             │ 50%',
     'Tokens not sent       │ 0 / 0           │ 200 / 400       │ 200 / 400',
     'Cache rewrite cost    │ 0               │ −115            │ −115',
-    'Net saved             │ 0               │ 85              │ 85'
+    'Net saved             │ 0               │ 85              │ 85',
+    'Tokens fetched again  │ 0               │ 0               │ 0'
   ])
   // Days written before the split count in the first table only.
   expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session          │ 1 day           │ 7 days          │ 30 days','Input removed         │ —               │ —               │ —'])

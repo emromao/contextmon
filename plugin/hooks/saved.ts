@@ -136,7 +136,7 @@ export function savedTable(spans: unknown): string[] {
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
-  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, rerun: boolean) => {
+  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number) => {
     const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(16)
     const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(22) + s.map(x => '│ ' + cell(x, f)).join('')
     return [
@@ -145,17 +145,17 @@ export function savedTable(spans: unknown): string[] {
       row('Tokens not sent', x => `${short(pick(x).removed)} / ${short(pick(x).sent + pick(x).removed)}`),
       row('Cache rewrite cost', x => signed(-cost(x))),
       row('Net saved', x => signed(pick(x).removed - cost(x))),
-      ...(rerun ? [row('Tokens fetched again', x => short(pick(x).rerun))] : []),
+      row('Tokens fetched again', x => short(pick(x).rerun)),
     ].map(l => l.trimEnd())
   }
   // A span from an older version has no split until the pane reads the files again.
   const split = (x: SavedSpan) => x.split ?? 0
   const subCost = (x: SavedSpan) => SUB_REWRITE_READS * (split(x) ? x.sub.rewrite : 0)
   return [
-    ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x), true),
+    ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x)),
     ' ',
-    ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite, true),
+    ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite),
     ' ',
-    ...table('Subagents', split, x => x.sub, subCost, false),
+    ...table('Subagents', split, x => x.sub, subCost),
   ]
 }
