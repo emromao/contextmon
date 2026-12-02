@@ -14,6 +14,10 @@ export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
 // Each pick button sits in a slot this wide, so the buttons line up in columns: "[ compact ]" is the widest.
 const SLOT = 11
+// Controls draw white on black, so they stand out from the pane; the current pick or an on toggle on green, an off toggle on red.
+const CONTROL_BG = '#000000'
+const ON_BG = '#1f7a1f'
+const OFF_BG = '#b3261e'
 // The most pick buttons in a row of presets, so the "other" fields line up too.
 const SLOTS = 4
 
@@ -134,8 +138,10 @@ export function registerPanel(on: On): void {
       <Box flexDirection="row" gap={1} minWidth={SLOTS * (SLOT + 1) - 1}>
         {options.map(o => (
           <Box width={SLOT}>
-            <Button key={`${key}=${o.value}`} label={o.label} variant={o.value === current ? 'primary' : 'secondary'} dimColor={o.value !== current}
-              onPress={() => fire(save($, key, toValue(o.value)))} />
+            <Button key={`${key}=${o.value}`} label={o.label} variant={o.value === current ? 'primary' : 'secondary'}
+              onPress={() => fire(save($, key, toValue(o.value)))}>
+              <Text color="white" backgroundColor={o.value === current ? ON_BG : CONTROL_BG}>{o.label}</Text>
+            </Button>
           </Box>
         ))}
       </Box>
@@ -143,7 +149,13 @@ export function registerPanel(on: On): void {
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
       if (typeof value === 'boolean') {
-        return <Button key={key} label={value ? 'on' : 'off'} onPress={() => fire(save($, key, !value))} />
+        return (
+          <Button key={key} label="On | Off" onPress={() => fire(save($, key, !value))}>
+            <Text color="white" backgroundColor={value ? ON_BG : CONTROL_BG}>On</Text>
+            <Text color="white" backgroundColor={CONTROL_BG}>{' | '}</Text>
+            <Text color="white" backgroundColor={value ? CONTROL_BG : OFF_BG}>Off</Text>
+          </Button>
+        )
       }
       const listed = CHOICES[key]
       // A value set in the file outside the list still shows as the current pick.
@@ -168,8 +180,12 @@ export function registerPanel(on: On): void {
       <Box flexDirection="column">
         <Text>Context {v.pct}% · cache {v.ttl} · {v.runs} runs replaced{v.off === undefined ? '' : ` · prune off: ${v.off}`}</Text>
         <Box flexDirection="row" gap={1}>
-          <Button key="prune-now" label="Prune now" onPress={() => fire(act($, () => requestPrune($, { keep: 0 })))} />
-          <Button key="release" label="Release" onPress={() => fire(act($, () => requestRelease($)))} />
+          <Button key="prune-now" label="Prune now" onPress={() => fire(act($, () => requestPrune($, { keep: 0 })))}>
+            <Text color="white" backgroundColor={CONTROL_BG}>Prune now</Text>
+          </Button>
+          <Button key="release" label="Release" onPress={() => fire(act($, () => requestRelease($)))}>
+            <Text color="white" backgroundColor={CONTROL_BG}>Release</Text>
+          </Button>
         </Box>
         {GROUPS.map(group => (
           <Box flexDirection="column" marginTop={1}>
