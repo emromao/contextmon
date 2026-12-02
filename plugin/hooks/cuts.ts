@@ -28,7 +28,8 @@ function candidate(block: Block) {
   if (trimmed.startsWith(open) || (trimmed.startsWith('<system-reminder>') && text.includes('\n' + open))) {
     // The result element comes after the summary; a summary can quote the tag.
     start = text.indexOf('<result>', Math.max(0, text.indexOf('</summary>'))) + 8
-    end = text.indexOf('</result>', start)
+    // The cut runs to the end of the notification: the diagnostics and usage after the result go with it.
+    end = text.lastIndexOf('</task-notification>')
     // A block with 2 notifications stays whole: 1 cut cannot name which result it took.
     if (start < 8 || end - start < 1000 || text.indexOf(open) !== text.lastIndexOf(open)) return
     kind = 'agent'; label = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? ''
@@ -99,7 +100,7 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessa
       if ('cache_control' in c.block || blocks.length === 1 || !all.some(x => x.key === c.key && x.nth > c.nth)) continue
       blocks.splice(c.j, 1)
     } else {
-      const text = c.kind === 'agent' ? c.text.slice(0, c.start) + cut.note + c.text.slice(c.end) : cut.note!
+      const text = c.kind === 'agent' ? c.text.slice(0, c.start) + cut.note + '</result>' + c.text.slice(c.end) : cut.note!
       blocks[c.j] = { type: 'text', text, ...('cache_control' in c.block ? { cache_control: c.block.cache_control } : {}) }
     }
     if (out === messages) out = messages.slice()

@@ -42,7 +42,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 | `pruneSubagents` | bool | true | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
-| `pruneAgentResults` | bool | false | on: a jump moves an old subagent result of 1000 chars or more to the prune file; needs `pruneEnabled` |
+| `pruneAgentResults` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
 | `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
 | `pruneRestoredFiles` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
