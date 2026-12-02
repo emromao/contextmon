@@ -17,6 +17,7 @@ export const GROUPS: readonly { title: string; keys: readonly (keyof Config)[] }
   { title: 'Compact suggestion', keys: ['enabled', 'thresholdPct', 'answerTimeoutMin', 'onTimeout', 'remindEveryPts', 'urgencyStepPts', 'workflowWaitPts'] },
   { title: 'Prune', keys: ['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
+  { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {

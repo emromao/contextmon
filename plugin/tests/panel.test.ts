@@ -1,6 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { numberOptions, PANE, typedValue } from '../hooks/panel'
+import { DEFAULTS } from '../hooks/config'
+import { GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
 
@@ -10,6 +11,9 @@ test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('thresholdPct', 20).map(o => o.value)).toEqual(['20', '30', '40'])
   expect(numberOptions('thresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
   expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
+})
+test('every setting has a control in the pane', () => {
+  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
   expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
