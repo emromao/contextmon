@@ -7,6 +7,7 @@ import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prune
 import { fake, settle } from './fake'
 import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
 
+const pruneOff = { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false }) }
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
 const AFTER_ANSWER = [u('p0'), sys(), a('a0'), ...T1]
 const T2 = [u('p2'), call('t3'), res('t3', 'also abc'), a('A2')]
@@ -30,8 +31,8 @@ fetchTest('other_requests_pass_as_the_same_object', async f => {
 fetchTest('with_no_run_and_no_flag_the_body_is_not_parsed', async f => {
   await send(f, [...T1, u('p2')])
   expect(sent[0]).toBe(given[0])              // the same object, so byte for byte
-  expect(f.files.size).toBe(0)
-})
+  expect(Object.fromEntries(f.files)).toEqual(pruneOff)
+}, { files: pruneOff })
 fetchTest('the_flag_makes_one_jump_at_a_turn_start', async f => {
   expect(await requestPrune(f.$, { keep: 0 })).toBe(FETCH_TEXT.flagged({ keep: 0 }))
   await send(f, [...AFTER_ANSWER, ...T2, u('p3')])
@@ -260,12 +261,12 @@ fetchTest('the_fetch_line_names_the_jump_and_why_a_flag_stayed', async f => {
   expect(f.logs).toHaveLength(2)
   expect(f.logs[1]!).toContain(' jump=2 ')
   expect(f.logs[1]!).toContain(' why=- ')
-})
+}, { files: pruneOff })
 fetchTest('a_run_the_body_no_longer_holds_is_left_alone', async f => {
   await setMemory(f.$, { runs: [{ first: 'x1', last: 'x2', note: 'N' }], fails: 0 })
   await send(f, [...T1, u('p2')])
   expect(sent[0]).toBe(given[0])
-})
+}, { files: pruneOff })
 fetchTest('a_failed_write_gives_no_jump_and_two_failures_stop_the_jumps', async f => {
   await setMemory(f.$, { runs: [], fails: 0, flag: { keep: 0 } })
   const messages = [...T1, u('p2')]
@@ -331,10 +332,10 @@ fetchTest('the_shape_switch_logs_one_line_for_every_model_request', async f => {
   expect(f.logs).toHaveLength(1)
   expect(f.logs[0]!.startsWith('contextmon: prune shape: keys=messages,model,system roles=u ')).toBe(true)
   resetFetch()
-  const quiet = fake()
+  const quiet = fake({ files: pruneOff })
   await send(quiet, [u('p')])
   expect(quiet.logs).toEqual([])
-}, { env: { CONTEXTMON_PRUNE_SHAPE: '1' } })
+}, { files: pruneOff, env: { CONTEXTMON_PRUNE_SHAPE: '1' } })
 fetchTest('a_failed_switch_read_uses_no_switches_and_is_retried', async f => {
   const get = f.$.env.get
   let reads = 0
@@ -347,4 +348,4 @@ fetchTest('a_failed_switch_read_uses_no_switches_and_is_retried', async f => {
   expect(f.logs).toHaveLength(0)
   await send(f, [u('p')])
   expect(f.logs).toHaveLength(1)
-}, { env: { CONTEXTMON_PRUNE_SHAPE: '1' } })
+}, { files: pruneOff, env: { CONTEXTMON_PRUNE_SHAPE: '1' } })

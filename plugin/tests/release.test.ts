@@ -89,6 +89,7 @@ fetchTest('no_resend_in_a_pruned_session', async f => {
 })
 
 fetchTest('a_refused_first_jump_removes_its_tag_and_resends', async f => {
+  f.files.set(CONFIG, JSON.stringify({ pruneEnabled: false }))
   answers.push(400)
   expect(await jump(f)).toEqual({ value: { status: 200 } })
   expect(sent).toHaveLength(2)

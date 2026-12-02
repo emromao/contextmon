@@ -24,21 +24,23 @@ Built on Claude Code 2.1.332.
 
 ## Settings
 
+From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, pruneKeepTurns 0 and pruneThresholdTokens 5000; a config file that sets a key keeps its value.
+
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
 | `enabled` | bool | true | off: no reminder, no dialog, no gate |
 | `thresholdPct` | int | 20 | 1-100: context percent where reminders start |
-| `answerTimeoutMin` | int | 10 | 0-50; 0: no limit but the cache deadline |
-| `onTimeout` | string | `nothing` | `nothing` or `compact` |
+| `answerTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
+| `onTimeout` | string | `compact` | `nothing` or `compact` |
 | `remindEveryPts` | int | 10 | 5-50: growth that sends the next reminder |
-| `urgencyStepPts` | int | 20 | 5-50: the wording steps up at 1x and 2x |
+| `urgencyStepPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
 | `workflowWaitPts` | int | 5 | 0, 5 or 10; 0: a new Workflow never waits |
-| `pruneEnabled` | bool | false | on: the prune runs; independent of `enabled` |
-| `pruneThresholdTokens` | int | 10000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
-| `pruneKeepTurns` | int | 1 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
+| `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |
+| `pruneThresholdTokens` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
+| `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
-| `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
+| `pruneSubagents` | bool | true | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
 | `pruneAgentResults` | bool | false | on: a jump moves an old subagent result of 1000 chars or more to the prune file; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |

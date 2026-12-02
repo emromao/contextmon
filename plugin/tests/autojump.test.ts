@@ -41,16 +41,19 @@ async function send(f: Fake, text = bodyOf(fresh), origin?: { plugin: string }) 
   return event
 }
 
-for (const setting of ['off', 'missing']) {
-  fetchTest(setting === 'off' ? 'pruneEnabled off, no run, no flag: the event goes on unchanged' : 'a missing settings file means off', async f => {
-    if (setting === 'off') config(f, { pruneEnabled: false })
-    const before = [...f.files]
-    const event = await send(f)
-    expect(sent[0]).toBe(event)
-    expect([...f.files]).toEqual(before)
-    expect(f.runs).toEqual([])
-  })
-}
+fetchTest('pruneEnabled off, no run, no flag: the event goes on unchanged', async f => {
+  config(f, { pruneEnabled: false })
+  const before = [...f.files]
+  const event = await send(f)
+  expect(sent[0]).toBe(event)
+  expect([...f.files]).toEqual(before)
+  expect(f.runs).toEqual([])
+})
+
+fetchTest('a missing settings file enables automatic pruning', async f => {
+  await send(f)
+  expect(out().messages[1].content.at(-1).cache_control).toEqual(MARK)
+})
 
 fetchTest('J1 jumps at a turn end', async f => {
   config(f)
@@ -73,8 +76,8 @@ fetchTest('under the threshold nothing changes but the mark', async f => {
   expect(f.files.has(P1)).toBe(false)
 })
 
-fetchTest('a subagent body and a body with no turn line never jump by themselves', async f => {
-  config(f)
+fetchTest('with pruneSubagents off, a subagent body and a body with no turn line never jump by themselves', async f => {
+  config(f, { pruneSubagents: false })
   for (const body of [subBodyOf, plainBodyOf]) {
     const event = await send(f, body(fresh))
     expect(sent.at(-1)).toBe(event)

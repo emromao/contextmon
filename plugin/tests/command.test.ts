@@ -18,7 +18,7 @@ test('parseArgs', () => {
   expect(parseArgs('prune release')).toBe('release')
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
-  const text = statusText(DEFAULTS, 33.6, '1h')
+  const text = statusText({ ...DEFAULTS, answerTimeoutMin: 10, onTimeout: 'nothing', urgencyStepPts: 20, pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneSubagents: false }, 33.6, '1h')
   expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off.')).toBe(true)
   expect(text.startsWith('on. Threshold 20%')).toBe(true)
   for (const part of ['20%', '34%', '10 min', '1h', 'nothing', '10 points', '20 points', '5 points']) expect(text).toContain(part)
