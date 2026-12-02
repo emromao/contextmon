@@ -2,7 +2,7 @@
 // to 1 file per day, so the pane can sum the last 7 days. The file of a day and a session has 1 writer.
 import type { EngineInterface } from 'claude-code'
 
-import type { Saved, SavedSpan } from '../types'
+import type { Saved, SavedFile, SavedSpan } from '../types'
 import { estimateChars } from './body'
 import { claudeDir, RUN } from './config'
 import { logError } from './events'
@@ -13,8 +13,10 @@ const DAY_MS = 86_400_000
 const SPANS = [1, 7, 30] as const
 const KEPT_DAYS = 30
 // A token the prune makes the cache write again costs a write (2x) in place of a read (0.1x): 19 reads.
-// shortcut: the 5 min cache costs 11.5 reads, count the cache lifetime with each rewrite when that matters.
+// shortcut: a main session on the 5 min cache costs 11.5 reads too, count the cache lifetime with each rewrite when that matters.
 const REWRITE_READS = 19
+// Subagents keep the 5 min cache: a write costs 1.25x, 11.5 reads.
+const SUB_REWRITE_READS = 11.5
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
 const IMAGE_TOKENS = 1600
 
@@ -25,21 +27,25 @@ export function bodyTokens(text: string): number {
   return estimateChars(rest.length) + IMAGE_TOKENS * images
 }
 
-/** A saved file's numbers; a torn or foreign file counts 0. */
-export function parseSaved(text: string): Saved {
+/** A saved file's numbers; a torn or foreign file counts 0. `sub`: the subagents' part, absent in a file written before the split. */
+export function parseSaved(text: string): SavedFile {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
-  return { sent: n(o.sent), removed: n(o.removed), rewrite: n(o.rewrite), rerun: n(o.rerun) }
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), rewrite: n(p.rewrite), rerun: n(p.rerun) })
+  return { ...part(o), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
+const zero = (): Saved => ({ sent: 0, removed: 0, rewrite: 0, rerun: 0 })
+const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
+
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
-const held = new Map<string, Saved>()
+const held = new Map<string, SavedFile>()
 let chain: Promise<void> = Promise.resolve()
 
-/** Adds to this session's file of today, after the calls before it; never rejects. */
-export function addSaved($: EngineInterface, add: Partial<Saved>): Promise<void> {
+/** Adds to this session's file of today, after the calls before it; never rejects. `sub`: a subagent's request, added to the subagents' part too. */
+export function addSaved($: EngineInterface, add: Partial<Saved>, sub = false): Promise<void> {
   // The day is read at the call: a later clock read would date the count by when the chain reached it.
   let at: Promise<number>
   try { at = $.clock.now() } catch (err) { at = Promise.reject(err) }
@@ -61,7 +67,10 @@ export function addSaved($: EngineInterface, add: Partial<Saved>): Promise<void>
         if (held.size >= 50) held.clear()
         held.set(path, totals)
       }
-      for (const k of FIELDS) totals[k] += Math.max(0, add[k] ?? 0)
+      addTo(totals, add)
+      // shortcut: a file written before the split counts its earlier requests as main, the day of the update only.
+      totals.sub ??= zero()
+      if (sub) addTo(totals.sub, add)
       // shortcut: a crash mid-write loses this session's day, write to a temp file and rename when that matters.
       await $.fs.write(path, JSON.stringify(totals))
     } catch (err) {
@@ -71,16 +80,17 @@ export function addSaved($: EngineInterface, add: Partial<Saved>): Promise<void>
   return chain
 }
 
-/** The sums of the last 1, 7 and 30 days, each with its count of days with data; removes files past 30 days; never rejects. */
+/** The sums of the last 1, 7 and 30 days, each with its count of days with data; removes files past 30 days; never rejects.
+ * `main` and `sub` sum only the files with the split, and `split` counts their days. */
 export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undefined> {
   try {
     const dir = `${await claudeDir($)}/contextmon`
-    const spans = SPANS.map(span => ({ span, days: 0, total: parseSaved('{}') }))
+    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, total: zero(), split: 0, main: zero(), sub: zero() }))
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
     const kept = dayOf(now - KEPT_DAYS * DAY_MS)
-    const daily = new Map<string, Saved>()
+    const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
     const old: string[] = []
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
@@ -88,15 +98,24 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       if (day < kept) old.push(`${dir}/${name}`)
       if (day < firsts[firsts.length - 1]!) continue
       const one = parseSaved(await $.fs.read(`${dir}/${name}`).catch(() => '{}'))
-      const sum = daily.get(day) ?? parseSaved('{}')
-      for (const k of FIELDS) sum[k] += one[k]
+      const sum = daily.get(day) ?? { total: zero(), split: false, main: zero(), sub: zero() }
+      addTo(sum.total, one)
+      if (one.sub) {
+        sum.split = true
+        addTo(sum.sub, one.sub)
+        for (const k of FIELDS) sum.main[k] += Math.max(0, one[k] - one.sub[k])
+      }
       daily.set(day, sum)
     }
     for (const [day, one] of daily) {
       spans.forEach((s, i) => {
         if (day < firsts[i]!) return
         s.days++
-        for (const k of FIELDS) s.total[k] += one[k]
+        addTo(s.total, one.total)
+        if (!one.split) return
+        s.split++
+        addTo(s.main, one.main)
+        addTo(s.sub, one.sub)
       })
     }
     if (old.length) await $.process.run(['rm', '-f', '--', ...old], RUN).catch(() => undefined)
@@ -110,21 +129,33 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
 const short = (n: number): string => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n))
 const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
-/** The pane's saving table: 1 line each, a column for each span; a span with no data shows —. */
+/** The pane's saving tables: all requests, the main session, the subagents; a span with no data shows —. */
 export function savedTable(spans: unknown): string[] {
   // A value stored by an older version has another shape until the pane reads the files again.
   if (!Array.isArray(spans)) return ['Saved: unknown, the read failed']
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
-  const cell = (x: SavedSpan, f: (t: Saved) => string) => (x.days === 0 ? '—' : f(x.total)).padEnd(16)
-  const row = (label: string, f: (t: Saved) => string) => label.padEnd(20) + s.map(x => cell(x, f)).join('')
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
+  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, rerun: boolean) => {
+    const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(16)
+    const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(20) + s.map(x => cell(x, f)).join('')
+    return [
+      title.padEnd(20) + s.map(x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(16)).join(''),
+      row('Input removed', x => pct(pick(x))),
+      row('Tokens not sent', x => `${short(pick(x).removed)} / ${short(pick(x).sent + pick(x).removed)}`),
+      row('Cache rewrite cost', x => signed(-cost(x))),
+      row('Net saved', x => signed(pick(x).removed - cost(x))),
+      ...(rerun ? [row('Fetched again', x => short(pick(x).rerun))] : []),
+    ].map(l => l.trimEnd())
+  }
+  // A span from an older version has no split until the pane reads the files again.
+  const split = (x: SavedSpan) => x.split ?? 0
+  const subCost = (x: SavedSpan) => SUB_REWRITE_READS * (split(x) ? x.sub.rewrite : 0)
   return [
-    'Saved'.padEnd(20) + s.map(x => `${x.span} day${x.span === 1 ? '' : 's'}${x.days > 0 && x.days < x.span ? ` (${x.days})` : ''}`.padEnd(16)).join(''),
-    row('Input removed', pct),
-    row('Tokens not sent', t => `${short(t.removed)} / ${short(t.sent + t.removed)}`),
-    row('Cache rewrite cost', t => signed(-REWRITE_READS * t.rewrite)),
-    row('Net saved', t => signed(t.removed - REWRITE_READS * t.rewrite)),
-    row('Fetched again', t => short(t.rerun)),
-  ].map(l => l.trimEnd())
+    ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x), true),
+    ' ',
+    ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite, true),
+    ' ',
+    ...table('Subagents', split, x => x.sub, subCost, false),
+  ]
 }

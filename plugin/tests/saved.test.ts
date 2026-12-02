@@ -24,25 +24,44 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days and 
   f.clock.ms = 10 * DAY
   await addSaved(f.$, { sent: 300, removed: 100 })
   await addSaved(f.$, { rewrite: 50, rerun: 7 })
-  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ sent: 300, removed: 100, rewrite: 50, rerun: 7 })
+  await addSaved(f.$, { sent: 200, removed: 200, rewrite: 10 }, true)
+  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ sent: 500, removed: 300, rewrite: 60, rerun: 7, sub: { sent: 200, removed: 200, rewrite: 10, rerun: 0 } })
   f.clock.ms = 11 * DAY
   await addSaved(f.$, { sent: 100 })
   const s = await readSaved(f.$)
-  const zero = parseSaved('{}')
+  const zero = { sent: 0, removed: 0, rewrite: 0, rerun: 0 }
+  const main = { sent: 400, removed: 100, rewrite: 50, rerun: 7 }
+  const sub = { sent: 200, removed: 200, rewrite: 10, rerun: 0 }
   expect(s).toEqual([
-    { span: 1, days: 1, total: { ...zero, sent: 100 } },
-    { span: 7, days: 2, total: { sent: 400, removed: 100, rewrite: 50, rerun: 7 } },
-    { span: 30, days: 3, total: { sent: 1400, removed: 1100, rewrite: 50, rerun: 7 } },
+    { span: 1, days: 1, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
+    { span: 7, days: 2, total: { sent: 600, removed: 300, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 30, days: 3, total: { sent: 1600, removed: 1300, rewrite: 60, rerun: 7 }, split: 2, main, sub },
   ])
   expect(f.files.has(dir + '/saved-1969-12-01-gone.json')).toBe(false)
+  // All: the subagents' 10 rewritten tokens cost 11.5 reads each, the main 50 cost 19.
   expect(savedTable(s)).toEqual([
     'Saved               1 day           7 days (2)      30 days (3)',
-    'Input removed       0%              20%             44%',
-    'Tokens not sent     0 / 100         100 / 500       1.1k / 2.5k',
-    'Cache rewrite cost  0               −950            −950',
-    'Net saved           0               −850            150',
+    'Input removed       0%              33%             45%',
+    'Tokens not sent     0 / 100         300 / 900       1.3k / 2.9k',
+    'Cache rewrite cost  0               −1.1k           −1.1k',
+    'Net saved           0               −765            235',
     'Fetched again       0               7               7',
+    ' ',
+    'Main session        1 day           7 days (2)      30 days (2)',
+    'Input removed       0%              20%             20%',
+    'Tokens not sent     0 / 100         100 / 500       100 / 500',
+    'Cache rewrite cost  0               −950            −950',
+    'Net saved           0               −850            −850',
+    'Fetched again       0               7               7',
+    ' ',
+    'Subagents           1 day           7 days (2)      30 days (2)',
+    'Input removed       0%              50%             50%',
+    'Tokens not sent     0 / 0           200 / 400       200 / 400',
+    'Cache rewrite cost  0               −115            −115',
+    'Net saved           0               85              85'
   ])
+  // Days written before the split count in the first table only.
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session        1 day           7 days          30 days','Input removed       —               —               —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })

@@ -493,7 +493,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     const left = bodyTokens(body)
-    void addSaved($, { sent: left, removed: bodyTokens(text) - left })
+    void addSaved($, { sent: left, removed: bodyTokens(text) - left }, r.sub === true)
   }
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res
