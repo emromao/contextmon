@@ -3,7 +3,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { registerCache } from '../hooks/cache'
 
-function fixture(toastFails = false) {
+function fixture(toastFails = false, lifetime = '1h') {
   let stepHook!: HookFor<'turn.step'>
   registerCache(((_event: string, hook: never) => { stepHook = hook }) as On)
   let now = 0
@@ -12,7 +12,7 @@ function fixture(toastFails = false) {
     clock: { now: async () => now }, session: { id: async () => 's' }, env: { get: async () => '/h' },
     process: { run: async (args: string[]) => {
       if (args.at(-1) !== 's') rows.push(args.at(-1)!)
-      return { exitCode: 0, stdout: '"ephemeral_1h_input_tokens":500' }
+      return { exitCode: 0, stdout: `"ephemeral_${lifetime}_input_tokens":500` }
     } },
     ui: { toast: (text: string) => { toasts.push(text); if (toastFails) throw Error('toast failed') }, log: (text: string) => debug.push(text) },
   } as unknown as EngineInterface
@@ -65,4 +65,14 @@ test('alarm: the main loop alarms at its 1 h lifetime beyond 5 minutes, and a fa
   f.wait(300001); await f.step()
   expect(JSON.parse(f.rows[0]!).reason).toBe('main: 3 misses, read 5000 of 46500')
   expect(f.debug).toHaveLength(1)
+  await f.step()
+  expect(f.rows).toHaveLength(1)
+})
+
+test('alarm: the main loop on a 5 min lifetime reads a step after 5 minutes as lapsed', async () => {
+  const f = fixture(false, '5m')
+  for (let i = 0; i < 3; i++) await f.step()
+  f.wait(300001); await f.step()
+  expect(f.rows).toHaveLength(0)
+  await f.step(); expect(f.rows).toHaveLength(1)
 })
