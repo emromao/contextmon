@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { mainStep, noteJump } from './cache'
+import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
@@ -182,7 +182,7 @@ function stopSub($: EngineInterface, id: string, reason: string): void {
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: { runs: StoredRun[] }, chars: number, now: number): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: { runs: StoredRun[] }, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
   const stored = replaceStored(body.messages, [...state.runs, ...pool.runs])
   let messages = stored.messages
   const notes = new Set<number>()
@@ -218,7 +218,8 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
         if (target > markAt) aheadAt = target
       }
       jump = plan.calls
-      void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason)
+      void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason, agent)
+      if (agent !== undefined) noteSubJump(agent)
     } catch {
       if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
       stopSub($, id, 'write')
@@ -242,7 +243,14 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
 
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
 // deny: the stored prune cannot be applied; handleFetch releases the session.
-export async function rewrite($: EngineInterface, text: string): Promise<{ body: string; first?: string; pruned: boolean; sub?: true } | { deny: Cause } | undefined> {
+/** The subagent id Claude Code sends on a subagent's request, when it has a plain id form. */
+export function agentHeader(headers: unknown): string | undefined {
+  if (typeof headers !== 'object' || headers === null) return undefined
+  for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === 'x-claude-code-agent-id') return typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : undefined
+  return undefined
+}
+
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; sub?: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -288,7 +296,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
     if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
       const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (sub = { session: id, runs: [] })
       if (!pool.off) {
-        const done = await rewriteSub($, id, state, body, config, pool, text.length, now)
+        const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
         if (done !== 'off') return done
       }
     }
@@ -465,7 +473,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} gate=${bodyKind(body)} step=${messageCount ?? '-'} chars=${text.length}`)
     }
   }
-  const r = await rewrite($, text)
+  const agent = agentHeader(e.init?.headers)
+  const r = await rewrite($, text, agent)
   const checkAbort = () => {
     if (next.signal?.aborted) throw new Error('contextmon: the request left without this hook')
   }
@@ -522,7 +531,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       })
       if (undone) {
         checkAbort()
-        const retry = await rewrite($, text)
+        const retry = await rewrite($, text, agent)
         if (retry && 'deny' in retry) {
           await giveUp($, retry.deny)
           checkAbort()

@@ -11,13 +11,13 @@ const SCRIPT = 'mkdir -p -- "$1" && printf \'%s\\n\' "$2" >> "$1/events.jsonl" &
 // One write at a time, in call order: 2 appends that race can swap their lines.
 let tail: Promise<void> = Promise.resolve()
 
-/** Appends 1 line to the events log, after the lines of the calls before it; never rejects. */
-export function logEvent($: EngineInterface, event: EventName, tokens: number, reason?: string): Promise<void> {
+/** Appends 1 line to the events log, after the lines of the calls before it; never rejects. `agent`: the subagent id, absent for the main loop. */
+export function logEvent($: EngineInterface, event: EventName, tokens: number, reason?: string, agent?: string): Promise<void> {
   tail = tail.then(async () => {
     try {
       const ts = new Date(await $.clock.now()).toISOString()
       const session = await $.session.id()
-      const line = JSON.stringify({ ts, session, event, tokens, ...(reason === undefined ? {} : { reason }) })
+      const line = JSON.stringify({ ts, session, event, tokens, ...(reason === undefined ? {} : { reason }), ...(agent === undefined ? {} : { agent }) })
       await $.process.run(['sh', '-c', SCRIPT, 'sh', `${await claudeDir($)}/contextmon`, line], RUN)
     } catch {
       // The events log must not hold up a hook.

@@ -31,7 +31,7 @@ test('alarm: a subagent alerts once per run, and a hit rearms it', async () => {
   const f = fixture(), id = 'abcdefgh9'
   for (let i = 0; i < 5; i++) await f.step(id)
   expect(f.toasts).toEqual(['contextmon: subagent abcdefgh missed the prompt cache on 3 requests in a row. Each request now writes about 42k tokens again.'])
-  expect(f.rows.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:00.000Z', session: 's', event: 'cache-alarm', tokens: 41500, reason: 'subagent abcdefgh: 3 misses, read 5000 of 46500' }])
+  expect(f.rows.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:00.000Z', session: 's', event: 'cache-alarm', tokens: 41500, reason: 'subagent abcdefgh: 3 misses, read 5000 of 46500', agent: 'abcdefgh9' }])
   await f.step(id, 23250)
   for (let i = 0; i < 3; i++) await f.step(id)
   expect(f.rows).toHaveLength(2)

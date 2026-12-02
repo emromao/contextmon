@@ -70,3 +70,9 @@ test('logEvent: a stalled write holds the next line back, so the lines keep the 
   await Promise.all([first, second])
   expect(runs.map(run => (JSON.parse(run.argv[5]!) as { event: string }).event)).toEqual(['ask', 'yes'])
 })
+
+test('logEvent: a subagent event carries its agent id', async () => {
+  const { $, runs } = eventEngine()
+  await logEvent($, 'prune', 10, 'sub-size', 'a1')
+  expect(JSON.parse(runs[0]!.argv.at(-1)!)).toEqual({ ts: '1970-01-01T00:00:01.000Z', session: 'abc-1', event: 'prune', tokens: 10, reason: 'sub-size', agent: 'a1' })
+})

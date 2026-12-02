@@ -46,6 +46,15 @@ export function enterMainStep(messageCount: number): () => boolean {
   return () => (steps.delete(step), step.jumped === true)
 }
 
+// Subagents whose next step's request carries a jump; the fetch hook knows the agent by its request header.
+const subJumps = new Set<string>()
+
+/** The request of a subagent made a jump; its step logs the cache numbers. */
+export function noteSubJump(agent: string): void {
+  if (subJumps.size >= 200) subJumps.delete(subJumps.values().next().value!)
+  subJumps.add(agent)
+}
+
 /** The request of the newest step in flight made a jump. */
 export function noteJump(): void {
   const step = [...steps].at(-1)
@@ -53,10 +62,10 @@ export function noteJump(): void {
 }
 
 /** What a jump's request read from the cache and wrote, with the engine's causes of its latest miss; never rejects. */
-async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }): Promise<void> {
+async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }, agent?: string): Promise<void> {
   void addSaved($, { rewrite: usage.cache_creation_input_tokens ?? 0 })
   const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
-  await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${usage.cache_creation_input_tokens ?? 0}` + (causes?.length ? ', miss ' + causes.join('+') : ''))
+  await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${usage.cache_creation_input_tokens ?? 0}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
 }
 
 export function mainStep(): { inFlight: number; messageCount?: number } {
@@ -86,7 +95,7 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
     streams.set(key, { prefix: read + write, atMs: now, misses })
     if (prev && live && misses === 3) {
       const name = agentId === undefined ? 'main' : 'subagent ' + agentId.slice(0, 8)
-      await logEvent($, 'cache-alarm', write, `${name}: 3 misses, read ${read} of ${prev.prefix}`)
+      await logEvent($, 'cache-alarm', write, `${name}: 3 misses, read ${read} of ${prev.prefix}`, agentId)
       await $.ui.toast(`contextmon: ${name} missed the prompt cache on 3 requests in a row. Each request now writes about ${Math.round(write / 1000)}k tokens again.`)
     }
   } catch (error) {
@@ -101,6 +110,7 @@ export function registerCache(on: On): void {
     const at = $.clock.now().catch(() => NaN)
     if (step.agentId !== undefined) {
       const result = yield* next(step)
+      if (subJumps.delete(step.agentId) && result.usage) void logCache($, result.usage, step.agentId)
       await alarm(streams, $, step.agentId, at, result.usage)
       return result
     }
