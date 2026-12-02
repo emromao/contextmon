@@ -33,7 +33,7 @@ const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: str
   workflowWaitPts: [{ value: '0', label: 'off' }, { value: '5', label: '5' }, { value: '10', label: '10' }],
 }
 
-/** The Select options of a whole-number key: its presets and the current value, ascending. */
+/** The buttons of a whole-number key: its presets and the current value, ascending. */
 export function numberOptions(key: keyof typeof RANGES, current: number): { value: string; label: string }[] {
   return [...new Set([...PRESETS[key], current])].sort((a, b) => a - b).map(n => ({ value: String(n), label: String(n) }))
 }
@@ -106,7 +106,7 @@ export function registerPanel(on: On): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const v = await read($, view)
     const fire = (work: Promise<void>) => { void work.catch(err => logError($, `contextmon: the pane failed: ${message(err)}`)) }
     // A pane placed after its open, or after a reload, reads its values on the first draw.
@@ -114,6 +114,15 @@ export function registerPanel(on: On): void {
       fire(refresh($))
       return <Text dimColor>Loading.</Text>
     }
+    // A row of buttons in place of a Select: the arrows of a Select are too small to click.
+    const pick = (key: keyof Config, options: readonly { value: string; label: string }[], current: string, toValue: (picked: string) => unknown) => (
+      <Box flexDirection="row" gap={1}>
+        {options.map(o => (
+          <Button key={`${key}=${o.value}`} label={o.label} variant={o.value === current ? 'primary' : 'secondary'} dimColor={o.value !== current}
+            onPress={() => fire(save($, key, toValue(o.value)))} />
+        ))}
+      </Box>
+    )
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
       if (typeof value === 'boolean') {
@@ -123,13 +132,13 @@ export function registerPanel(on: On): void {
       // A value set in the file outside the list still shows as the current pick.
       const choices = listed?.some(c => c.value === String(value)) === false ? [...listed, { value: String(value), label: String(value) }] : listed
       if (choices !== undefined) {
-        return <Select key={key} options={choices} value={String(value)} onSelect={picked => fire(save($, key, key === 'onTimeout' ? picked : Number(picked)))} />
+        return pick(key, choices, String(value), picked => key === 'onTimeout' ? picked : Number(picked))
       }
       const range = key as keyof typeof RANGES
       const [min, max] = RANGES[range]
       return (
         <Box flexDirection="row" gap={1}>
-          <Select key={key} options={numberOptions(range, value as number)} value={String(value)} onSelect={picked => fire(save($, key, Number(picked)))} />
+          {pick(key, numberOptions(range, value as number), String(value), Number)}
           <Input key={key + '-other'} placeholder={`other, ${min}-${max}`} submitLabel="save" onSubmit={text => {
             const typed = typedValue(range, text)
             if (typed === undefined) $.ui.toast(`contextmon: ${key} stays ${String(value)}: "${text}" is no whole number in ${min}-${max}.`)
