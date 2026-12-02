@@ -84,6 +84,10 @@ contextmon changes only what is sent.
 - A summary that a model writes. The study of 2026-12-01 measured it and the owner
   closed it: `2026-12-01-summary-idea-study.md`.
 - A second stage that shrinks old notes: the replay gives 0.06 points.
+- A minify of JSON in tool results. Measured 2026-12-02 on 179,752 tool results
+  of 30 days of local transcripts: 123 are whole JSON with indentation, and a
+  minify removes 10,862 of 188,051,073 characters (0.006%). Indentation on
+  every JSON-like line is 0.275%, at most 0.09% of the input cost.
 - A rolling prune (see "Approaches").
 - A prune through the engine's rewind: parked by the owner.
 
