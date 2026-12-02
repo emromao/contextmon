@@ -1,0 +1,162 @@
+// The /contextmon pane: every setting with its current value, changed in place and saved at once,
+// under a status line with the 2 prune actions. The config file stays the single source.
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
+
+import type { PanelView } from '../types'
+import { sessionTtl } from './cache'
+import { type Config, CUT_KEYS, checked, RANGES, readConfig, writeKey } from './config'
+import { logError } from './events'
+import { dropSettings, requestPrune, requestRelease } from './fetchflow'
+import { loadState } from './prunestate'
+
+export const PANE = 'contextmon'
+const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
+
+export const GROUPS: readonly { title: string; keys: readonly (keyof Config)[] }[] = [
+  { title: 'Compact suggestion', keys: ['enabled', 'thresholdPct', 'answerTimeoutMin', 'onTimeout', 'remindEveryPts', 'urgencyStepPts', 'workflowWaitPts'] },
+  { title: 'Prune', keys: ['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'] },
+  { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
+  { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
+]
+
+const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
+  thresholdPct: [20, 30, 40],
+  answerTimeoutMin: [0, 5, 10, 20],
+  remindEveryPts: [5, 10, 20],
+  urgencyStepPts: [10, 20, 30],
+  pruneThresholdTokens: [5000, 10000, 20000],
+  pruneKeepTurns: [0, 1, 2],
+}
+const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
+  onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
+  workflowWaitPts: [{ value: '0', label: 'off' }, { value: '5', label: '5' }, { value: '10', label: '10' }],
+}
+
+/** The Select options of a whole-number key: its presets and the current value, ascending. */
+export function numberOptions(key: keyof typeof RANGES, current: number): { value: string; label: string }[] {
+  return [...new Set([...PRESETS[key], current])].sort((a, b) => a - b).map(n => ({ value: String(n), label: String(n) }))
+}
+
+/** The value typed for `key`, or undefined when it is no whole number in range. */
+export function typedValue(key: keyof typeof RANGES, text: string): number | undefined {
+  return /^\s*\d+\s*$/.test(text) ? checked(key, Number(text)) : undefined
+}
+
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-1' })
+const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
+
+/** Rereads the file and the session's state into the pane's value, which redraws it. */
+export async function refresh($: EngineInterface): Promise<void> {
+  const id = await $.session.id()
+  const [cfg, { context }, ttl, state] = await Promise.all([readConfig($), $.session.usage(), sessionTtl($, id), loadState($)])
+  const pct = context.percent ?? (context.window > 0 ? (100 * (context.tokens ?? 0)) / context.window : 0)
+  const off = state.off ?? state.stopped
+  const next: PanelView = { cfg, pct: Math.round(pct), ttl, runs: state.runs.length, ...(off === undefined ? {} : { off }) }
+  await update($, view, () => next)
+}
+
+/** Saves 1 key through writeKey and its range check; a refusal or a failed write is a toast, the file unchanged. */
+export async function save($: EngineInterface, key: keyof Config, value: unknown): Promise<void> {
+  try {
+    await writeKey($, key, value)
+    dropSettings()
+    // The same as /contextmon on: turning suggestions on clears this session's "Not this session" choice.
+    if (key === 'enabled' && value === true) await clearOff($)
+  } catch (err) {
+    $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
+  }
+  await refresh($)
+}
+
+export async function clearOff($: EngineInterface): Promise<void> {
+  // The file is written: a failed state call must not turn the answer into an error.
+  try {
+    const ref = { plugin: 'contextmon', key: 'ask', id: await $.session.id() } as const
+    const held = await $.state.get(ref)
+    if (held.value === 'off') await $.state.set(ref, 'idle', { ifVersion: held.version })
+  } catch (err) {
+    logError($, `contextmon: could not clear this session's off choice: ${message(err)}`)
+  }
+}
+
+/** Opens the pane with fresh values; resolves whether the surface draws it. */
+export async function openPanel($: EngineInterface): Promise<{ isPlaced: boolean }> {
+  const opened = await $.ui.open(OPEN)
+  if (opened.isPlaced) await refresh($)
+  return opened
+}
+
+async function act($: EngineInterface, run: () => Promise<string>): Promise<void> {
+  try {
+    $.ui.toast(`contextmon: ${await run()}`)
+  } catch (err) {
+    $.ui.toast(`contextmon: ${message(err)}`)
+  }
+  await refresh($)
+}
+
+export function registerPanel(on: On): void {
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    // An open pane shows the context and the runs of the turn that just ended.
+    void $.ui.panes().then(panes => panes.some(pane => pane.id === PANE) ? refresh($) : undefined)
+      .catch(err => logError($, `contextmon: the pane could not refresh: ${message(err)}`))
+    return result
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
+    const v = await read($, view)
+    const fire = (work: Promise<void>) => { void work.catch(err => logError($, `contextmon: the pane failed: ${message(err)}`)) }
+    // A pane placed after its open, or after a reload, reads its values on the first draw.
+    if (v === null) {
+      fire(refresh($))
+      return <Text dimColor>Loading.</Text>
+    }
+    const control = (key: keyof Config) => {
+      const value = v.cfg[key]
+      if (typeof value === 'boolean') {
+        return <Button key={key} label={value ? 'on' : 'off'} onPress={() => fire(save($, key, !value))} />
+      }
+      const listed = CHOICES[key]
+      // A value set in the file outside the list still shows as the current pick.
+      const choices = listed?.some(c => c.value === String(value)) === false ? [...listed, { value: String(value), label: String(value) }] : listed
+      if (choices !== undefined) {
+        return <Select key={key} options={choices} value={String(value)} onSelect={picked => fire(save($, key, key === 'onTimeout' ? picked : Number(picked)))} />
+      }
+      const range = key as keyof typeof RANGES
+      const [min, max] = RANGES[range]
+      return (
+        <Box flexDirection="row" gap={1}>
+          <Select key={key} options={numberOptions(range, value as number)} value={String(value)} onSelect={picked => fire(save($, key, Number(picked)))} />
+          <Input key={key + '-other'} placeholder={`other, ${min}-${max}`} submitLabel="save" onSubmit={text => {
+            const typed = typedValue(range, text)
+            if (typed === undefined) $.ui.toast(`contextmon: ${key} stays ${String(value)}: "${text}" is no whole number in ${min}-${max}.`)
+            else fire(save($, key, typed))
+          }} />
+        </Box>
+      )
+    }
+    return (
+      <Box flexDirection="column">
+        <Text>Context {v.pct}% · cache {v.ttl} · {v.runs} runs replaced{v.off === undefined ? '' : ` · prune off: ${v.off}`}</Text>
+        <Box flexDirection="row" gap={1}>
+          <Button key="prune-now" label="Prune now" onPress={() => fire(act($, () => requestPrune($, { keep: 0 })))} />
+          <Button key="release" label="Release" onPress={() => fire(act($, () => requestRelease($)))} />
+        </Box>
+        {GROUPS.map(group => (
+          <Box flexDirection="column" marginTop={1}>
+            <Text bold>{group.title}</Text>
+            {group.keys.map(key => (
+              <Box flexDirection="row" gap={1}>
+                <Text>{key.padEnd(22)}</Text>
+                {control(key)}
+              </Box>
+            ))}
+          </Box>
+        ))}
+      </Box>
+    )
+  })
+}

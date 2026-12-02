@@ -4,10 +4,12 @@ import { registerCommand } from './command'
 import { registerEntry } from './entry'
 import { registerFetch } from './fetchflow'
 import { registerFlow } from './flow'
+import { registerPanel } from './panel'
 
 export const register: Register = on => {
   registerFlow(on)
   registerCommand(on)
   registerFetch(on)
   registerEntry(on)
+  registerPanel(on)
 }

@@ -15,10 +15,9 @@ Built on Claude Code 2.1.332.
 
 ## Commands
 
-- `/contextmon`: show the settings (including prune settings), current context percentage, cache lifetime, and the session's prune state.
+- `/contextmon`: open the settings pane. The top line shows the context percentage, the cache lifetime and the runs replaced, with the buttons Prune now (the same as `/contextmon prune`) and Release (the same as `/contextmon prune release`). Below it, the 21 settings in 4 groups: Compact suggestion, Prune, Cuts, Entry. An on/off setting is a button that toggles; a number setting is a list of presets plus a field for another whole number in range. Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
 - `/contextmon on`: enable suggestions and clear this session's “Not this session” choice.
 - `/contextmon off`: disable suggestions without changing the threshold.
-- `/contextmon config`: answer 12 settings questions. The current value appears first; for number settings you can enter another whole number under Other. Each valid answer is saved immediately. Esc ends the dialog without undoing saved answers.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
 - `/contextmon prune inside`: prune inside a running turn, at its next request that qualifies: the turn must hold 6 or more tool messages. The newest 4 tool messages stay whole.
 - `/contextmon prune release`: stop pruning this session and send the full conversation from the next request on. The first full request is cold.

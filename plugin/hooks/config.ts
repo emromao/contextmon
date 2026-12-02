@@ -17,7 +17,7 @@ export const DEFAULTS: Config = {
 }
 
 /** The whole-number keys' ranges, both ends in. */
-const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
+export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
