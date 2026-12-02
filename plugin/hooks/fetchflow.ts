@@ -5,6 +5,7 @@ import { mainStep, noteJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
+import { addSaved, bodyTokens } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
@@ -332,6 +333,7 @@ export async function rewrite($: EngineInterface, text: string): Promise<{ body:
         const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
         for (const tool of reads) void logEvent($, 'prune-read', 0, tool)
         for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
+        if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) })
       }
       let runs: Span[] | undefined
       if (flag) {
@@ -480,6 +482,10 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   checkAbort()
   const res = await next({ ...e, init: { ...e.init, body } })
   const status = res.value?.status
+  if (status !== undefined && status < 400) {
+    const left = bodyTokens(body)
+    void addSaved($, { sent: left, removed: bodyTokens(text) - left })
+  }
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res
     // A subagent must not fail for a prune: the engine's body goes out once. When it passes, the rewrite was the cause.
