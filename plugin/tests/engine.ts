@@ -70,6 +70,9 @@ export function engine(
     toasts.push(e.text)
     return { value: undefined }
   })
+  // No surface in a test: the command answers with the status text.
+  on('ui.open', () => ({ value: { isPlaced: false, reason: 'no surface in a test' } }) as never)
+  on('ui.panes', () => ({ value: [] }) as never)
   on('env.get', (_, e) => ({ value: (e as { name?: string }).name === 'HOME' ? '/h' : undefined }) as never)
   on('session.id', () => ({ value: s.id }) as never)
   on('session.usage', () => ({ value: { context: o.noReading ? { window: 100 } : { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)

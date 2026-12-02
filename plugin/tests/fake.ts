@@ -14,8 +14,9 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
   const kept: unknown[][] = []
   const $ = {
     state: {
-      get: async () => ({ value: kept.at(-1)?.[1] }),
-      set: async (...args: unknown[]) => { kept.push(args) },
+      // Each value under its own ref: the settings pane keeps its view beside the prune state.
+      get: async (ref: unknown) => ({ value: kept.findLast(args => JSON.stringify(args[0]) === JSON.stringify(ref))?.[1] }),
+      set: async (...args: unknown[]) => { kept.push(args); return { isSet: true, version: kept.length } },
     },
     env: { get: async (name: string) => name === 'HOME' ? '/h' : o?.env?.[name] },
     session: { id: async () => s.id },

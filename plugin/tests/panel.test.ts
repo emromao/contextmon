@@ -1,0 +1,37 @@
+import { expect, test, type Engine } from 'claude-code/testing'
+
+import { numberOptions, PANE, typedValue } from '../hooks/panel'
+import { engine } from './engine'
+import { settle } from './fake'
+
+const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+test('numberOptions: the presets and the current value, ascending', () => {
+  expect(numberOptions('thresholdPct', 20).map(o => o.value)).toEqual(['20', '30', '40'])
+  expect(numberOptions('thresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
+  expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
+})
+test('typedValue: whole numbers in range, nothing else', () => {
+  expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
+  expect(typedValue('answerTimeoutMin', '0')).toBe(0)
+  for (const bad of ['abc', '-5', '1e9', '20.5', '0', '', '999']) expect(typedValue('thresholdPct', bad)).toBeUndefined()
+})
+test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) => {
+  const b = engine(on)
+  await bind($)
+  const ui = await $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+  await settle()
+  expect((await ui.find({ key: 'pruneSkills' }))?.props.label).toBe('off')
+  await ui.press({ key: 'pruneSkills' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true })
+  expect((await ui.find({ key: 'pruneSkills' }))?.props.label).toBe('on')
+  await ui.select({ key: 'thresholdPct', value: '30' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true, thresholdPct: 30 })
+  await ui.input({ key: 'thresholdPct-other', text: '500' })
+  await settle()
+  expect(b.writes.length).toBe(2)
+  expect(b.toasts.length).toBe(1)
+  expect(b.toasts[0]!.startsWith('contextmon: thresholdPct stays 30: "500"')).toBe(true)
+})
