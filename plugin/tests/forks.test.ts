@@ -112,7 +112,7 @@ fetchTest('a_subagent_body_leaves_the_check_open', async f => {
   expect(reads).toEqual([])
   await dispatch(f, model())
   expectAdopted(f)
-}, { files: parent })
+}, { files: { ...parent, '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: false }) } })
 
 fetchTest('no_tag_of_another_session_no_check', async f => {
   const reads = parentReads(f)

@@ -30,6 +30,7 @@ for (const [name, makeBody, jumps] of [
   ['a body with no turn line takes the flag', () => fetch.plainBodyOf(messages), true],
 ] as const) {
   fetch.fetchTest(name, async f => {
+    f.files.set('/h/.claude/contextmon/config.json', JSON.stringify({ pruneSubagents: false }))
     await requestPrune(f.$, { keep: 0 })
     const event = fetch.eventOf(makeBody())
     const leave = enterMainStep(1)
