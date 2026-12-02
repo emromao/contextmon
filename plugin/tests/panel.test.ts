@@ -1,7 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS } from '../hooks/config'
-import { GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
+import { ADVICE, GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
 
@@ -12,8 +12,9 @@ test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('thresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
   expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
-test('every setting has a control in the pane', () => {
+test('every setting has a control and a recommendation in the pane', () => {
   expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).sort())
+  expect(Object.keys(ADVICE).sort()).toEqual(Object.keys(DEFAULTS).sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
   expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
@@ -28,12 +29,18 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await ui.press({ key: 'pruneSkills' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true })
-  expect((await ui.find({ key: 'thresholdPct=20' }))?.props.variant).toBe('primary')
-  await ui.press({ key: 'thresholdPct=30' })
+  expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
+  await ui.press({ key: 'set-thresholdPct' })
+  await settle()
+  expect((await ui.find({ key: 'pick-thresholdPct:20' }))?.props.label).toBe('● 20')
+  await ui.press({ key: 'pick-thresholdPct:30' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true, thresholdPct: 30 })
-  expect((await ui.find({ key: 'thresholdPct=30' }))?.props.variant).toBe('primary')
-  expect((await ui.find({ key: 'thresholdPct=20' }))?.props.variant).toBe('secondary')
+  expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
+  await ui.press({ key: 'set-thresholdPct' })
+  await settle()
+  expect((await ui.find({ key: 'pick-thresholdPct:30' }))?.props.label).toBe('● 30')
+  expect((await ui.find({ key: 'pick-thresholdPct:20' }))?.props.label).toBe('  20')
   await ui.input({ key: 'thresholdPct-other', text: '500' })
   await settle()
   expect(b.writes.length).toBe(2)
