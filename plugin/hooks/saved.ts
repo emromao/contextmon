@@ -2,7 +2,7 @@
 // to 1 file per day, so the pane can sum the last 7 days. The file of a day and a session has 1 writer.
 import type { EngineInterface } from 'claude-code'
 
-import type { Saved } from '../types'
+import type { Saved, SavedSpan } from '../types'
 import { estimateChars } from './body'
 import { claudeDir, RUN } from './config'
 import { logError } from './events'
@@ -10,8 +10,11 @@ import { logError } from './events'
 const FIELDS = ['sent', 'removed', 'rewrite', 'rerun'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
-const SHOWN_DAYS = 7
+const SPANS = [1, 7, 30] as const
 const KEPT_DAYS = 30
+// A token the prune makes the cache write again costs a write (2x) in place of a read (0.1x): 19 reads.
+// shortcut: the 5 min cache costs 11.5 reads, count the cache lifetime with each rewrite when that matters.
+const REWRITE_READS = 19
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
 const IMAGE_TOKENS = 1600
 
@@ -68,41 +71,60 @@ export function addSaved($: EngineInterface, add: Partial<Saved>): Promise<void>
   return chain
 }
 
-/** The sum of the last 7 days and the count of days with data; removes files past 30 days; never rejects. */
-export async function readSaved($: EngineInterface): Promise<{ total: Saved; days: number } | undefined> {
+/** The sums of the last 1, 7 and 30 days, each with its count of days with data; removes files past 30 days; never rejects. */
+export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undefined> {
   try {
     const dir = `${await claudeDir($)}/contextmon`
-    if (!await $.fs.exists(dir)) return { total: parseSaved('{}'), days: 0 }
+    const spans = SPANS.map(span => ({ span, days: 0, total: parseSaved('{}') }))
+    if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
-    const shown = dayOf(now - (SHOWN_DAYS - 1) * DAY_MS)
+    const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
     const kept = dayOf(now - KEPT_DAYS * DAY_MS)
-    const total = parseSaved('{}')
-    const days = new Set<string>()
+    const daily = new Map<string, Saved>()
     const old: string[] = []
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
       if (day === undefined) continue
       if (day < kept) old.push(`${dir}/${name}`)
-      if (day < shown) continue
+      if (day < firsts[firsts.length - 1]!) continue
       const one = parseSaved(await $.fs.read(`${dir}/${name}`).catch(() => '{}'))
-      for (const k of FIELDS) total[k] += one[k]
-      days.add(day)
+      const sum = daily.get(day) ?? parseSaved('{}')
+      for (const k of FIELDS) sum[k] += one[k]
+      daily.set(day, sum)
+    }
+    for (const [day, one] of daily) {
+      spans.forEach((s, i) => {
+        if (day < firsts[i]!) return
+        s.days++
+        for (const k of FIELDS) s.total[k] += one[k]
+      })
     }
     if (old.length) await $.process.run(['rm', '-f', '--', ...old], RUN).catch(() => undefined)
-    return { total, days: days.size }
+    return spans
   } catch (err) {
     logError($, `contextmon: could not read the saving: ${err instanceof Error ? err.message : String(err)}`)
     return undefined
   }
 }
 
-const short = (n: number): string => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n))
+const short = (n: number): string => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n))
+const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
-/** The pane's saving line. */
-export function savedText(s: { total: Saved; days: number } | undefined): string {
-  if (!s) return 'Saved: unknown, the read failed'
-  if (s.days === 0) return 'Saved: no data yet'
-  const { sent, removed, rewrite, rerun } = s.total
-  const pct = sent + removed > 0 ? Math.round((100 * removed) / (sent + removed)) : 0
-  return `Last ${s.days} day${s.days === 1 ? '' : 's'}: ${pct}% less input · ${short(removed)} tokens not sent · ${short(rewrite)} cache writes after prunes · ${short(rerun)} fetched again`
+/** The pane's saving table: 1 line each, a column for each span; a span with no data shows —. */
+export function savedTable(spans: unknown): string[] {
+  // A value stored by an older version has another shape until the pane reads the files again.
+  if (!Array.isArray(spans)) return ['Saved: unknown, the read failed']
+  const s = spans as SavedSpan[]
+  if (s.every(x => x.days === 0)) return ['Saved: no data yet']
+  const cell = (x: SavedSpan, f: (t: Saved) => string) => (x.days === 0 ? '—' : f(x.total)).padEnd(16)
+  const row = (label: string, f: (t: Saved) => string) => label.padEnd(20) + s.map(x => cell(x, f)).join('')
+  const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
+  return [
+    'Saved'.padEnd(20) + s.map(x => `${x.span} day${x.span === 1 ? '' : 's'}${x.days > 0 && x.days < x.span ? ` (${x.days})` : ''}`.padEnd(16)).join(''),
+    row('Input removed', pct),
+    row('Tokens not sent', t => `${short(t.removed)} / ${short(t.sent + t.removed)}`),
+    row('Cache rewrite cost', t => signed(-REWRITE_READS * t.rewrite)),
+    row('Net saved', t => signed(t.removed - REWRITE_READS * t.rewrite)),
+    row('Fetched again', t => short(t.rerun)),
+  ].map(l => l.trimEnd())
 }

@@ -9,7 +9,7 @@ import { type Config, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey 
 import { logError } from './events'
 import { dropSettings, requestPrune, requestRelease } from './fetchflow'
 import { loadState } from './prunestate'
-import { readSaved, savedText } from './saved'
+import { readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
@@ -220,7 +220,9 @@ export function registerPanel(on: On): void {
     return (
       <Box flexDirection="column">
         <Text>Context {v.pct}% · cache {v.ttl} · {v.runs} runs replaced{v.off === undefined ? '' : ` · prune off: ${v.off}`}</Text>
-        <Text>{savedText(v.saved)}</Text>
+        <Box flexDirection="column" marginY={1}>
+          {savedTable(v.saved).map((line, i) => <Text key={`saved-${i}`} bold={i === 0}>{line}</Text>)}
+        </Box>
         <Box flexDirection="row" gap={1}>
           <Button key="prune-now" label="Prune now" onPress={() => fire(act($, () => requestPrune($, { keep: 0 })))}>
             {cell('Prune now', CONTROL_BG)}

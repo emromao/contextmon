@@ -7,7 +7,8 @@ export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 's
 /** The settings pane's values: the config file and the session's status, as last read. */
 /** Tokens: sent in model requests, removed from them by the prune, written to the cache after a prune, fetched again after a prune. */
 export type Saved = { sent: number; removed: number; rewrite: number; rerun: number }
-export type PanelView = { cfg: Record<string, boolean | number | string>; pct: number; ttl: string; runs: number; off?: string; open?: string; saved?: { total: Saved; days: number } }
+export type SavedSpan = { span: number; days: number; total: Saved }
+export type PanelView = { cfg: Record<string, boolean | number | string>; pct: number; ttl: string; runs: number; off?: string; open?: string; saved?: SavedSpan[] }
 export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; restored?: string; calls?: Record<string, number> }
 
 declare module 'claude-code' {
