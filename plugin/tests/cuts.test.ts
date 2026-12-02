@@ -115,7 +115,7 @@ test('a sole reminder stays and near misses are not candidates', () => {
   const messages = [u(reminder)], [c] = candidates(messages)
   expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
   expect(candidates([u(agent + agent)])).toEqual([])
-  expect(candidates([u(agent.replace('rr', 'r')), u('<system-reminder>\n[contextmon prune: saved]'), a(skill)])).toEqual([])
+  expect(candidates([u(agent.replace('r'.repeat(10), '')), u('<system-reminder>\n[contextmon prune: saved]'), a(skill)])).toEqual([])
 })
 
 test('a repeat cut whose later copy is gone leaves the block', () => {
@@ -184,4 +184,14 @@ fetchTest('an image in the first prompt stays', async f => {
   await send(f, [prompt, call('a'), res('a'), a('done'), u('open')])
   expect(blocksOf(out().messages[0])[1]?.source).toEqual(image.source)
   expect(JSON.parse(f.files.get(STATE)!).cuts ?? []).toEqual([])
+})
+
+test('agent: the cut runs from the result to the end of the notification', () => {
+  const tail = '<diagnostics>' + 'd'.repeat(1000) + '</diagnostics><usage>1</usage>'
+  const text = '<system-reminder>\n' + agent.replace('r'.repeat(1000), 'short').replace('</result>', '</result>' + tail) + '\n</system-reminder>'
+  const messages = [{ role: 'user', content: [{ type: 'text', text }] }]
+  const [c] = candidates(messages)
+  expect([c?.kind, c?.text.slice(c.start, c.end)]).toEqual(['agent', 'short</result>' + tail])
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }])[0]?.content)
+    .toEqual([{ type: 'text', text: '<system-reminder>\n<task-notification><summary>done</summary><result>cut</result></task-notification>\n</system-reminder>' }])
 })
