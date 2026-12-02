@@ -1,5 +1,5 @@
 // The /contextmon pane: every setting with its current value, changed in place and saved at once,
-// under a status line with the 2 prune actions. The config file stays the single source.
+// under a status line and the saving tables. The config file stays the single source.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
@@ -7,7 +7,7 @@ import type { PanelView } from '../types'
 import { sessionTtl } from './cache'
 import { type Config, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
-import { dropSettings, requestPrune, requestRelease } from './fetchflow'
+import { dropSettings } from './fetchflow'
 import { loadState } from './prunestate'
 import { readSaved, savedTable } from './saved'
 
@@ -114,14 +114,6 @@ export async function openPanel($: EngineInterface): Promise<{ isPlaced: boolean
   return opened
 }
 
-async function act($: EngineInterface, run: () => Promise<string>): Promise<void> {
-  try {
-    $.ui.toast(`contextmon: ${await run()}`)
-  } catch (err) {
-    $.ui.toast(`contextmon: ${message(err)}`)
-  }
-  await refresh($)
-}
 
 export function registerPanel(on: On): void {
   on('turn.complete', async ($, e, next) => {
@@ -224,12 +216,6 @@ export function registerPanel(on: On): void {
           {savedTable(v.saved).map((line, i) => <Text key={`saved-${i}`} bold={i === 0}>{line}</Text>)}
         </Box>
         <Box flexDirection="row" gap={1}>
-          <Button key="prune-now" label="Prune now" onPress={() => fire(act($, () => requestPrune($, { keep: 0 })))}>
-            {cell('Prune now', CONTROL_BG)}
-          </Button>
-          <Button key="release" label="Release" onPress={() => fire(act($, () => requestRelease($)))}>
-            {cell('Release', CONTROL_BG)}
-          </Button>
           <Box flexGrow={1} />
           {close('close-top')}
         </Box>
