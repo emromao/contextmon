@@ -12,6 +12,10 @@ import { loadState } from './prunestate'
 
 export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
+// Each pick button sits in a slot this wide, so the buttons line up in columns: "[ compact ]" is the widest.
+const SLOT = 11
+// The most pick buttons in a row of presets, so the "other" fields line up too.
+const SLOTS = 4
 
 export const GROUPS: readonly { title: string; keys: readonly (keyof Config)[] }[] = [
   { title: 'Compact suggestion', keys: ['enabled', 'thresholdPct', 'answerTimeoutMin', 'onTimeout', 'remindEveryPts', 'urgencyStepPts', 'workflowWaitPts'] },
@@ -42,6 +46,9 @@ export function numberOptions(key: keyof typeof RANGES, current: number): { valu
 export function typedValue(key: keyof typeof RANGES, text: string): number | undefined {
   return /^\s*\d+\s*$/.test(text) ? checked(key, Number(text)) : undefined
 }
+
+// Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
+let inField = false
 
 const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-1' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
@@ -82,6 +89,7 @@ export async function clearOff($: EngineInterface): Promise<void> {
 
 /** Opens the pane with fresh values; resolves whether the surface draws it. */
 export async function openPanel($: EngineInterface): Promise<{ isPlaced: boolean }> {
+  inField = false
   const opened = await $.ui.open(OPEN)
   if (opened.isPlaced) await refresh($)
   return opened
@@ -105,6 +113,13 @@ export function registerPanel(on: On): void {
     return result
   })
 
+  on('ui.focus', { component: 'Pane', requestId: PANE }, ($, e, next) => {
+    inField = e.element?.endsWith('-other') === true
+    return next(e)
+  })
+  // Escape in an "other" field stays in the pane: Tab leaves the field, then Escape closes the pane.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, ($, e, next) => inField ? {} : next(e))
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
     const v = await read($, view)
@@ -116,10 +131,12 @@ export function registerPanel(on: On): void {
     }
     // A row of buttons in place of a Select: the arrows of a Select are too small to click.
     const pick = (key: keyof Config, options: readonly { value: string; label: string }[], current: string, toValue: (picked: string) => unknown) => (
-      <Box flexDirection="row" gap={1}>
+      <Box flexDirection="row" gap={1} minWidth={SLOTS * (SLOT + 1) - 1}>
         {options.map(o => (
-          <Button key={`${key}=${o.value}`} label={o.label} variant={o.value === current ? 'primary' : 'secondary'} dimColor={o.value !== current}
-            onPress={() => fire(save($, key, toValue(o.value)))} />
+          <Box width={SLOT}>
+            <Button key={`${key}=${o.value}`} label={o.label} variant={o.value === current ? 'primary' : 'secondary'} dimColor={o.value !== current}
+              onPress={() => fire(save($, key, toValue(o.value)))} />
+          </Box>
         ))}
       </Box>
     )
