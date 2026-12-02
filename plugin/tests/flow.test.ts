@@ -283,7 +283,7 @@ test('esc_passes_through', async ($, on) => {
 
 test('afk_is_timeout', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on)
+  const b = engine(on, { config: { onTimeout: 'nothing' } })
   await start($, clock)
   const call = $.tool.call(compactCall())
   await clock.settle()

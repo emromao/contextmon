@@ -24,12 +24,12 @@ fetchTest('a subagent body jumps inside its turn, and the session state stays as
   expect(out().messages.slice(-4)).toEqual(JSON.parse(text).messages.slice(-4))
 })
 
-fetchTest('with pruneSubagents at its default a subagent body goes out as the engine sent it', async f => {
+fetchTest('with pruneSubagents at its default a subagent body is pruned', async f => {
   config(f, { pruneSubagents: undefined })
   const event = eventOf(subBodyOf(run('a')))
   await dispatch(f, event)
-  expect(sent.at(-1)).toBe(event)
-  expect(f.rows).toEqual([])
+  expect(sent.at(-1)).not.toBe(event)
+  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside'])
 })
 
 fetchTest('a later request of the subagent keeps the note, and another subagent stays whole', async f => {
