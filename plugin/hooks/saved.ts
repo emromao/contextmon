@@ -138,9 +138,9 @@ export function savedTable(spans: unknown): string[] {
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, rerun: boolean) => {
     const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(16)
-    const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(20) + s.map(x => cell(x, f)).join('')
+    const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(20) + s.map(x => '│ ' + cell(x, f)).join('')
     return [
-      title.padEnd(20) + s.map(x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(16)).join(''),
+      title.padEnd(20) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(16)).join(''),
       row('Input removed', x => pct(pick(x))),
       row('Tokens not sent', x => `${short(pick(x).removed)} / ${short(pick(x).sent + pick(x).removed)}`),
       row('Cache rewrite cost', x => signed(-cost(x))),
