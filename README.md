@@ -128,7 +128,7 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
 
 - `<claude config dir>/contextmon/config.json`: settings. A missing or invalid value uses its default; changes take effect without a reload.
-- `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half.
+- `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
@@ -145,7 +145,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
-  - `prune-cache`: after the request of a jump in the main loop. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
+  - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
