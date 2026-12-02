@@ -9,6 +9,7 @@ import { type Config, CUT_KEYS, checked, RANGES, readConfig, writeKey } from './
 import { logError } from './events'
 import { dropSettings, requestPrune, requestRelease } from './fetchflow'
 import { loadState } from './prunestate'
+import { readSaved, savedText } from './saved'
 
 export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
@@ -89,10 +90,10 @@ const message = (err: unknown): string => err instanceof Error ? err.message : S
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
 export async function refresh($: EngineInterface, keepOpen = true): Promise<void> {
   const id = await $.session.id()
-  const [cfg, { context }, ttl, state] = await Promise.all([readConfig($), $.session.usage(), sessionTtl($, id), loadState($)])
+  const [cfg, { context }, ttl, state, saved] = await Promise.all([readConfig($), $.session.usage(), sessionTtl($, id), loadState($), readSaved($)])
   const pct = context.percent ?? (context.window > 0 ? (100 * (context.tokens ?? 0)) / context.window : 0)
   const off = state.off ?? state.stopped
-  const next: PanelView = { cfg, pct: Math.round(pct), ttl, runs: state.runs.length, ...(off === undefined ? {} : { off }) }
+  const next: PanelView = { cfg, pct: Math.round(pct), ttl, runs: state.runs.length, ...(saved === undefined ? {} : { saved }), ...(off === undefined ? {} : { off }) }
   await update($, view, prev => keepOpen && prev?.open !== undefined ? { ...next, open: prev.open } : next)
 }
 
@@ -233,6 +234,7 @@ export function registerPanel(on: On): void {
     return (
       <Box flexDirection="column">
         <Text>Context {v.pct}% · cache {v.ttl} · {v.runs} runs replaced{v.off === undefined ? '' : ` · prune off: ${v.off}`}</Text>
+        <Text>{savedText(v.saved)}</Text>
         <Box flexDirection="row" gap={1}>
           <Button key="prune-now" label="Prune now" onPress={() => fire(act($, () => requestPrune($, { keep: 0 })))}>
             {cell('Prune now', CONTROL_BG)}

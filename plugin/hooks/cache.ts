@@ -2,6 +2,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
+import { addSaved } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -53,6 +54,7 @@ export function noteJump(): void {
 
 /** What a jump's request read from the cache and wrote, with the engine's causes of its latest miss; never rejects. */
 async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }): Promise<void> {
+  void addSaved($, { rewrite: usage.cache_creation_input_tokens ?? 0 })
   const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
   await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${usage.cache_creation_input_tokens ?? 0}` + (causes?.length ? ', miss ' + causes.join('+') : ''))
 }
