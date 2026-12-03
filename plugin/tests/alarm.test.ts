@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { registerCache, resetCache } from '../hooks/cache'
+import { registerFlow } from '../hooks/flow'
 
 function fixture(toastFails = false, lifetime = '1h') {
   let stepHook!: HookFor<'turn.step'>
@@ -85,4 +86,19 @@ test('alarm: a reset clears two counted misses', async () => {
   await f.step()
   expect(f.toasts).toHaveLength(0)
   expect(f.rows).toHaveLength(0)
+})
+
+test('alarm: a landed swap clears the counted misses, a skipped load keeps them', async () => {
+  let load!: HookFor<'session.load'>
+  const swap = (result: object) => load({} as never, { messages: [] } as never, (async () => result) as never)
+  const alarmsAfter = async (result: object) => {
+    const f = fixture()
+    registerFlow(((event: string, ...rest: unknown[]) => { if (event === 'session.load') load = rest.at(-1) as never }) as On)
+    for (let i = 0; i < 3; i++) await f.step()
+    await swap(result)
+    await f.step()
+    return f.toasts.length + f.rows.length
+  }
+  expect(await alarmsAfter({ skip: 'veto' }) > 0).toBe(true)
+  expect(await alarmsAfter({ id: 'ca-2' })).toBe(0)
 })

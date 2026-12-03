@@ -136,7 +136,7 @@ export async function dropTags($: EngineInterface): Promise<void> {
   for (const name of own) {
     const path = dir + '/' + name
     // Another process of the session can have removed it: remove rejects for a missing name.
-    if (await $.fs.exists(path)) await $.fs.remove(path)
+    try { await $.fs.remove(path) } catch (e) { if (await $.fs.exists(path)) throw e }
   }
   listed.set(id, names.filter(name => !own.includes(name)))
 }
