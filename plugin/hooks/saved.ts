@@ -181,14 +181,14 @@ export function savedTable(spans: unknown): string[] {
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
-  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number) => {
+  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, agentRow = true) => {
     const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(16)
     const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(22) + s.map(x => '│ ' + cell(x, f)).join('')
     return [
       title.padEnd(22) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(16)).join(''),
       row('Input removed', x => pct(pick(x))),
       row('Tokens not sent', x => `${short(pick(x).removed)} / ${short(pick(x).sent + pick(x).removed)}`),
-      row('Subagent results cut', x => short(pick(x).agent ?? 0)),
+      ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0))] : []),
       row('Cache rewrite cost', x => signed(-cost(x))),
       row('Net saved', x => signed(pick(x).removed - cost(x))),
       row('Tokens fetched again', x => short(pick(x).rerun)),
@@ -202,6 +202,7 @@ export function savedTable(spans: unknown): string[] {
     ' ',
     ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite),
     ' ',
-    ...table('Subagents', split, x => x.sub, subCost),
+    // The result cut runs on main session requests only, so this table has no row for it.
+    ...table('Subagents', split, x => x.sub, subCost, false),
   ]
 }

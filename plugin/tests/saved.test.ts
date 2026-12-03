@@ -59,7 +59,6 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
     'Subagents             │ 1 day           │ 7 days (2)      │ 30 days (2)',
     'Input removed         │ 0%              │ 50%             │ 50%',
     'Tokens not sent       │ 0 / 0           │ 200 / 400       │ 200 / 400',
-    'Subagent results cut  │ 0               │ 5               │ 5',
     'Cache rewrite cost    │ 0               │ −115            │ −115',
     'Net saved             │ 0               │ 85              │ 85',
     'Tokens fetched again  │ 0               │ 0               │ 0'
