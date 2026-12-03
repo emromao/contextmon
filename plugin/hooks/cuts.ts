@@ -86,6 +86,17 @@ function systemRepeats(messages: BodyMessage[], select: (i: number, cut: StoredC
   })
 }
 
+export function agentCutChars(messages: readonly BodyMessage[], cuts: StoredCut[]): number {
+  if (!cuts.some(c => c.kind === 'agent')) return 0
+  let chars = 0
+  for (const c of candidates(messages)) {
+    if (c.kind !== 'agent') continue
+    const cut = cuts.find(x => x.key === c.key && x.nth === c.nth)
+    if (cut?.note !== undefined) chars += Math.max(0, c.end - c.start - cut.note.length - '</result>'.length)
+  }
+  return chars
+}
+
 export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessage[] {
   if (!cuts.length) return messages
   let out = messages

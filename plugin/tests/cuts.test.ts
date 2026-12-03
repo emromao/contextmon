@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { applyCuts, candidates, dedupeSections, imageWriter } from '../hooks/cuts'
+import { agentCutChars, applyCuts, candidates, dedupeSections, imageWriter } from '../hooks/cuts'
 import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
 import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
@@ -21,7 +21,9 @@ for (const [kind, key, value] of examples) {
     const messages = [0, 1].map(() => ({ role: 'user', content: [{ ...block, cache_control: {} }] }))
     const [first, second] = candidates(messages)
     expect([first?.kind, first?.nth, second?.nth]).toEqual([kind, 0, 1])
-    const changed = applyCuts(messages, [{ key: first!.key, kind, nth: 0, ...(kind === 'repeat' ? {} : { note: 'cut' }) }])
+    const cuts = [{ key: first!.key, kind, nth: 0, ...(kind === 'repeat' ? {} : { note: 'cut' }) }]
+    expect(agentCutChars(messages, cuts)).toBe(kind === 'agent' ? 997 : 0)
+    const changed = applyCuts(messages, cuts)
     expect(changed[1]).toEqual(messages[1])
     if (kind === 'repeat') expect(changed).toEqual(messages)
     else expect(changed[0]?.content).toEqual([{ type: 'text', text: kind === 'agent' ? agent.replace('r'.repeat(1000), 'cut') : 'cut', cache_control: {} }])
@@ -41,6 +43,10 @@ for (const [kind, key, value] of examples) {
     await send(f, messages)
     if (kind === 'image') {
       expect(blocksOf(out().messages[2])[1]).toEqual({ type: 'text', text: JSON.parse(f.files.get(STATE)!).cuts[0].note, cache_control: {} })
+    }
+    if (kind === 'agent') {
+      await settle()
+      expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!).agent > 0).toBe(true)
     }
     const cuts = JSON.parse(f.files.get(STATE)!).cuts
     expect(cuts.map((c: { kind: string }) => c.kind)).toEqual([kind])

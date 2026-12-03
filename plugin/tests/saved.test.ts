@@ -11,8 +11,8 @@ test('bodyTokens: an image counts 1600, the rest by length', () => {
   expect(bodyTokens(image)).toBe(1600 + 1)
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
-  expect(parseSaved('{"sent":5,"removed":-1,"rerun":"x"')).toEqual({ sent: 0, removed: 0, rewrite: 0, rerun: 0 })
-  expect(parseSaved('{"sent":5,"removed":-1,"rerun":"x"}')).toEqual({ sent: 5, removed: 0, rewrite: 0, rerun: 0 })
+  expect(parseSaved('{"sent":5,"removed":-1,"rerun":"x"')).toEqual({ sent: 0, removed: 0, agent: 0, rewrite: 0, rerun: 0 })
+  expect(parseSaved('{"sent":5,"removed":-1,"rerun":"x"}')).toEqual({ sent: 5, removed: 0, agent: 0, rewrite: 0, rerun: 0 })
 })
 test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days without removing old files', async () => {
   const dir = '/h/.claude/contextmon'
@@ -22,20 +22,20 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
     [dir + '/config.json']: '{}',
   } })
   f.clock.ms = 10 * DAY
-  await addSaved(f.$, { sent: 300, removed: 100 })
+  await addSaved(f.$, { sent: 300, removed: 100, agent: 20 })
   await addSaved(f.$, { rewrite: 50, rerun: 7 })
-  await addSaved(f.$, { sent: 200, removed: 200, rewrite: 10 }, true)
-  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ sent: 500, removed: 300, rewrite: 60, rerun: 7, sub: { sent: 200, removed: 200, rewrite: 10, rerun: 0 } })
+  await addSaved(f.$, { sent: 200, removed: 200, agent: 5, rewrite: 10 }, true)
+  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ sent: 500, removed: 300, agent: 25, rewrite: 60, rerun: 7, sub: { sent: 200, removed: 200, agent: 5, rewrite: 10, rerun: 0 } })
   f.clock.ms = 11 * DAY
   await addSaved(f.$, { sent: 100 })
   const s = await readSaved(f.$)
-  const zero = { sent: 0, removed: 0, rewrite: 0, rerun: 0 }
-  const main = { sent: 400, removed: 100, rewrite: 50, rerun: 7 }
-  const sub = { sent: 200, removed: 200, rewrite: 10, rerun: 0 }
+  const zero = { sent: 0, removed: 0, agent: 0, rewrite: 0, rerun: 0 }
+  const main = { sent: 400, removed: 100, agent: 20, rewrite: 50, rerun: 7 }
+  const sub = { sent: 200, removed: 200, agent: 5, rewrite: 10, rerun: 0 }
   expect(s).toEqual([
     { span: 1, days: 1, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
-    { span: 7, days: 2, total: { sent: 600, removed: 300, rewrite: 60, rerun: 7 }, split: 2, main, sub },
-    { span: 30, days: 3, total: { sent: 1600, removed: 1300, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 7, days: 2, total: { sent: 600, removed: 300, agent: 25, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 30, days: 3, total: { sent: 1600, removed: 1300, agent: 25, rewrite: 60, rerun: 7 }, split: 2, main, sub },
   ])
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   // All: the subagents' 10 rewritten tokens cost 11.5 reads each, the main 50 cost 19.
@@ -43,6 +43,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
     'Saved                 │ 1 day           │ 7 days (2)      │ 30 days (3)',
     'Input removed         │ 0%              │ 33%             │ 45%',
     'Tokens not sent       │ 0 / 100         │ 300 / 900       │ 1.3k / 2.9k',
+    'Subagent results cut  │ 0               │ 25              │ 25',
     'Cache rewrite cost    │ 0               │ −1.1k           │ −1.1k',
     'Net saved             │ 0               │ −765            │ 235',
     'Tokens fetched again  │ 0               │ 7               │ 7',
@@ -50,6 +51,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
     'Main session          │ 1 day           │ 7 days (2)      │ 30 days (2)',
     'Input removed         │ 0%              │ 20%             │ 20%',
     'Tokens not sent       │ 0 / 100         │ 100 / 500       │ 100 / 500',
+    'Subagent results cut  │ 0               │ 20              │ 20',
     'Cache rewrite cost    │ 0               │ −950            │ −950',
     'Net saved             │ 0               │ −850            │ −850',
     'Tokens fetched again  │ 0               │ 7               │ 7',
@@ -57,12 +59,13 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
     'Subagents             │ 1 day           │ 7 days (2)      │ 30 days (2)',
     'Input removed         │ 0%              │ 50%             │ 50%',
     'Tokens not sent       │ 0 / 0           │ 200 / 400       │ 200 / 400',
+    'Subagent results cut  │ 0               │ 5               │ 5',
     'Cache rewrite cost    │ 0               │ −115            │ −115',
     'Net saved             │ 0               │ 85              │ 85',
     'Tokens fetched again  │ 0               │ 0               │ 0'
   ])
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session          │ 1 day           │ 7 days          │ 30 days','Input removed         │ —               │ —               │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(8, 10)).toEqual(['Main session          │ 1 day           │ 7 days          │ 30 days','Input removed         │ —               │ —               │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })

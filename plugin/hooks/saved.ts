@@ -8,7 +8,7 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'rewrite', 'rerun'] as const
+const FIELDS = ['sent', 'removed', 'agent', 'rewrite', 'rerun'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
@@ -36,11 +36,11 @@ export function parseSaved(text: string): SavedFile {
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), rewrite: n(p.rewrite), rerun: n(p.rerun) })
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), agent: n(p.agent), rewrite: n(p.rewrite), rerun: n(p.rerun) })
   return { ...part(o), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, rewrite: 0, rerun: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, agent: 0, rewrite: 0, rerun: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -188,6 +188,7 @@ export function savedTable(spans: unknown): string[] {
       title.padEnd(22) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(16)).join(''),
       row('Input removed', x => pct(pick(x))),
       row('Tokens not sent', x => `${short(pick(x).removed)} / ${short(pick(x).sent + pick(x).removed)}`),
+      row('Subagent results cut', x => short(pick(x).agent ?? 0)),
       row('Cache rewrite cost', x => signed(-cost(x))),
       row('Net saved', x => signed(pick(x).removed - cost(x))),
       row('Tokens fetched again', x => short(pick(x).rerun)),

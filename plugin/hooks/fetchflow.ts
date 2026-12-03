@@ -1,9 +1,9 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropMark, engineMark, isFinished, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimateChars, isFinished, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
-import { applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
+import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
 import { addSaved, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
@@ -263,7 +263,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; sub?: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; agent?: number; sub?: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -440,6 +440,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
     }
 
     if (activeMain) lastMainAt = now
+    let agentTokens = 0
     const before = messages
     if (kind === 'main' && config.pruneEnabled) {
       const opener = blocksOf(body.messages.find(m => m.role === 'user') ?? { role: 'user', content: [] })[0]
@@ -453,7 +454,11 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         await saveState($, { ...await loadState($), ...(cuts.length ? { cuts } : {}), restored: seen })
         cutEvents($, added.stats)
       }
-      if (cuts.length) messages = applyCuts(messages, cuts.filter(c => enabledCut(config, c)))
+      if (cuts.length) {
+        const enabled = cuts.filter(c => enabledCut(config, c))
+        agentTokens = estimateChars(agentCutChars(messages, enabled))
+        messages = applyCuts(messages, enabled)
+      }
       if (config.pruneRepeatSections) messages = dedupeSections(messages)
     }
     const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
@@ -461,7 +466,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
     if (rewritten === undefined) return undefined
     const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
     const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
-    return first === undefined ? { body: rewritten, pruned } : { body: rewritten, first, pruned }
+    return { body: rewritten, pruned, agent: agentTokens, ...(first === undefined ? {} : { first }) }
   }).catch(async () => {
     const cause = await mayPass($, text, 'error')
     return cause === 'pass' ? undefined : { deny: cause }
@@ -506,7 +511,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     const left = bodyTokens(body)
-    void addSaved($, { sent: left, removed: bodyTokens(text) - left }, r.sub === true)
+    void addSaved($, { sent: left, removed: bodyTokens(text) - left, agent: r.agent ?? 0 }, r.sub === true)
   }
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res
