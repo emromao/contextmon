@@ -219,7 +219,7 @@ export function registerPanel(on: On): void {
     }
     const levelRow = (which: keyof typeof levelGroups) => {
       const { name, table } = levelGroups[which]
-      const current = levelOf(v.cfg, table)
+      const current = levelOf(v.cfg as Config, table)
       return (
         <Box flexDirection="row" gap={1}>
           <Text>{name.padEnd(NAME_WIDTH)}</Text>
