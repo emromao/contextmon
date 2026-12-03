@@ -1,10 +1,12 @@
 // The entry rules: the output style reminder's repeats and the skills block after a compaction.
 import { expect, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { HookFor, On } from 'claude-code'
 
 import type { Config } from '../hooks/config'
-import { NOTE, skillStubs } from '../hooks/entry'
+import { NOTE, registerEntry, skillStubs } from '../hooks/entry'
+import { registerFlow } from '../hooks/flow'
 import { engine, turnEnd } from './engine'
+import { fake } from './fake'
 
 const STYLE = 'Plain Mill output style is active. Keep it short.'
 const style = (text = STYLE, agentId?: string) => ({ type: 'output_style', text, origin: { kind: 'engine' as const }, ...(agentId === undefined ? {} : { agentId }) }) as never
@@ -116,4 +118,19 @@ test('entry: a failing dependency passes the row', async ($, on) => {
   on('ui.log', () => ({ value: undefined }) as never)
   on('prompt.attachment', (_, e) => ({ text: e.text }))
   expect(await ask($, style(), 3)).toEqual([STYLE, STYLE, STYLE])
+})
+
+// Direct calls on this module copy: a test's bottom hook cannot answer a landed session.load.
+test('entryRepeats: a landed swap lets the next copy pass, a skipped swap keeps the count', async () => {
+  const f = fake({ files: { '/h/.claude/contextmon/config.json': '{"entryRepeats":true}' } })
+  let attach!: HookFor<'prompt.attachment'>, load!: HookFor<'session.load'>
+  registerEntry(((event: string, ...rest: unknown[]) => { if (event === 'prompt.attachment') attach = rest.at(-1) as never }) as On)
+  registerFlow(((event: string, ...rest: unknown[]) => { if (event === 'session.load') load = rest.at(-1) as never }) as On)
+  const copy = async () => (await attach(f.$, style('Swap Mill output style is active.'), (async (e: { text: string }) => ({ text: e.text })) as never) as { text: string | null }).text
+  const swap = (result: object) => load(f.$, { messages: [] } as never, (async () => result) as never)
+  expect([await copy(), await copy()]).toEqual(['Swap Mill output style is active.', null])
+  await swap({ skip: 'veto' })
+  expect(await copy()).toBe(null)
+  await swap({ id: 'ca-2' })
+  expect(await copy()).toBe('Swap Mill output style is active.')
 })

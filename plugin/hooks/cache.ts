@@ -103,8 +103,13 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
   }
 }
 
+// Module state, as the engine lets a registering call return nothing to keep.
+const streams: Streams = new Map()
+
+/** Forgets the misses counted: after a swap they say nothing of the new conversation. */
+export function resetCache(): void { streams.clear() }
+
 export function registerCache(on: On): void {
-  const streams: Streams = new Map()
   on('turn.step', async function* ($, step, next) {
     // A failed clock gives NaN: the alarm then never counts the step.
     const at = $.clock.now().catch(() => NaN)

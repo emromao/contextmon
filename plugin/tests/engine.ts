@@ -94,20 +94,25 @@ export function engine(
     files.set(e.path, e.text)
     return { value: undefined }
   })
+  on('fs.rename', (_, e) => {
+    const text = files.get(e.from)
+    if (text === undefined) throw new Error('rename failed')
+    files.delete(e.from)
+    files.set(e.to, text)
+    if (e.to.endsWith('/contextmon/config.json')) {
+      saved = text
+      writes.push(text)
+    }
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    if (!files.delete(e.path)) throw new Error('remove failed')
+    return { value: undefined }
+  })
   on('process.run', (_, e) => {
     const argv = (e as { argv: string[] }).argv
     runs.push(argv)
     const last = argv.at(-1) ?? ''
-    if (argv[0] === 'mv' && last.endsWith('/contextmon/config.json')) {
-      const path = argv.at(-2)!
-      saved = files.get(path)!
-      files.delete(path)
-      writes.push(saved)
-    } else if (argv[0] === 'mv' && last.endsWith('/state.json')) {
-      const path = argv.at(-2)!
-      files.set(last, files.get(path)!)
-      files.delete(path)
-    }
     if (last.includes('"event":"')) events.push(String((JSON.parse(last) as { event?: string }).event))
     const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : ''
     return { value: { stdout, stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, interrupted: false } } as never

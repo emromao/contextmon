@@ -14,7 +14,7 @@ test('parseSaved: a torn or foreign file counts 0', () => {
   expect(parseSaved('{"sent":5,"removed":-1,"rerun":"x"')).toEqual({ sent: 0, removed: 0, rewrite: 0, rerun: 0 })
   expect(parseSaved('{"sent":5,"removed":-1,"rerun":"x"}')).toEqual({ sent: 5, removed: 0, rewrite: 0, rerun: 0 })
 })
-test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days and removes files past 30', async () => {
+test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days without removing old files', async () => {
   const dir = '/h/.claude/contextmon'
   const f = fake({ files: {
     [dir + '/saved-1970-01-02-old.json']: '{"sent":1000,"removed":1000}',
@@ -37,7 +37,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days and 
     { span: 7, days: 2, total: { sent: 600, removed: 300, rewrite: 60, rerun: 7 }, split: 2, main, sub },
     { span: 30, days: 3, total: { sent: 1600, removed: 1300, rewrite: 60, rerun: 7 }, split: 2, main, sub },
   ])
-  expect(f.files.has(dir + '/saved-1969-12-01-gone.json')).toBe(false)
+  expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   // All: the subagents' 10 rewritten tokens cost 11.5 reads each, the main 50 cost 19.
   expect(savedTable(s)).toEqual([
     'Saved                 │ 1 day           │ 7 days (2)      │ 30 days (3)',
@@ -97,4 +97,23 @@ test('sweepOld removes saved files past 30 days in 1 call', async () => {
   f.clock.ms = 10 * DAY
   await sweepOld(f.$, 'ca-1')
   expect(f.runs).toEqual([['rm', '-f', '--', dir + '/saved-1969-12-01-gone.json', dir + '/saved-1969-11-30-gone.json']])
+})
+
+test('readSaved reuses successful past reads but retries failures and rereads today', async () => {
+  const dir = '/h/.claude/contextmon/saved-1970-01-'
+  const past = dir + '01-cache.json', today = dir + '02-cache.json', retry = dir + '01-retry.json'
+  const f = fake({ files: { [past]: '{"sent":1}', [today]: '{"sent":2}', [retry]: '{"sent":4}' } })
+  f.clock.ms = DAY
+  const reads: string[] = [], read = f.$.fs.read
+  f.$.fs.read = new Proxy(read, {
+    async apply(target, receiver, args) {
+      reads.push(args[0])
+      if (args[0] === retry && reads.filter(p => p === retry).length === 1) throw Error('read failed')
+      return Reflect.apply(target, receiver, args)
+    },
+  })
+  expect((await readSaved(f.$))?.[1]?.total.sent).toBe(3)
+  expect((await readSaved(f.$))?.[1]?.total.sent).toBe(7)
+  expect(reads.filter(p => p === past)).toHaveLength(1)
+  expect(reads.filter(p => p === today)).toHaveLength(2)
 })

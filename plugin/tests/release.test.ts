@@ -34,7 +34,7 @@ fetchTest('a_failed_state_write_leaves_no_tag', async f => {
   expect(tags(f)).toEqual([])
   expect(f.files.has(STATE)).toBe(false)
   expect(await send(f, messages)).toEqual({ value: { status: 200 } })
-}, { fails: ['mv'] })
+}, { fails: ['rename'] })
 
 fetchTest('a_second_jump_writes_no_tag', async f => {
   await jump(f)
@@ -97,8 +97,21 @@ fetchTest('a_refused_first_jump_removes_its_tag_and_resends', async f => {
   expect(tags(f)).toEqual([])
   await settle()
   expect(JSON.parse(f.files.get(STATE)!)).toMatchObject({ runs: [], stopped: 'status 400' })
+  expect((await loadState(f.$)).runs).toEqual([])
   expect(f.events).toEqual(['prune', 'prune-status', 'prune-off'])
   expect(await send(f, messages)).toEqual({ value: { status: 200 } })
+})
+
+fetchTest('a_failed_undo_write_drops_the_refused_run_from_disk_and_memory', async f => {
+  const rename = f.$.fs.rename
+  f.$.fs.rename = async (from, to) => {
+    if (to === STATE && JSON.parse(f.files.get(from)!).stopped === 'status 400') throw new Error('rename failed')
+    return rename(from, to)
+  }
+  answers.push(400)
+  await jump(f)
+  expect(f.files.has(STATE)).toBe(false)
+  expect(await loadState(f.$)).toMatchObject({ runs: [], stopped: 'status 400' })
 })
 
 fetchTest('a_body_with_the_mark_alone_keeps_F2', async f => {
@@ -146,7 +159,6 @@ fetchTest('manual_release_removes_only_the_sessions_tags', async f => {
   await dispatch(f, event)
   expect(sent[0]).toBe(event)
   expect(tags(f)).toEqual([other])
-  expect(f.runs).toContainEqual(['rm', '-f', '--', TAG, second])
   await settle()
   expect(f.rows.filter(row => row.event === 'prune-release')).toEqual([expect.objectContaining({ tokens: 0 })])
   expect(JSON.parse(f.files.get(STATE)!).off).toBe('released')
@@ -199,7 +211,7 @@ fetchTest('a_release_that_cannot_save_holds_in_memory', async f => {
   const event = model()
   await dispatch(f, event)
   expect(sent[0]).toBe(event)
-}, { fails: ['mv'] })
+}, { fails: ['rename'] })
 
 fetchTest('nothing_to_release', async f => {
   expect(await requestRelease(f.$)).toBe(FETCH_TEXT.nothing)

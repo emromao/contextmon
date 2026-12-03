@@ -5,8 +5,9 @@
 // reload keeps the last reminder percent and remembers `off`.
 import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
 
-import { lastRequestMs, registerCache, sessionTtl } from './cache'
+import { lastRequestMs, registerCache, resetCache, sessionTtl } from './cache'
 import { type Config, readConfig } from './config'
+import { resetEntry } from './entry'
 import { logError, logEvent } from './events'
 import {
   type AskState,
@@ -198,6 +199,15 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
 /** Registers the compact suggestion's hooks, the cache's turn.step first. */
 export function registerFlow(on: On): void {
   registerCache(on)
+  // 1 hook for both modules: the engine refuses a second on('session.load') with no matcher. A swap (/clear, /resume, /branch, /btw, a rewind) changes the conversation: what the old one counted says nothing of the new one.
+  on('session.load', async (_$, e, next) => {
+    const r = await next(e)
+    if (!('skip' in r)) {
+      resetCache()
+      resetEntry()
+    }
+    return r
+  })
   // Reminders ride on user prompts, task notifications and scheduled prompts, not on peer or SDK turns.
   on('prompt.submit', { origin: [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'task-notification' }, { kind: 'scheduled-trigger' }] }, async ($, e, next) => {
     const line = await armLine($).catch((err: unknown) => void logError($, `contextmon: the compact suggestion arm: ${err}`))

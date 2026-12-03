@@ -42,6 +42,8 @@ export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<R
   if (latest) {
     for (const b of blocksOf(latest)) {
       if (b?.type !== 'tool_use' || typeof b.id !== 'string' || typeof b.name !== 'string' || judged.has(b.id)) continue
+      // Only the ids of the latest tool message matter.
+      if (judged.size >= 1000) judged.delete(judged.values().next().value!)
       judged.add(b.id)
       if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) reads.push(b.name)
       if (typeof b.input !== 'object' || b.input === null || Object.keys(b.input).length === 0) continue

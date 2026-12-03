@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
-export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'mv')[]; listed?: string[]; env?: Record<string, string>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
+export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'rename')[]; listed?: string[]; env?: Record<string, string>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
   const files = new Map(Object.entries(o?.files ?? {}))
   const runs: string[][] = []
   const events: string[] = []
@@ -35,6 +35,16 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
         files.set(path, text)
         return opts ? { isSet: true, version: 1 } : undefined
       },
+      rename: async (from: string, to: string) => {
+        runs.push(['rename', from, to])
+        const text = files.get(from)
+        if (text === undefined || o?.fails?.includes('rename')) throw new Error('rename failed')
+        files.delete(from)
+        files.set(to, text)
+      },
+      remove: async (path: string) => {
+        if (!files.delete(path)) throw new Error('remove failed')
+      },
       list: async (dir: string) => {
         if (o?.listFails === dir || o?.fails?.includes('list')) throw new Error('list failed')
         const prefix = dir.replace(/\/$/, '') + '/'
@@ -48,12 +58,6 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
         runs.push([...argv])
         const answer = o?.answer?.(argv)
         if (answer) return { exitCode: answer.exitCode ?? 0, stdout: answer.stdout ?? '', stderr: answer.exitCode ? 'failed' : '' }
-        if (argv[0] === 'mv') {
-          if (o?.fails?.includes('mv')) return { exitCode: 1, stdout: '', stderr: 'mv failed' }
-          const text = files.get(argv[3]!)
-          if (text !== undefined) files.set(argv[4]!, text)
-          files.delete(argv[3]!)
-        }
         if (argv[0] === 'rm') for (const path of argv.slice(3)) files.delete(path)
         try {
           const row = JSON.parse(argv.at(-1)!) as Record<string, unknown> | null

@@ -133,8 +133,11 @@ export async function dropTags($: EngineInterface): Promise<void> {
   const own = names.filter(name => name.startsWith(prefix))
   if (!own.length) return
   const dir = await tagsDir($)
-  const removed = await $.process.run(['rm', '-f', '--', ...own.map(name => dir + '/' + name)], RUN)
-  if (removed.exitCode !== 0) throw new Error(removed.stderr.trim() || 'contextmon: could not remove the tags')
+  for (const name of own) {
+    const path = dir + '/' + name
+    // Another process of the session can have removed it: remove rejects for a missing name.
+    try { await $.fs.remove(path) } catch (e) { if (await $.fs.exists(path)) throw e }
+  }
   listed.set(id, names.filter(name => !own.includes(name)))
 }
 
