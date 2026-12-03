@@ -49,7 +49,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
 | `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
 | `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
-| `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
+| `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
 
 ### Levels
 
@@ -165,7 +165,7 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 
 ## Cache rules
 
-- `shareStartCache` moves 1 cache mark and no text. Measured at the first request of a new session with a new prompt: 22,450 tokens read and 16,010 written, against 13,387 and 25,074 with the mark in its old place. Limit: a session with other instruction files reads less than before, 10,941 tokens in the same test, because the system block before the instruction block loses its mark.
+- `shareStartCache` moves 1 cache mark and no text. Measured at the first request of a new session with a new prompt: 22,450 tokens read and 16,010 written, against 13,387 and 25,074 with the mark in its old place. Limit, not measured: the system block before the instruction block loses its mark, so a new session with other instruction files can read less than before.
 
 ## Data and privacy
 
