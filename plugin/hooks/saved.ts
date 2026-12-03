@@ -184,6 +184,8 @@ const share = (n: number, of: number): string => {
   const p = of > 0 ? (100 * Math.abs(n)) / of : 0
   return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? '< 0.1' : digits(p)}%`
 }
+// The value pads to 12 columns, so the ( of each share lines up in a column.
+const withShare = (v: string, p: string): string => `${v.padEnd(12)}(${p})`
 const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
 /** The pane's saving tables: all requests, the main session, the subagents; a span with no data shows —. */
@@ -199,11 +201,11 @@ export function savedTable(spans: unknown): string[] {
     const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(22) + s.map(x => '│ ' + cell(x, f)).join('')
     return [
       title.padEnd(22) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(24)).join(''),
-      row('Tokens removed', x => `${short(pick(x).removed)} / ${short(all(x))} (${pct(pick(x))})`),
+      row('Tokens removed', x => withShare(`${short(pick(x).removed)} / ${short(all(x))}`, pct(pick(x)))),
       ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0))] : []),
-      row('Cache rewrite cost', x => `${signed(-cost(x))} (${share(-cost(x), all(x))})`),
-      row('Net saved', x => `${signed(pick(x).removed - cost(x))} (${share(pick(x).removed - cost(x), all(x))})`),
-      row('Tokens fetched again', x => `${short(pick(x).rerun)} (${share(pick(x).rerun, all(x))})`),
+      row('Cache rewrite cost', x => withShare(signed(-cost(x)), share(-cost(x), all(x)))),
+      row('Net saved', x => withShare(signed(pick(x).removed - cost(x)), share(pick(x).removed - cost(x), all(x)))),
+      row('Tokens fetched again', x => withShare(short(pick(x).rerun), share(pick(x).rerun, all(x)))),
     ].map(l => l.trimEnd())
   }
   // A span from an older version has no split until the pane reads the files again.
