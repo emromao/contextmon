@@ -7,6 +7,7 @@ export type Config = Record<typeof CUT_KEYS[number], boolean> & {
   enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: number
   pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
   entryRepeats: boolean; entrySkills: boolean
+  shareStartCache: boolean
 }
 
 export const DEFAULTS: Config = {
@@ -14,6 +15,7 @@ export const DEFAULTS: Config = {
   enabled: true, thresholdPct: 20, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 18, workflowWaitPts: 5,
   pruneEnabled: true, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true,
   entryRepeats: false, entrySkills: false,
+  shareStartCache: false,
 }
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
