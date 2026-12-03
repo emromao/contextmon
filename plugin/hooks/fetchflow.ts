@@ -188,7 +188,7 @@ function stopSub($: EngineInterface, id: string, reason: string): void {
 async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
   if (agent !== undefined) {
     const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {})
-    for (const tool of reads) void logEvent($, 'prune-read', 0, tool, agent)
+    for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
     if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
@@ -352,7 +352,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       const flag = state.flag
       if (activeMain) {
         const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
-        for (const tool of reads) void logEvent($, 'prune-read', 0, tool)
+        for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool)
         for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
         if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) })
       }

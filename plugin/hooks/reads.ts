@@ -35,17 +35,20 @@ export function removedCalls(messages: readonly BodyMessage[], runs: readonly Sp
   return removed
 }
 
-export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<Record<string, number>>): { reads: string[]; reruns: { tool: string; tokens: number }[] } {
-  const reads: string[] = []
+export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<Record<string, number>>): { reads: { tool: string; tokens: number }[]; reruns: { tool: string; tokens: number }[] } {
+  const reads: { tool: string; tokens: number }[] = []
   const reruns: { tool: string; tokens: number }[] = []
-  const latest = messages.findLast(m => m.role === 'assistant' && isToolMessage(m))
-  if (latest) {
-    for (const b of blocksOf(latest)) {
+  const at = messages.findLastIndex(m => m.role === 'assistant' && isToolMessage(m))
+  if (at >= 0) {
+    const results = new Map<string, unknown>()
+    const next = messages[at + 1]
+    if (next?.role === 'user') for (const b of blocksOf(next)) if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string') results.set(b.tool_use_id, b.content)
+    for (const b of blocksOf(messages[at]!)) {
       if (b?.type !== 'tool_use' || typeof b.id !== 'string' || typeof b.name !== 'string' || judged.has(b.id)) continue
       // Only the ids of the latest tool message matter.
       if (judged.size >= 1000) judged.delete(judged.values().next().value!)
       judged.add(b.id)
-      if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) reads.push(b.name)
+      if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) reads.push({ tool: b.name, tokens: results.has(b.id) ? Math.ceil(JSON.stringify(results.get(b.id) ?? '').length / 2.6) : 0 })
       if (typeof b.input !== 'object' || b.input === null || Object.keys(b.input).length === 0) continue
       const hash = callHash(b.name, b.input)
       if (Object.hasOwn(removed, hash)) reruns.push({ tool: b.name, tokens: removed[hash]! })

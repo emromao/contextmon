@@ -42,7 +42,7 @@ fetchTest('only the subagent that lost a call counts its tokens again', async f 
   expect(rerun()).toBe(tokens)
   await send('a', [...run('a'), tool('a6', P1), res('a6')])
   expect(f.rows.slice(1).map(r => [r.event, r.reason, r.tokens, r.agent])).toEqual([
-    ['prune-rerun', 'Bash', tokens, 'a'], ['prune-read', 'Bash', 0, 'a'],
+    ['prune-rerun', 'Bash', tokens, 'a'], ['prune-read', 'Bash', Math.ceil(JSON.stringify([{ type: 'text', text: 'out a6' }]).length / 2.6), 'a'],
   ])
 })
 
