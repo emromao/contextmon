@@ -22,7 +22,7 @@ function moveSections(body: Body): void {
         list = p.startsWith(SKILLS)
         skills ||= list
       }
-      if (p.split('```').length % 2 === 0) fence = !fence
+      if (p.split(/```|~~~/).length % 2 === 0) fence = !fence
       ;(moving ? move : stay).push(p)
     }
     if (!move.length) continue
