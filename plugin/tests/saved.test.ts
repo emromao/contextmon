@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addSaved, bodyTokens, parseSaved, readSaved, savedTable } from '../hooks/saved'
+import { addSaved, bodyTokens, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
 import { fake } from './fake'
 
 const DAY = 86_400_000
@@ -65,4 +65,36 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days and 
   expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session          │ 1 day           │ 7 days          │ 30 days','Input removed         │ —               │ —               │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
+})
+
+const ROOT = '/h/.claude/contextmon/prune'
+const TAGS = '/h/.claude/contextmon/tags'
+function sweepFake(answer?: (argv: readonly string[]) => { exitCode?: number } | undefined) {
+  return fake({
+    files: {
+      [ROOT + '/old1/state.json']: '{}', [ROOT + '/ca-1/state.json']: '{}', [ROOT + '/a.b/state.json']: '{}',
+      [TAGS + '/old1.t1']: '', [TAGS + '/ca-1.t3']: '', [TAGS + '/old10.t4']: '', [TAGS + '/old1.t2']: '', [TAGS + '/a.b.t5']: '',
+    },
+    // The own session, a "." id and a line that ends in "/" are old too.
+    answer: argv => argv[0] === 'find' ? { stdout: [ROOT + '/old1', ROOT + '/ca-1', ROOT + '/a.b', ROOT + '/x/', ''].join('\n') } : answer?.(argv),
+  })
+}
+test('sweepOld removes an old folder after its tags, never the own session or an odd id', async () => {
+  const f = sweepFake()
+  await sweepOld(f.$, 'ca-1')
+  expect(f.runs.find(argv => argv[0] === 'find')).toEqual(['find', ROOT, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', '+30'])
+  expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([['rm', '-f', '--', TAGS + '/old1.t1', TAGS + '/old1.t2'], ['rm', '-rf', '--', ROOT + '/old1']])
+})
+test('sweepOld keeps the folder when a tag removal fails', async () => {
+  const f = sweepFake(argv => argv[0] === 'rm' && argv[1] === '-f' ? { exitCode: 1 } : undefined)
+  await sweepOld(f.$, 'ca-1')
+  expect(f.runs.filter(argv => argv[0] === 'rm' && argv[1] === '-rf')).toEqual([])
+  expect(f.logs.some(line => line.startsWith('contextmon: the sweep: '))).toBe(true)
+})
+test('sweepOld removes saved files past 30 days in 1 call', async () => {
+  const dir = '/h/.claude/contextmon'
+  const f = fake({ files: { [dir + '/saved-1969-12-01-gone.json']: '{}', [dir + '/saved-1969-11-30-gone.json']: '{}', [dir + '/saved-1970-01-02-old.json']: '{}' } })
+  f.clock.ms = 10 * DAY
+  await sweepOld(f.$, 'ca-1')
+  expect(f.runs).toEqual([['rm', '-f', '--', dir + '/saved-1969-12-01-gone.json', dir + '/saved-1969-11-30-gone.json']])
 })

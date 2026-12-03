@@ -153,10 +153,6 @@ export function keptBlocks(messages: readonly BodyMessage[], run: Span): Block[]
     .flatMap(m => blocksOf(m).filter(b => b?.type === 'text').map(b => ({ type: 'text', text: b.text })))
 }
 
-export function ridersOf(messages: readonly BodyMessage[], run: Span): BodyMessage[] {
-  return messages.slice(run.start, run.end).filter(isRider)
-}
-
 export function estimate(messages: readonly BodyMessage[], span: Span): number {
   return estimateChars(messages.slice(span.start, span.end).reduce((chars, m) => chars + JSON.stringify(m).length, 0))
 }

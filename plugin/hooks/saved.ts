@@ -6,6 +6,7 @@ import type { Saved, SavedFile, SavedSpan } from '../types'
 import { estimateChars } from './body'
 import { claudeDir, RUN } from './config'
 import { logError } from './events'
+import { pruneRoot, tagsDir } from './prunestate'
 
 const FIELDS = ['sent', 'removed', 'rewrite', 'rerun'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
@@ -123,6 +124,41 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
   } catch (err) {
     logError($, `contextmon: could not read the saving: ${err instanceof Error ? err.message : String(err)}`)
     return undefined
+  }
+}
+
+const RM_BATCH = 100
+const ID = /^[A-Za-z0-9_-]{1,128}$/
+
+/** Runs `rm <flag> --` on the paths, at most RM_BATCH a call; throws on a failed call. */
+async function removeAll($: EngineInterface, flag: string, paths: string[]): Promise<void> {
+  for (let i = 0; i < paths.length; i += RM_BATCH) {
+    const done = await $.process.run(['rm', flag, '--', ...paths.slice(i, i + RM_BATCH)], RUN)
+    if (done.exitCode !== 0) throw new Error(`rm ${flag} exited ${done.exitCode}: ${done.stderr}`)
+  }
+}
+
+/** Removes saved files and other sessions' prune folders, with their tags first, past KEPT_DAYS; never rejects. */
+export async function sweepOld($: EngineInterface, ownId: string): Promise<void> {
+  try {
+    const dir = `${await claudeDir($)}/contextmon`
+    if (await $.fs.exists(dir)) {
+      const kept = dayOf(await $.clock.now() - KEPT_DAYS * DAY_MS)
+      const old = (await $.fs.list(dir)).map(({ name }) => name).filter(name => { const day = NAME.exec(name)?.[1]; return day !== undefined && day < kept })
+      if (old.length) await $.process.run(['rm', '-f', '--', ...old.map(name => `${dir}/${name}`)], RUN)
+    }
+    const root = await pruneRoot($)
+    if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return
+    const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${KEPT_DAYS}`], RUN)
+    const ids = found.stdout.split('\n').map(line => line.trim().split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
+    if (!ids.length) return
+    const tags = await tagsDir($)
+    const names = await $.fs.exists(tags) ? (await $.fs.list(tags)).map(({ name }) => name) : []
+    // A folder removed while its tags remain releases a resumed session as "state lost": tags go first.
+    await removeAll($, '-f', names.filter(name => ids.some(id => name.startsWith(id + '.'))).map(name => `${tags}/${name}`))
+    await removeAll($, '-rf', ids.map(id => `${root}/${id}`))
+  } catch (err) {
+    logError($, `contextmon: the sweep: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
 

@@ -40,9 +40,11 @@ const GATE = { plugin: 'contextmon', key: 'gate' } as const
 
 // The compaction the user chose, until the main turn ends. $.state holds it too, under PENDING: a mod
 // reload (/reload-plugins) between the answer and the turn end clears this copy, never that one.
-type Pending = { instructions?: string; tokens: number }
+type Pending = { instructions?: string; tokens: number; atMs?: number }
 let pending: Pending | undefined
 const PENDING = { plugin: 'contextmon', key: 'pending' } as const
+// A mark older than this was left by a process that ended before its turn did.
+const PENDING_MAX_AGE_MS = 60 * 60_000
 
 /** Sets the pending compaction in memory and in $.state; undefined clears both. */
 async function setPending($: EngineInterface, id: string, p: Pending | undefined): Promise<void> {
@@ -53,8 +55,16 @@ async function setPending($: EngineInterface, id: string, p: Pending | undefined
 /** The pending compaction: this instance's, else the one an earlier instance left in $.state. */
 async function pendingOf($: EngineInterface, id: string): Promise<Pending | undefined> {
   if (pending !== undefined) return pending
-  const v = (await $.state.get({ ...PENDING, id })).value
-  return v !== null && typeof v === 'object' && typeof v.tokens === 'number' ? v : undefined
+  const raw = (await $.state.get({ ...PENDING, id })).value
+  if (raw === null || typeof raw !== 'object' || typeof (raw as Pending).tokens !== 'number') return undefined
+  const v = raw as Pending
+  // A mark without its time or a failed clock read counts as fresh.
+  const now = await $.clock.now().catch(() => undefined)
+  if (typeof v.atMs === 'number' && now !== undefined && now - v.atMs > PENDING_MAX_AGE_MS) {
+    await $.state.set({ ...PENDING, id }, null)
+    return undefined
+  }
+  return v
 }
 // The compaction taken at the turn end, until its continue prompt: `typed` once a main turn started meanwhile.
 let taken: { typed: boolean } | undefined
@@ -140,7 +150,7 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   const say = (text: string): ToolCallResult => (r === 'late' ? { deny: text } : ({ ...r, context: [...(r.context ?? []), text] } as ToolCallResult))
   if (o.kind === 'timeout') {
     if (cfg.onTimeout !== 'compact') return say(TIMEOUT_TEXT)
-    await setPending($, id, { instructions: yesInstructions(e), tokens: ctx.tokens })
+    await setPending($, id, { instructions: yesInstructions(e), tokens: ctx.tokens, atMs: await $.clock.now() })
     return say(END_TURN_TEXT)
   }
   if (o.kind === 'next') return say(NOT_NOW_TEXT)
@@ -148,7 +158,7 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
     await $.state.set({ ...STATE, id }, 'off').catch((err: unknown) => logError($, `contextmon: the compact suggestion's off mark: ${err}`))
     return say(OFF_CHOSEN_TEXT)
   }
-  await setPending($, id, { instructions: o.instructions, tokens: ctx.tokens })
+  await setPending($, id, { instructions: o.instructions, tokens: ctx.tokens, atMs: await $.clock.now() })
   return say(END_TURN_TEXT)
 }
 
@@ -220,15 +230,21 @@ export function registerFlow(on: On): void {
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
-    const id = await $.session.id()
-    const p = await pendingOf($, id).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's pending read: ${err}`))
-    if (p !== undefined) {
-      await setPending($, id, undefined)
-      if (e.reason === 'answer') {
-        const mine = { typed: false }
-        taken = mine
-        $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
-      } else void logEvent($, 'dropped', p.tokens)
+    try {
+      const id = await $.session.id()
+      const p = await pendingOf($, id).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's pending read: ${err}`))
+      if (p !== undefined) {
+        await setPending($, id, undefined)
+        if (e.reason === 'answer') {
+          const mine = { typed: false }
+          taken = mine
+          $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
+        } else void logEvent($, 'dropped', p.tokens)
+      }
+    } catch (err) {
+      // A throw would leave every later main tool call refused.
+      pending = undefined
+      logError($, `contextmon: the compact suggestion's turn end: ${err}`)
     }
     return r
   })

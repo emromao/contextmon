@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { blocksOf, countMarks, engineMark, estimate, findRun, isFinished, isFresh, isRider, isToolMessage, keptBlocks, markTarget, parseBody, ridersOf, runsIn, setMark, shapeOf, startsWithThinking, turnsOf, type BodyMessage } from '../hooks/body'
+import { blocksOf, countMarks, engineMark, estimate, findRun, isFinished, isFresh, isRider, isToolMessage, keptBlocks, markTarget, parseBody, runsIn, setMark, shapeOf, startsWithThinking, turnsOf, type BodyMessage } from '../hooks/body'
 
 const u = (text: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text }] })
 const a = (text: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'text', text }] })
@@ -72,10 +72,6 @@ test('find_run_checks_the_pairs_again', () => {
 test('kept_text_riders_and_the_estimate', () => {
   expect(keptBlocks(MSGS, { start: 10, end: 12 })).toEqual([{ type: 'text', text: 'also abc' }])
   expect(keptBlocks(MSGS, { start: 2, end: 8 })).toEqual([])
-  const riders = ridersOf(MSGS, { start: 2, end: 8 })
-  expect(riders.length).toBe(2)
-  expect(riders[0]).toBe(MSGS[4])
-  expect(riders[1]).toBe(MSGS[7])
   expect(estimate(MSGS, { start: 0, end: 1 })).toBe(Math.ceil(JSON.stringify(MSGS[0]).length / 2.6))
 })
 test('marks_are_counted_and_the_engine_mark_is_the_last_one', () => {

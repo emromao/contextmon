@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { dropMemory, loadState, nextFile, pruneDir, saveState, setMemory, writeState } from '../hooks/prunestate'
+import { claimNext, dropMemory, loadState, nextFile, pruneDir, saveState, setMemory, writeState } from '../hooks/prunestate'
 import { fake } from './fake'
 
 const DIR = '/h/.claude/contextmon/prune/ca-1'
@@ -119,4 +119,25 @@ test('a_failed_transcript_write_does_not_stop_the_file_write', async () => {
   const state = { runs: [RUN1], fails: 0 }
   await saveState(f.$, state)
   expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
+})
+
+test('claim_next_skips_a_file_made_between_the_list_and_the_write', async () => {
+  const f = fake({ files: { [DIR + '/p1.md']: 'one', [DIR + '/p2.md']: 'two' } })
+  const list = f.$.fs.list
+  let lists = 0
+  f.$.fs.list = (async (dir: string) => {
+    const names = await list(dir)
+    if (lists++ === 0) f.files.set(DIR + '/p3.md', 'other')
+    return names
+  }) as typeof list
+  expect(await claimNext(f.$, DIR)).toEqual({ file: DIR + '/p4.md', name: 'p4' })
+  expect(f.files.get(DIR + '/p3.md')).toBe('other')
+  expect(f.files.get(DIR + '/p4.md')).toBe('')
+})
+test('claim_next_throws_after_5_refused_claims', async () => {
+  const f = fake()
+  let writes = 0
+  f.$.fs.write = (async () => (writes++, { isSet: false, version: 1 })) as never
+  await expect(claimNext(f.$, DIR)).rejects.toThrow('contextmon: could not claim a prune file')
+  expect(writes).toBe(5)
 })

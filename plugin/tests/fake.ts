@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
-export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'mv')[]; listed?: string[]; env?: Record<string, string> }): Fake {
+export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'mv')[]; listed?: string[]; env?: Record<string, string>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
   const files = new Map(Object.entries(o?.files ?? {}))
   const runs: string[][] = []
   const events: string[] = []
@@ -28,9 +28,12 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
         if (o?.fails?.includes('read') || text === undefined) throw new Error('read failed')
         return text
       },
-      write: async (path: string, text: string) => {
+      write: async (path: string, text: string, opts?: { ifVersion?: number }) => {
         if (o?.writeFails === true || o?.writeFails === path) throw new Error('write failed')
+        // An exclusive create: an existing file keeps its content.
+        if (opts?.ifVersion === 0 && files.has(path)) return { isSet: false, version: 1 }
         files.set(path, text)
+        return opts ? { isSet: true, version: 1 } : undefined
       },
       list: async (dir: string) => {
         if (o?.listFails === dir || o?.fails?.includes('list')) throw new Error('list failed')
@@ -43,6 +46,8 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
     process: {
       run: async (argv: readonly string[]) => {
         runs.push([...argv])
+        const answer = o?.answer?.(argv)
+        if (answer) return { exitCode: answer.exitCode ?? 0, stdout: answer.stdout ?? '', stderr: answer.exitCode ? 'failed' : '' }
         if (argv[0] === 'mv') {
           if (o?.fails?.includes('mv')) return { exitCode: 1, stdout: '', stderr: 'mv failed' }
           const text = files.get(argv[3]!)
