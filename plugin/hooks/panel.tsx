@@ -21,14 +21,17 @@ const HEADING_FG = '#ffffff'
 const CHANGED_FG = 'yellow'
 // The title row of a saving table: bold cyan, so each table starts apart from its rows.
 const TABLE_HEAD_FG = 'cyan'
-// A changed setting: a mark before its name. The name column and the control column, so every control and description start in one column.
-const NAME_WIDTH = 22
+// A changed setting: a mark before its name. The name column is as wide as the longest setting name, so every control starts 1 space after it.
+const NAME_WIDTH = Math.max(...Object.keys(DEFAULTS).map(key => key.length))
 const CONTROL_WIDTH = 14
 // A pick pads its value to this, so "[ 5      ▾ ]" is as wide as "[ On | Off ]"; a longer value widens its pick.
 const VALUE_WIDTH = 6
 
+// showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
+type SettingKey = Exclude<keyof Config, 'showAdvanced'>
+
 /** What each setting does, in 1 line beside its control. */
-const ABOUT: Record<keyof Config, string> = {
+const ABOUT: Record<SettingKey, string> = {
   enabled: 'The compact reminders, the dialog and the Workflow gate',
   thresholdPct: 'Context percent where the reminders start',
   answerTimeoutMin: 'Minutes the dialog waits for an answer; 0: no limit',
@@ -54,7 +57,7 @@ const ABOUT: Record<keyof Config, string> = {
   shareStartSections: 'Also the style, agent and skill lists; needs shareStartCache',
 }
 
-export const GROUPS: readonly { title: string; keys: readonly (keyof Config)[] }[] = [
+export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
   { title: 'Compact suggestion', keys: ['enabled', 'thresholdPct', 'answerTimeoutMin', 'onTimeout', 'remindEveryPts', 'urgencyStepPts', 'workflowWaitPts'] },
   { title: 'Prune', keys: ['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
@@ -245,13 +248,13 @@ export function registerPanel(on: On): void {
       const current = levelOf(v.cfg as Config, table)
       return (
         <Box flexDirection="row" gap={1}>
-          <Text>{name.padEnd(NAME_WIDTH)}</Text>
-          {LEVELS.map(level => framed(
-            <Button key={`level-${which}:${level}`} plain label={level} onPress={() => fire(saveLevel($, which, level))}>
+          <Text>{name.padEnd(NAME_WIDTH + 2)}</Text>
+          {[...LEVELS, 'custom' as const].map(level => framed(
+            // custom is no preset: a press shows the settings, to change them by hand.
+            <Button key={`level-${which}:${level}`} plain label={level} onPress={() => fire(level === 'custom' ? save($, 'showAdvanced', true) : saveLevel($, which, level))}>
               {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
             </Button>,
           ))}
-          {current === 'custom' ? <Text dimColor>custom</Text> : null}
         </Box>
       )
     }
@@ -281,7 +284,11 @@ export function registerPanel(on: On): void {
         </Box>
         {levelRow('prune')}
         {levelRow('compact')}
-        {GROUPS.map(group => (
+        <Box flexDirection="row" gap={1}>
+          <Text>{'Show advanced'.padEnd(NAME_WIDTH + 2)}</Text>
+          {control('showAdvanced')}
+        </Box>
+        {(v.cfg.showAdvanced === true ? GROUPS : []).map(group => (
           <Box flexDirection="column" marginTop={1}>
             <Box width="100%" backgroundColor={HEADING_BG}>
               <Text bold color={HEADING_FG}>{group.title}</Text>
@@ -289,9 +296,10 @@ export function registerPanel(on: On): void {
             {group.keys.map(key => (
               <Box flexDirection="column">
                 <Box flexDirection="row" gap={1}>
-                  <Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text>
-                  <Text>{key.padEnd(NAME_WIDTH)}</Text>
-                  <Box width={CONTROL_WIDTH}>{control(key)}</Box>
+                  {/* No shrink: a description too long for the row wraps in its own column and leaves the columns before it whole. */}
+                  <Box flexShrink={0}><Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text></Box>
+                  <Box flexShrink={0}><Text>{key.padEnd(NAME_WIDTH)}</Text></Box>
+                  <Box width={CONTROL_WIDTH} flexShrink={0}>{control(key)}</Box>
                   <Text dimColor>{ABOUT[key]}</Text>
                 </Box>
                 {optionRows(key)}

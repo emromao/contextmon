@@ -15,7 +15,7 @@ test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
 test('every setting has a control in the pane', () => {
-  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).sort())
+  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced').sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
   expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
@@ -23,13 +23,13 @@ test('typedValue: whole numbers in range, nothing else', () => {
   for (const bad of ['abc', '-5', '1e9', '20.5', '0', '', '999']) expect(typedValue('thresholdPct', bad)).toBeUndefined()
 })
 test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) => {
-  const b = engine(on)
+  const b = engine(on, { config: { showAdvanced: true } })
   await bind($)
   const ui = await mount($)
   await settle()
   await ui.press({ key: 'pruneSkills' })
   await settle()
-  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true })
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true })
   expect(await ui.find({ key: 'reset-pruneSkills' })).toBeUndefined()
   expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
   await ui.press({ key: 'set-thresholdPct' })
@@ -37,7 +37,7 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   expect((await ui.find({ key: 'pick-thresholdPct:20' }))?.props.label).toBe('● 20')
   await ui.press({ key: 'pick-thresholdPct:30' })
   await settle()
-  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true, thresholdPct: 30 })
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true, thresholdPct: 30 })
   expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
   await ui.press({ key: 'set-thresholdPct' })
   await settle()
@@ -51,7 +51,7 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
 })
 
 test('pane paints the whole toggle and pick, and describes each setting', async ($, on) => {
-  engine(on)
+  engine(on, { config: { showAdvanced: true } })
   await bind($)
   const ui = await mount($)
   await settle()
@@ -65,6 +65,9 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect((await ui.find({ key: 'set-onTimeout' }))?.props.label).toBe(' compact ▾ ')
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
   expect(await ui.find({ type: 'Text', text: 'The idle jump runs' })).toBeDefined()
+  // Every control starts 1 space after the longest setting name, in the level rows too.
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  for (const name of ['pruneThresholdTokens', 'enabled'.padEnd(20), 'Pruning'.padEnd(22), 'Show advanced'.padEnd(22)]) expect(texts).toContain(name)
 })
 
 test('pane shows and saves the two levels', async ($, on) => {
@@ -75,7 +78,7 @@ test('pane shows and saves the two levels', async ($, on) => {
   const text = (value: string) => ui.find({ type: 'Text', text: value })
   expect(await text('Levels')).toBeDefined()
   for (const [which, current] of [['prune', 'medium'], ['compact', 'high']]) {
-    for (const level of ['off', 'low', 'medium', 'high', 'max']) {
+    for (const level of ['off', 'low', 'medium', 'high', 'max', 'custom']) {
       const button = await ui.find({ key: 'level-' + which + ':' + level })
       expect(button?.props.label).toBe(level)
       expect(button?.children[0]).toMatchObject({ props: { backgroundColor: level === current ? '#1f7a1f' : '#000000' } })
@@ -94,7 +97,30 @@ test('pane shows and saves the two levels', async ($, on) => {
   await ui.press({ key: 'level-compact:off' })
   await settle()
   expect(JSON.parse(b.writes[1]!).enabled).toBe(false)
+  expect(await ui.find({ key: 'pruneImages' })).toBeUndefined()
+  await ui.press({ key: 'showAdvanced' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(true)
   await ui.press({ key: 'pruneImages' })
   await settle()
-  expect(await text('custom')).toBeDefined()
+  expect((await ui.find({ key: 'level-prune:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
+  expect((await ui.find({ key: 'level-prune:max' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#000000' } })
+})
+
+test('pane hides the settings until advanced is shown; the custom level shows them', async ($, on) => {
+  const b = engine(on, { config: { pruneKeepTurns: 3 } })
+  await bind($)
+  const ui = await mount($)
+  await settle()
+  expect(await ui.find({ key: 'pruneEnabled' })).toBeUndefined()
+  expect((await ui.find({ key: 'level-prune:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
+  expect((await ui.find({ key: 'level-compact:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#000000' } })
+  await ui.press({ key: 'level-prune:custom' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneKeepTurns: 3, showAdvanced: true })
+  expect(await ui.find({ key: 'pruneEnabled' })).toBeDefined()
+  await ui.press({ key: 'showAdvanced' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(false)
+  expect(await ui.find({ key: 'pruneEnabled' })).toBeUndefined()
 })

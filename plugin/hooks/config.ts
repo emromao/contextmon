@@ -8,6 +8,8 @@ export type Config = Record<typeof CUT_KEYS[number], boolean> & {
   pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
   entryRepeats: boolean; entrySkills: boolean
   shareStartCache: boolean; shareStartSections: boolean
+  // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
+  showAdvanced: boolean
 }
 
 export const DEFAULTS: Config = {
@@ -16,6 +18,7 @@ export const DEFAULTS: Config = {
   pruneEnabled: true, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true,
   entryRepeats: false, entrySkills: false,
   shareStartCache: false, shareStartSections: false,
+  showAdvanced: false,
 }
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
@@ -26,10 +29,11 @@ const pruneOff = {
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneSubagents: false,
   pruneImages: false, pruneAgentResults: false, pruneSkills: false, pruneRepeats: false,
   pruneRestoredFiles: false, pruneRepeatSections: false, entryRepeats: false, entrySkills: false,
+  shareStartCache: false, shareStartSections: false,
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThresholdTokens: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneInsideTurn: true, pruneSubagents: true }
-const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentResults: true, pruneSkills: true, pruneRestoredFiles: true, entryRepeats: true, entrySkills: true }
+const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentResults: true, pruneSkills: true, pruneRestoredFiles: true, entryRepeats: true, entrySkills: true, shareStartCache: true, shareStartSections: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
   max: { ...pruneHigh, pruneThresholdTokens: 2500, pruneRepeats: true, pruneRepeatSections: true },
