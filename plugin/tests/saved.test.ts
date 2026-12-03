@@ -40,31 +40,27 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   // All: the subagents' 10 rewritten tokens cost 11.5 reads each, the main 50 cost 19.
   expect(savedTable(s)).toEqual([
-    'Saved                 │ 1 day           │ 7 days (2)      │ 30 days (3)',
-    'Input removed         │ 0%              │ 33%             │ 45%',
-    'Tokens not sent       │ 0 / 100         │ 300 / 900       │ 1.3k / 2.9k',
-    'Subagent results cut  │ 0               │ 25              │ 25',
-    'Cache rewrite cost    │ 0               │ −1.1k           │ −1.1k',
-    'Net saved             │ 0               │ −765            │ 235',
-    'Tokens fetched again  │ 0               │ 7               │ 7',
+    'Saved                 │ 1 day                   │ 7 days (2)              │ 30 days (3)',
+    'Tokens removed        │ 0 / 100 (0%)            │ 300 / 900 (33%)         │ 1.3k / 2.9k (45%)',
+    'Subagent results cut  │ 0                       │ 25                      │ 25',
+    'Cache rewrite cost    │ 0 (0%)                  │ −1.1k (−118%)           │ −1.1k (−37%)',
+    'Net saved             │ 0 (0%)                  │ −765 (−85%)             │ 235 (8.1%)',
+    'Tokens fetched again  │ 0 (0%)                  │ 7 (0.8%)                │ 7 (0.2%)',
     ' ',
-    'Main session          │ 1 day           │ 7 days (2)      │ 30 days (2)',
-    'Input removed         │ 0%              │ 20%             │ 20%',
-    'Tokens not sent       │ 0 / 100         │ 100 / 500       │ 100 / 500',
-    'Subagent results cut  │ 0               │ 20              │ 20',
-    'Cache rewrite cost    │ 0               │ −950            │ −950',
-    'Net saved             │ 0               │ −850            │ −850',
-    'Tokens fetched again  │ 0               │ 7               │ 7',
+    'Main session          │ 1 day                   │ 7 days (2)              │ 30 days (2)',
+    'Tokens removed        │ 0 / 100 (0%)            │ 100 / 500 (20%)         │ 100 / 500 (20%)',
+    'Cache rewrite cost    │ 0 (0%)                  │ −950 (−190%)            │ −950 (−190%)',
+    'Net saved             │ 0 (0%)                  │ −850 (−170%)            │ −850 (−170%)',
+    'Tokens fetched again  │ 0 (0%)                  │ 7 (1.4%)                │ 7 (1.4%)',
     ' ',
-    'Subagents             │ 1 day           │ 7 days (2)      │ 30 days (2)',
-    'Input removed         │ 0%              │ 50%             │ 50%',
-    'Tokens not sent       │ 0 / 0           │ 200 / 400       │ 200 / 400',
-    'Cache rewrite cost    │ 0               │ −115            │ −115',
-    'Net saved             │ 0               │ 85              │ 85',
-    'Tokens fetched again  │ 0               │ 0               │ 0'
+    'Subagents             │ 1 day                   │ 7 days (2)              │ 30 days (2)',
+    'Tokens removed        │ 0 / 0 (0%)              │ 200 / 400 (50%)         │ 200 / 400 (50%)',
+    'Cache rewrite cost    │ 0 (0%)                  │ −115 (−29%)             │ −115 (−29%)',
+    'Net saved             │ 0 (0%)                  │ 85 (21%)                │ 85 (21%)',
+    'Tokens fetched again  │ 0 (0%)                  │ 0 (0%)                  │ 0 (0%)'
   ])
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(8, 10)).toEqual(['Main session          │ 1 day           │ 7 days          │ 30 days','Input removed         │ —               │ —               │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session          │ 1 day                   │ 7 days                  │ 30 days','Tokens removed        │ —                       │ —                       │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })

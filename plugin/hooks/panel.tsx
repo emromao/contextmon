@@ -249,12 +249,12 @@ export function registerPanel(on: On): void {
       return (
         <Box flexDirection="row" gap={1}>
           <Text>{name.padEnd(NAME_WIDTH + 2)}</Text>
-          {[...LEVELS, 'custom' as const].map(level => framed(
+          {[...LEVELS, 'custom' as const].map(level => (level === 'custom' ? [<Text key={`gap-${which}`}> </Text>] : []).concat(framed(
             // custom is no preset: a press shows the settings, to change them by hand.
             <Button key={`level-${which}:${level}`} plain label={level} onPress={() => fire(level === 'custom' ? save($, 'showAdvanced', true) : saveLevel($, which, level))}>
               {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
             </Button>,
-          ))}
+          )))}
         </Box>
       )
     }
