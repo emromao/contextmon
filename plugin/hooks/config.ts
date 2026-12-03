@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 export const CUT_KEYS = ['pruneImages', 'pruneAgentResults', 'pruneSkills', 'pruneRepeats', 'pruneRestoredFiles', 'pruneRepeatSections'] as const
 
 export type Config = Record<typeof CUT_KEYS[number], boolean> & {
-  enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: 0 | 5 | 10
+  enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: number
   pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
   entryRepeats: boolean; entrySkills: boolean
 }
@@ -34,8 +34,8 @@ export const PRUNE_LEVELS: LevelTable = {
 }
 export const COMPACT_LEVELS: LevelTable = {
   off: { enabled: false, onTimeout: 'nothing', workflowWaitPts: 0 },
-  low: { enabled: true, thresholdPct: 30, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 5 }, // operator asked 3: waits on the key's allowed values
-  medium: { enabled: true, thresholdPct: 25, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 5 }, // operator asked 3: waits on the key's allowed values
+  low: { enabled: true, thresholdPct: 30, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 3 },
+  medium: { enabled: true, thresholdPct: 25, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 3 },
   high: { enabled: true, thresholdPct: 20, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 18, workflowWaitPts: 5 },
   max: { enabled: true, thresholdPct: 15, answerTimeoutMin: 2, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 10 },
 }
@@ -45,7 +45,7 @@ export function levelOf(cfg: Config, table: LevelTable): Level | 'custom' {
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
+export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], workflowWaitPts: [0, 10], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -55,7 +55,6 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
     if (key === 'onTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
-    if (key === 'workflowWaitPts') return raw === 0 || raw === 5 || raw === 10 ? raw : undefined
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]
     const n = Math.round(raw) || 0 // || 0: no -0

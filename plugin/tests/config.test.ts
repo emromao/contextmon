@@ -39,7 +39,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
   const all = { enabled: false, thresholdPct: 35, answerTimeoutMin: 0, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 50, workflowWaitPts: 0, ...PRUNE_DEFAULTS }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
-  expect(parseConfig('{"enabled":"yes","thresholdPct":0,"answerTimeoutMin":51,"onTimeout":"x","remindEveryPts":4,"urgencyStepPts":"20","workflowWaitPts":7}')).toEqual(DEFAULTS)
+  expect(parseConfig('{"enabled":"yes","thresholdPct":0,"answerTimeoutMin":51,"onTimeout":"x","remindEveryPts":4,"urgencyStepPts":"20","workflowWaitPts":11}')).toEqual(DEFAULTS)
   expect(parseConfig('{"thresholdPct":20.6}').thresholdPct).toBe(21)
   expect(parseConfig('{"thresholdPct":1e9}').thresholdPct).toBe(20)
 })

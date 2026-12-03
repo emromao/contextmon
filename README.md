@@ -34,7 +34,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `onTimeout` | string | `compact` | `nothing` or `compact` |
 | `remindEveryPts` | int | 10 | 5-50: growth that sends the next reminder |
 | `urgencyStepPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
-| `workflowWaitPts` | int | 5 | 0, 5 or 10; 0: a new Workflow never waits |
+| `workflowWaitPts` | int | 5 | 0 to 10; 0: a new Workflow never waits |
 | `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |
 | `pruneThresholdTokens` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
@@ -69,8 +69,8 @@ A level is read from the settings on each draw and is never stored; the defaults
 | Level | Enabled | Threshold (%) | Timeout (min) | On timeout | Remind every (points) | Urgency step (points) | Workflow wait (points) |
 |---|---|---:|---:|---|---:|---:|---:|
 | off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 |
-| low | on | 30 | 10 | nothing | 10 | 20 | 5 |
-| medium | on | 25 | 5 | compact | 10 | 20 | 5 |
+| low | on | 30 | 10 | nothing | 10 | 20 | 3 |
+| medium | on | 25 | 5 | compact | 10 | 20 | 3 |
 | high | on | 20 | 5 | compact | 10 | 18 | 5 |
 | max | on | 15 | 2 | compact | 5 | 10 | 10 |
 

@@ -39,12 +39,12 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   answerTimeoutMin: [0, 5, 10, 20],
   remindEveryPts: [5, 10, 20],
   urgencyStepPts: [10, 20, 30],
+  workflowWaitPts: [0, 5, 10],
   pruneThresholdTokens: [5000, 10000, 20000],
   pruneKeepTurns: [0, 1, 2],
 }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
   onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
-  workflowWaitPts: [{ value: '0', label: 'off' }, { value: '5', label: '5' }, { value: '10', label: '10' }],
 }
 
 /** The buttons of a whole-number key: its presets and the current value, ascending. */
