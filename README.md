@@ -148,7 +148,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`.
-  - `prune-rerun`: the tool name when the same tool and input as a removed call are used again.
+  - `prune-rerun`: the tool name when the same tool and input as a removed call are used again. Only the calls in the request body count. A call that a tool makes inside its own script is not in the body, so where the model runs its tools through such a script, a rerun needs the same script text again, and this event and the pane row "Tokens fetched again" read low. `prune-read` still shows each read of a prune file.
   - `prune-release`: the cause listed in Guard for an automatic release, no reason for a manual release; `tokens` is 0.
   - `prune-adopt`: the number of adopted runs; `tokens` is 0.
 - Prune state: a stored run’s optional `drop` lists the zero-based system rider numbers omitted from its replacement. The value `off: 'released'` means pruning is off for this session.
