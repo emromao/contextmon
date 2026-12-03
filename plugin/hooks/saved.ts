@@ -42,6 +42,8 @@ const zero = (): Saved => ({ sent: 0, removed: 0, rewrite: 0, rerun: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
+// A file of a past day no longer changes.
+const past = new Map<string, SavedFile>()
 const held = new Map<string, SavedFile>()
 let chain: Promise<void> = Promise.resolve()
 
@@ -81,7 +83,7 @@ export function addSaved($: EngineInterface, add: Partial<Saved>, sub = false): 
   return chain
 }
 
-/** The sums of the last 1, 7 and 30 days, each with its count of days with data; removes files past 30 days; never rejects.
+/** The sums of the last 1, 7 and 30 days, each with its count of days with data; never rejects.
  * `main` and `sub` sum only the files with the split, and `split` counts their days. */
 export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undefined> {
   try {
@@ -90,15 +92,21 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
-    const kept = dayOf(now - KEPT_DAYS * DAY_MS)
+    const today = dayOf(now)
     const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
-    const old: string[] = []
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
-      if (day === undefined) continue
-      if (day < kept) old.push(`${dir}/${name}`)
-      if (day < firsts[firsts.length - 1]!) continue
-      const one = parseSaved(await $.fs.read(`${dir}/${name}`).catch(() => '{}'))
+      if (day === undefined || day < firsts[firsts.length - 1]!) continue
+      const path = `${dir}/${name}`
+      let one = day < today ? past.get(path) : undefined
+      if (!one) {
+        const text = await $.fs.read(path).catch(() => undefined)
+        one = parseSaved(text ?? '{}')
+        if (day < today && text !== undefined) {
+          if (past.size >= 2000) past.clear()
+          past.set(path, one)
+        }
+      }
       const sum = daily.get(day) ?? { total: zero(), split: false, main: zero(), sub: zero() }
       addTo(sum.total, one)
       if (one.sub) {
@@ -119,7 +127,6 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
         addTo(s.sub, one.sub)
       })
     }
-    if (old.length) await $.process.run(['rm', '-f', '--', ...old], RUN).catch(() => undefined)
     return spans
   } catch (err) {
     logError($, `contextmon: could not read the saving: ${err instanceof Error ? err.message : String(err)}`)

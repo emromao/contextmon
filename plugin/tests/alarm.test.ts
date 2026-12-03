@@ -1,10 +1,11 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
-import { registerCache } from '../hooks/cache'
+import { registerCache, resetCache } from '../hooks/cache'
 
 function fixture(toastFails = false, lifetime = '1h') {
   let stepHook!: HookFor<'turn.step'>
+  resetCache()
   registerCache(((_event: string, hook: never) => { stepHook = hook }) as On)
   let now = 0
   const rows: string[] = [], toasts: string[] = [], debug: string[] = []
@@ -24,7 +25,7 @@ function fixture(toastFails = false, lifetime = '1h') {
     const output = await stepHook($, input, (() => stream) as never).next()
     expect(output.value).toBe(result)
   }
-  return { step, rows, toasts, debug, wait: (ms: number) => { now += ms } }
+  return { reset: resetCache, step, rows, toasts, debug, wait: (ms: number) => { now += ms } }
 }
 
 test('alarm: a subagent alerts once per run, and a hit rearms it', async () => {
@@ -75,4 +76,13 @@ test('alarm: the main loop on a 5 min lifetime reads a step after 5 minutes as l
   f.wait(300001); await f.step()
   expect(f.rows).toHaveLength(0)
   await f.step(); expect(f.rows).toHaveLength(1)
+})
+
+test('alarm: a reset clears two counted misses', async () => {
+  const f = fixture()
+  for (let i = 0; i < 3; i++) await f.step()
+  f.reset()
+  await f.step()
+  expect(f.toasts).toHaveLength(0)
+  expect(f.rows).toHaveLength(0)
 })

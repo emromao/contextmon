@@ -58,3 +58,11 @@ test('only the newest assistant message with calls is judged', () => {
   // The older call was not judged: as the newest call, its id still reports the rerun.
   expect(checkCalls([call('old', 'Bash', input)], removed)).toEqual({ reads: [], reruns: [{ tool: 'Bash', tokens: 7 }] })
 })
+
+test('the oldest judged id expires after 1000 others', () => {
+  resetReads()
+  const judge = (id: number) => checkCalls([call(String(id), 'Read', { file_path: '/c/contextmon/prune/s1/p1.md' })], {})
+  for (let i = 0; i <= 1000; i++) judge(i)
+  expect(judge(1)).toEqual(EMPTY)
+  expect(judge(0).reads).toEqual(['Read'])
+})

@@ -50,6 +50,9 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
   return null
 }
 
+/** Forgets the copies seen: after a swap the conversation may no longer hold the kept copy. */
+export function resetEntry(): void { counts.clear() }
+
 export function registerEntry(on: On): void {
   on('prompt.attachment', async ($, e, next) => {
     const d = await decide($, e as never).catch((err: unknown) => void logError($, `contextmon: the entry rules: ${err}`))
