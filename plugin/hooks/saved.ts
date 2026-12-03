@@ -171,7 +171,19 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
   }
 }
 
-const short = (n: number): string => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n))
+// 1 decimal below 10, a whole number from 10: 9.9, 10, 999k, 1M, 1.5B.
+const digits = (v: number): string => v < 9.95 ? String(Math.round(v * 10) / 10) : String(Math.round(v))
+const short = (n: number): string => {
+  if (n < 999.5) return String(Math.round(n))
+  const units = ['k', 'M', 'B', 'T']
+  let i = 0
+  while (i < units.length - 1 && n / 1e3 ** (i + 1) >= 999.5) i++
+  return digits(n / 1e3 ** (i + 1)) + units[i]
+}
+const share = (n: number, of: number): string => {
+  const p = of > 0 ? (100 * Math.abs(n)) / of : 0
+  return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? '< 0.1' : digits(p)}%`
+}
 const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
 /** The pane's saving tables: all requests, the main session, the subagents; a span with no data shows —. */
@@ -182,16 +194,16 @@ export function savedTable(spans: unknown): string[] {
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, agentRow = true) => {
-    const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(16)
+    const all = (x: SavedSpan) => pick(x).sent + pick(x).removed
+    const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(24)
     const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(22) + s.map(x => '│ ' + cell(x, f)).join('')
     return [
-      title.padEnd(22) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(16)).join(''),
-      row('Input removed', x => pct(pick(x))),
-      row('Tokens not sent', x => `${short(pick(x).removed)} / ${short(pick(x).sent + pick(x).removed)}`),
+      title.padEnd(22) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(24)).join(''),
+      row('Tokens removed', x => `${short(pick(x).removed)} / ${short(all(x))} (${pct(pick(x))})`),
       ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0))] : []),
-      row('Cache rewrite cost', x => signed(-cost(x))),
-      row('Net saved', x => signed(pick(x).removed - cost(x))),
-      row('Tokens fetched again', x => short(pick(x).rerun)),
+      row('Cache rewrite cost', x => `${signed(-cost(x))} (${share(-cost(x), all(x))})`),
+      row('Net saved', x => `${signed(pick(x).removed - cost(x))} (${share(pick(x).removed - cost(x), all(x))})`),
+      row('Tokens fetched again', x => `${short(pick(x).rerun)} (${share(pick(x).rerun, all(x))})`),
     ].map(l => l.trimEnd())
   }
   // A span from an older version has no split until the pane reads the files again.
@@ -200,9 +212,9 @@ export function savedTable(spans: unknown): string[] {
   return [
     ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x)),
     ' ',
-    ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite),
+    ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite, false),
     ' ',
-    // The result cut runs on main session requests only, so this table has no row for it.
+    // The result cut shows once, in the first table.
     ...table('Subagents', split, x => x.sub, subCost, false),
   ]
 }
