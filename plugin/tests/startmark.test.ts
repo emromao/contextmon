@@ -66,6 +66,12 @@ test('moveStartMark with sections: a style paragraph that reads like a section s
   expect(body.system.at(-1)).toEqual(block(style + '\n\n' + SKILLS))
   expect(body.messages[1]).toEqual({ role: 'system', content: 'hooks\n\n# MCP Server Instructions\n\nm1\n\ndate' })
 })
+
+test('moveStartMark with sections: a backtick marker inside a line of a tilde fence leaves the fence open', () => {
+  const style = '# Output Style: s\nrule\n\n~~~sh\necho \'```\'\n\n# a comment\n~~~\n\nlast rule'
+  const body = JSON.parse(moveStartMark(request({ note: 'hooks\n\n' + style + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate' }), true)!)
+  expect(body.system.at(-1)).toEqual(block(style + '\n\n' + SKILLS))
+})
 test('moveStartMark with sections: a block that holds only the sections stays, with its cache mark', () => {
   const messages = [{ role: 'user', content: [block(RULES), block('p1')] }, { role: 'system', content: [{ ...block(SECTIONS + '\n\n' + SKILLS), cache_control: MARK }, block(' ')] }]
   expect(moveStartMark(request({ extra: { messages } }), true)).toBe(moveStartMark(request({ extra: { messages } })))

@@ -12,7 +12,7 @@ function moveSections(body: Body): void {
   for (const block of blocks) {
     if (block?.type !== 'text' || typeof block.text !== 'string') continue
     const move: string[] = [], stay: string[] = []
-    let moving = false, list = false, skills = false, fence = false
+    let moving = false, list = false, skills = false, fence = ''
     for (const p of block.text.split('\n\n')) {
       // The skill list ends at the first paragraph that is no list item.
       if (list && !p.startsWith('- ')) moving = list = false
@@ -22,7 +22,8 @@ function moveSections(body: Body): void {
         list = p.startsWith(SKILLS)
         skills ||= list
       }
-      if (p.split(/```|~~~/).length % 2 === 0) fence = !fence
+      // A fence closes at a line that starts with its own marker.
+      for (const [, mark = ''] of p.matchAll(/^ {0,3}(```|~~~)/gm)) fence = !fence ? mark : mark === fence ? '' : fence
       ;(moving ? move : stay).push(p)
     }
     if (!move.length) continue
