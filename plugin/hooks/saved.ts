@@ -11,6 +11,8 @@ import { pruneRoot, tagsDir } from './prunestate'
 const FIELDS = ['sent', 'removed', 'rewrite', 'rerun'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
+// A write is dated at its call and lands later: a day's files can still change this long after the day ends.
+const SETTLE_MS = 3_600_000
 const SPANS = [1, 7, 30] as const
 const KEPT_DAYS = 30
 // A token the prune makes the cache write again costs a write (2x) in place of a read (0.1x): 19 reads.
@@ -42,7 +44,7 @@ const zero = (): Saved => ({ sent: 0, removed: 0, rewrite: 0, rerun: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
-// A file of a past day no longer changes.
+// A file of a day that ended over SETTLE_MS ago no longer changes.
 const past = new Map<string, SavedFile>()
 const held = new Map<string, SavedFile>()
 let chain: Promise<void> = Promise.resolve()
@@ -92,17 +94,17 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
-    const today = dayOf(now)
+    const settled = dayOf(now - SETTLE_MS)
     const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
       if (day === undefined || day < firsts[firsts.length - 1]!) continue
       const path = `${dir}/${name}`
-      let one = day < today ? past.get(path) : undefined
+      let one = day < settled ? past.get(path) : undefined
       if (!one) {
         const text = await $.fs.read(path).catch(() => undefined)
         one = parseSaved(text ?? '{}')
-        if (day < today && text !== undefined) {
+        if (day < settled && text !== undefined) {
           if (past.size >= 2000) past.clear()
           past.set(path, one)
         }
