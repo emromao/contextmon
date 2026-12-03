@@ -43,7 +43,7 @@ export function engine(
     noReading?: boolean
   } = {},
 ) {
-  const s = { pct: o.pct ?? 30, id: 'ca-1' }
+  const s = { pct: o.pct ?? 30, id: 'ca-1', seen: undefined as number | undefined }
   const open: Dialog[] = []
   const compacts: { instructions?: string }[] = []
   const prompts: Prompt[] = []
@@ -116,6 +116,8 @@ export function engine(
     return { value: { value: marks.get(mark), version: versionOf(mark) } } as never
   })
   on('state.set', (_, e, next) => {
+    if (s.seen !== undefined && e.key === 'panel' && e.value?.value)
+      return next({ ...e, value: { ...e.value, value: { ...e.value.value, seen: s.seen } } })
     const r = e as { key: string; id?: string; value: unknown; ifVersion?: number }
     if (!KEYS.has(r.key)) return next(e)
     const mark = markOf(r)

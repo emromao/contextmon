@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { checked, claudeDir, DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, levelOf, writeKeys, checked, claudeDir, DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
 
@@ -109,4 +109,27 @@ test('writeKey: a failed mv removes the temp file and rejects', async () => {
   expect(t.runs.map(r => r.argv)).toEqual([['mv', '-f', '--', temp, CONFIG], ['rm', '-f', '--', temp]])
   expect(t.runs.every(r => r.timeoutMs === 5000)).toBe(true)
   expect(t.files).toEqual({ [CONFIG]: '{"other":1}' })
+})
+
+
+test('levels match only their listed settings', () => {
+  expect(levelOf(DEFAULTS, PRUNE_LEVELS)).toBe('medium')
+  expect(levelOf(DEFAULTS, COMPACT_LEVELS)).toBe('high')
+  for (const table of [PRUNE_LEVELS, COMPACT_LEVELS]) {
+    for (const level of LEVELS) {
+      for (const [key, value] of Object.entries(table[level])) expect(checked(key as keyof Config, value)).toBe(value)
+      expect(levelOf({ ...DEFAULTS, ...table[level] }, table)).toBe(level)
+    }
+  }
+  expect(levelOf({ ...DEFAULTS, pruneKeepTurns: 3 }, PRUNE_LEVELS)).toBe('custom')
+  expect(levelOf({ ...DEFAULTS, thresholdPct: 21 }, COMPACT_LEVELS)).toBe('custom')
+})
+
+test('writeKeys validates the batch before writing and keeps unknown keys', async () => {
+  const t = fileEngine({ [CONFIG]: '{"future":2}' })
+  await expect(writeKeys(t.$, { enabled: false, thresholdPct: 0 })).rejects.toThrow('contextmon: thresholdPct is not valid')
+  expect(t.writes).toHaveLength(0)
+  await writeKeys(t.$, { enabled: false, thresholdPct: 30 })
+  expect(t.writes).toHaveLength(1)
+  expect(JSON.parse(t.files[CONFIG]!)).toEqual({ future: 2, enabled: false, thresholdPct: 30 })
 })

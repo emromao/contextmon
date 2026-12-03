@@ -15,7 +15,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 ## Commands
 
-- `/contextmon`: open the settings pane. The pane starts with a "Metrics" header bar. Below it, a table shows the measured saving of the last 1, 7 and 30 days: the share of input the prune removed from the requests it rewrote, the tokens not sent out of the tokens the requests would have sent, the cost of the cache writes after prunes in cache-read tokens (1 written token counts as 19 reads, the price of the 1 hour cache), the net saving, and the tokens fetched again. A vertical line separates the columns, and the title row of each table is bold cyan. Two more tables split the same numbers into the main session and the subagents. A subagent rewrite counts 11.5 reads per written token, the price of the 5 minute cache. Its “Tokens fetched again” row counts calls repeated by the same identified subagent after their removal. Days counted before version 0.2.20 show — in these 2 tables. A column with fewer days of data than its span shows the count of days, for example `7 days (2)`. Each session adds its numbers to 1 file per day, `contextmon/saved-<date>-<session>.json` in the Claude config directory, and the pane removes files older than 30 days. The days count up from the first day with data. The pane has no prune buttons, so a stray press cannot prune or release: use the commands below. Below it, the 21 settings in 4 groups: Compact suggestion, Prune, Cuts, Entry. Each group starts with a header bar. An on/off setting is a button `[ On | Off ]` that toggles, its active word on green (on) or red (off). A setting with choices shows its value as a button `<value> ▾`: a press opens its options under the row, ● and green on the current one, and a whole-number setting adds a field for another whole number in range. A press on an option saves it and closes the list. A setting changed from its default shows a yellow ● before its name and a button `↺ <default>` after its control, which sets the default back. An open list marks the default option with a dim "default". A red Close button sits at the top right and at the bottom. Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
+- `/contextmon`: open the settings pane. The pane starts with a "Metrics" header bar. Below it, a table shows the measured saving of the last 1, 7 and 30 days: the share of input the prune removed from the requests it rewrote, the tokens not sent out of the tokens the requests would have sent, the cost of the cache writes after prunes in cache-read tokens (1 written token counts as 19 reads, the price of the 1 hour cache), the net saving, and the tokens fetched again. A vertical line separates the columns, and the title row of each table is bold cyan. Two more tables split the same numbers into the main session and the subagents. A subagent rewrite counts 11.5 reads per written token, the price of the 5 minute cache. Its “Tokens fetched again” row counts calls repeated by the same identified subagent after their removal. Days counted before version 0.2.20 show — in these 2 tables. A column with fewer days of data than its span shows the count of days, for example `7 days (2)`. Each session adds its numbers to 1 file per day, `contextmon/saved-<date>-<session>.json` in the Claude config directory, and the pane removes files older than 30 days. The days count up from the first day with data. The pane has no prune buttons, so a stray press cannot prune or release: use the commands below. Below the Metrics tables, a "Levels" block has two rows of five buttons (off, low, medium, high and max): one for Pruning and one for Compact suggestion. Pressing a button saves all its settings in one write. The current level is green; settings that fit no level show "custom". Below the levels are the 21 settings in 4 groups: Compact suggestion, Prune, Cuts, Entry. Each group starts with a header bar. An on/off setting is a button `[ On | Off ]` that toggles, its active word on green (on) or red (off). A setting with choices shows its value as a button `<value> ▾`: a press opens its options under the row, ● and green on the current one, and a whole-number setting adds a field for another whole number in range. A press on an option saves it and closes the list. A setting changed from its default shows a yellow ● before its name and a button `↺ <default>` after its control, which sets the default back. An open list marks the default option with a dim "default". A red Close button sits at the top right and at the bottom. Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
 - `/contextmon on`: enable suggestions and clear this session's “Not this session” choice.
 - `/contextmon off`: disable suggestions without changing the threshold.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
@@ -49,6 +49,30 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
 | `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
 | `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
+
+### Levels
+
+A level is read from the settings on each draw and is never stored; the defaults are Pruning medium and Compact suggestion high. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0.
+
+**Pruning**
+
+| Level | Prune | Jump (tokens) | Turns kept | Idle | Inside turn | Subagents | Cuts enabled | Entry rules enabled |
+|---|---|---:|---:|---|---|---|---|---|
+| off | off | unchanged | unchanged | off | off | off | none | none |
+| low | on | 20000 | 2 | on | off | off | none | none |
+| medium | on | 5000 | 0 | on | on | on | none | none |
+| high | on | 5000 | 0 | on | on | on | images, agent results, skills, restored files | repeats, skills |
+| max | on | 2500 | 0 | on | on | on | all six | repeats, skills |
+
+**Compact suggestion**
+
+| Level | Enabled | Threshold (%) | Timeout (min) | On timeout | Remind every (points) | Urgency step (points) | Workflow wait (points) |
+|---|---|---:|---:|---|---:|---:|---:|
+| off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 |
+| low | on | 30 | 10 | nothing | 10 | 20 | 5 |
+| medium | on | 25 | 5 | compact | 10 | 20 | 5 |
+| high | on | 20 | 5 | compact | 10 | 18 | 5 |
+| max | on | 15 | 2 | compact | 5 | 10 | 10 |
 
 ## Prune
 
