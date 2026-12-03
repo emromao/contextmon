@@ -129,16 +129,22 @@ function queueWrite($: EngineInterface, state: PruneState, updateMemory: boolean
     const temp = dir + '/.state.json.' + crypto.randomUUID() + '.tmp'
     try {
       await $.fs.write(temp, JSON.stringify(state))
-      const moved = await $.process.run(['mv', '-f', '--', temp, dir + '/state.json'], RUN)
-      if (moved.exitCode !== 0) throw new Error(moved.stderr.trim() || 'contextmon: could not write prune state')
+      await $.fs.rename(temp, dir + '/state.json')
     } catch (err) {
-      await $.process.run(['rm', '-f', '--', temp], RUN).catch(() => undefined)
+      await $.fs.remove(temp).catch(() => undefined)
       throw err
     }
     if (updateMemory) memory.set(id, state)
   })
   tail = write.catch(() => undefined)
   return write
+}
+
+/** Removes the session's state file, so a restart reads the transcript copy in its place; never rejects. */
+export async function dropStateFile($: EngineInterface): Promise<void> {
+  try {
+    await $.fs.remove((await pruneDir($)) + '/state.json')
+  } catch { /* Missing, or the disk refuses this too. */ }
 }
 
 /** Writes the whole state file in call order, without changing memory. */

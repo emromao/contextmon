@@ -43,7 +43,7 @@ test('an_unreadable_state_file_turns_the_prune_off_and_a_failed_move_rejects', a
   dropMemory()
   expect((await loadState(fake({ files: { [DIR + '/state.json']: '{"runs":[],"fails":0}' }, fails: ['read'] }).$)).off).toBe('state')
   dropMemory()
-  const f = fake({ fails: ['mv'] })
+  const f = fake({ fails: ['rename'] })
   await expect(saveState(f.$, { runs: [RUN1], fails: 0 })).rejects.toThrow()
   expect([...f.files.keys()]).toEqual([])
   await expect(nextFile(fake({ fails: ['list'] }).$, DIR)).rejects.toThrow()
@@ -73,7 +73,7 @@ test('state_writes_land_in_call_order_and_write_state_leaves_the_memory', async 
   await Promise.all([first, second])
   expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual({ runs: [RUN1], fails: 0 })
   const names = f.runs.map(argv => argv[0])
-  expect(names.indexOf('mv')).toBeLessThan(names.lastIndexOf('mkdir'))      // the second write starts after the first one ends
+  expect(names).toEqual(['mkdir', 'rename', 'mkdir', 'rename'])
   await writeState(f.$, { runs: [], fails: 2 })
   expect((await loadState(f.$)).runs).toEqual([RUN1])                       // the memory still holds the saved state
 })

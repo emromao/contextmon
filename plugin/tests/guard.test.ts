@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { logEvent } from '../hooks/events'
 import { catchFetch, requestPrune, resetFetch } from '../hooks/fetchflow'
-import { engineBody, mayPass, tagName } from '../hooks/guard'
+import { dropTags, engineBody, mayPass, tagName, tagsOf } from '../hooks/guard'
 import { dropMemory, loadState, setMemory, type PruneState } from '../hooks/prunestate'
 import { settle, type Fake } from './fake'
 import { a, bodyOf, call, dispatch, eventOf, fetchTest, given, ORIGIN, res, send, sent, STATE, u } from './fetchhelp'
@@ -41,6 +41,13 @@ test('tagName_writes_an_unfit_id_as_a_dash', () => {
   expect(tagName('ca-1', fit)).toBe('ca-1.' + fit)
   for (const id of ['', 't1', '../' + fit, 'x'.repeat(129)]) expect(tagName('ca-1', id)).toBe('ca-1.-')
 })
+
+fetchTest('dropTags_skips_a_tag_removed_after_listing', async f => {
+  expect(await tagsOf(f.$)).toEqual(['ca-1.-'])
+  f.files.delete(TAG)
+  await dropTags(f.$)
+  expect(await tagsOf(f.$)).toEqual([])
+}, { files: { [TAG]: 'tag' } })
 
 fetchTest('mayPass_checks_for_runs_saved_during_the_tag_read', async f => {
   const list = f.$.fs.list
@@ -146,13 +153,13 @@ fetchTest('a_body_that_is_no_text_waits_for_a_queued_jump', async f => {
   let started!: () => void, finish!: () => void
   const saving = new Promise<void>(resolve => { started = resolve })
   const allowSave = new Promise<void>(resolve => { finish = resolve })
-  const run = f.$.process.run
-  f.$.process.run = async (argv, options) => {
-    if (argv[0] === 'mv' && argv.at(-1) === STATE) {
+  const rename = f.$.fs.rename
+  f.$.fs.rename = async (from, to) => {
+    if (to === STATE) {
       started()
       await allowSave
     }
-    return run(argv, options)
+    return rename(from, to)
   }
   const jump = send(f, messages)
   await saving

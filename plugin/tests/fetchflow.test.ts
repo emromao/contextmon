@@ -290,7 +290,7 @@ fetchTest('a_failed_state_move_removes_the_prune_file_and_sends_no_note', async 
   expect(f.runs).toContainEqual(['rm', '-f', '--', P1])
   expect(f.files.has(P1)).toBe(false)
   expect(out().messages.map(strip)).toEqual(messages)
-}, { fails: ['mv'] })
+}, { fails: ['rename'] })
 fetchTest('a_refused_later_jump_resends_only_acknowledged_notes', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [...T1, u('p2')])

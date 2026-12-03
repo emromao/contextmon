@@ -9,7 +9,7 @@ import { addSaved, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
-import { claimNext, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
+import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
@@ -535,7 +535,10 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
         if (i < 0) return false
         const gone = new Set(state.runs.slice(i).map(run => run.first))
         const cuts = state.cuts?.filter(c => c.run === undefined || !gone.has(c.run))
-        await remember($, { ...state, cuts: cuts?.length ? cuts : undefined, runs: state.runs.slice(0, i), flag: undefined, stopped: `status ${status}` })
+        const restored = { ...state, cuts: cuts?.length ? cuts : undefined, runs: state.runs.slice(0, i), flag: undefined, stopped: `status ${status}` }
+        await setMemory($, restored)
+        // A stale file would bring the refused run back after a restart.
+        await writeState($, restored).catch(() => dropStateFile($))
         if (unsent === r.first) unsent = undefined
         if (i === 0) await dropTags($)
         void logEvent($, 'prune-off', 0, `status ${status}`)

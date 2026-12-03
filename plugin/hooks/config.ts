@@ -128,10 +128,9 @@ export async function writeKeys($: EngineInterface, values: Partial<Config>): Pr
   const temp = `${path.slice(0, path.lastIndexOf('/'))}/.config.json.${crypto.randomUUID()}.tmp`
   try {
     await $.fs.write(temp, next)
-    const moved = await $.process.run(['mv', '-f', '--', temp, path], RUN)
-    if (moved.exitCode !== 0) throw new Error(moved.stderr.trim() || `contextmon: could not write ${path}`)
+    await $.fs.rename(temp, path)
   } catch (err) {
-    await $.process.run(['rm', '-f', '--', temp], RUN).catch(() => undefined)
+    await $.fs.remove(temp).catch(() => undefined)
     throw err
   }
 }

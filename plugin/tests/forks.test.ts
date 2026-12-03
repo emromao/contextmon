@@ -86,16 +86,18 @@ fetchTest('a_lost_state_of_the_other_session_takes_nothing', async f => {
 }, { files: tag })
 
 fetchTest('a_state_write_that_fails_takes_nothing_and_checks_again', async f => {
-  const run = f.$.process.run
-  f.$.process.run = async (argv, options) => argv[0] === 'mv' && argv.at(-1) === STATE
-    ? { exitCode: 1, stdout: '', stderr: 'mv failed', isStdoutTruncated: false, isStderrTruncated: false } : run(argv, options)
+  const rename = f.$.fs.rename
+  f.$.fs.rename = async (from, to) => {
+    if (to === STATE) throw new Error('rename failed')
+    return rename(from, to)
+  }
   const event = model()
   const leave = enterMainStep(messages.length)
   try {
     expect(await dispatch(f, event)).toEqual({ value: { status: 200 } })
   } finally {
     leave()
-    f.$.process.run = run
+    f.$.fs.rename = rename
   }
   expect(sent.at(-1)).toBe(event)
   expect(f.files.has(STATE)).toBe(false)
