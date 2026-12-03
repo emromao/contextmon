@@ -53,6 +53,16 @@ test('moveStartMark with sections: the tool lists between the sections stay in t
 test('moveStartMark with sections: with no system message, no skill list or nothing else in the message, only the mark moves', () => {
   for (const note of [undefined, 'hooks\n\n# Language\nen', SECTIONS + '\n\n' + SKILLS]) expect(moveStartMark(request({ note }), true)).toBe(moveStartMark(request({ note })))
 })
+test('moveStartMark with sections: a style paragraph that reads like a section start, or stands in a code fence, moves with the style', () => {
+  const style = '# Output Style: s\nrule\n\nThe following examples show the shape.\n\n```sh\nrun\n\n# a comment\n```\n\nlast rule'
+  const body = JSON.parse(moveStartMark(request({ note: 'hooks\n\n' + style + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate' }), true)!)
+  expect(body.system.at(-1)).toEqual(block(style + '\n\n' + SKILLS))
+  expect(body.messages[1]).toEqual({ role: 'system', content: 'hooks\n\n# MCP Server Instructions\n\nm1\n\ndate' })
+})
+test('moveStartMark with sections: a block that holds only the sections stays, with its cache mark', () => {
+  const messages = [{ role: 'user', content: [block(RULES), block('p1')] }, { role: 'system', content: [{ ...block(SECTIONS + '\n\n' + SKILLS), cache_control: MARK }, block(' ')] }]
+  expect(moveStartMark(request({ extra: { messages } }), true)).toBe(moveStartMark(request({ extra: { messages } })))
+})
 
 const START = [u(RULES), u('p1')]
 const on = { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true }) } }
