@@ -38,7 +38,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 })
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { enabled: false, thresholdPct: 35, answerTimeoutMin: 0, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 50, workflowWaitPts: 0, shareStartCache: true, shareStartSections: true, ...PRUNE_DEFAULTS }
+  const all = { enabled: false, thresholdPct: 35, answerTimeoutMin: 0, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 50, workflowWaitPts: 0, shareStartCache: true, shareStartSections: true, showAdvanced: true, ...PRUNE_DEFAULTS }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"enabled":"yes","thresholdPct":0,"answerTimeoutMin":51,"onTimeout":"x","remindEveryPts":4,"urgencyStepPts":"20","workflowWaitPts":11}')).toEqual(DEFAULTS)
   expect(parseConfig('{"thresholdPct":20.6}').thresholdPct).toBe(21)
@@ -74,6 +74,14 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
   expect(Object.fromEntries(t.files)).toEqual({ [CONFIG]: '{"other":1}' })
 })
 
+test('the two levels set every setting; the pane state stays out of them', () => {
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced').sort())
+  expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartSections: false })
+  expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartSections: true })
+  expect(levelOf({ ...DEFAULTS, shareStartCache: true }, PRUNE_LEVELS)).toBe('custom')
+  expect(DEFAULTS.showAdvanced).toBe(false)
+  expect(parseConfig('{"showAdvanced":true}').showAdvanced).toBe(true)
+})
 test('levels match only their listed settings', () => {
   expect(levelOf(DEFAULTS, PRUNE_LEVELS)).toBe('medium')
   expect(levelOf(DEFAULTS, COMPACT_LEVELS)).toBe('high')
