@@ -218,10 +218,11 @@ fetchTest('dropSettings reads the file again', async f => {
 fetchTest('a read and a rerun log 1 event each', async f => {
   config(f)
   const read: BodyMessage = { role: 'assistant', content: [{ type: 'tool_use', id: 'read', name: 'Read', input: { file_path: P1 } }] }
-  const text = bodyOf([u('p'), read])
+  const text = bodyOf([u('p'), read, res('read')])
   await send(f, text)
   await send(f, text)
-  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-read', reason: 'Read', tokens: 0 })])
+  const size = Math.ceil(JSON.stringify([{ type: 'text', text: 'out read' }]).length / 2.6)
+  expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-read', reason: 'Read', tokens: size })])
   await send(f)
   const tokens = JSON.parse(f.files.get(STATE)!).calls[callHash('Bash', blocksOf(tool('t1'))[0]!.input)]
   expect(tokens).toBeGreaterThan(0)
