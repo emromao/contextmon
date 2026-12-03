@@ -272,7 +272,14 @@ export function registerPanel(on: On): void {
         <Box flexDirection="column" marginY={1}>
           {savedTable(v.saved).map((line, i, all) => {
             const head = i === 0 || all[i - 1] === ' '
-            return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
+            // Each share in brackets: red for a cost or a loss, green for a saving.
+            const bad = line.startsWith('Cache rewrite cost') || line.startsWith('Tokens fetched again')
+            const parts = head ? [line] : line.split(/(\([^)]*%\))/)
+            return (
+              <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>
+                {parts.map((part, j) => j % 2 === 0 ? part : <Text key={String(j)} color={bad || part.includes('−') ? 'red' : 'green'}>{part}</Text>)}
+              </Text>
+            )
           })}
         </Box>
         <Box flexDirection="row" gap={1}>
