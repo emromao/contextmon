@@ -32,7 +32,7 @@ export const GROUPS: readonly { title: string; keys: readonly (keyof Config)[] }
   { title: 'Prune', keys: ['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
-  { title: 'Cache', keys: ['shareStartCache'] },
+  { title: 'Cache', keys: ['shareStartCache', 'shareStartSections'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {

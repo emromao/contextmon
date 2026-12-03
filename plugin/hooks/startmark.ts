@@ -1,7 +1,45 @@
-import { bodyKind, parseBody } from './body'
+import { blocksOf, bodyKind, parseBody, type Body } from './body'
 
-/** The request text with the last unscoped system cache mark moved to the instruction block; undefined when the request does not fit. */
-export function moveStartMark(text: string): string | undefined {
+const MOVED = /^(?:# Output Style|# Language\b|Available agent types for the Agent tool:|The following skills are available)/
+const SECTION = /^(?:# |The following (?:deferred tools|MCP servers|skills) |Available agent types )/
+const SKILLS = 'The following skills are available'
+
+/** The output style, language, agent list and skill list leave the first system message and become the last system block. Every other section stays: the tool lists and the MCP instructions differ between starts. */
+function moveSections(body: Body): void {
+  const message = body.messages.find(m => m.role === 'system')
+  if (!message || !Array.isArray(body.system)) return
+  const blocks = blocksOf(message)
+  for (const block of blocks) {
+    if (block?.type !== 'text' || typeof block.text !== 'string') continue
+    const move: string[] = [], stay: string[] = []
+    let moving = false, list = false, skills = false, fence = ''
+    for (const p of block.text.split('\n\n')) {
+      // The skill list ends at the first paragraph that is no list item.
+      if (list && !p.startsWith('- ')) moving = list = false
+      // A paragraph inside a code fence starts no section.
+      if (!fence && SECTION.test(p)) {
+        moving = MOVED.test(p)
+        list = p.startsWith(SKILLS)
+        skills ||= list
+      }
+      // A fence closes at a line that starts with its own marker.
+      for (const [, mark = ''] of p.matchAll(/^ {0,3}(```|~~~)/gm)) fence = !fence ? mark : mark === fence ? '' : fence
+      ;(moving ? move : stay).push(p)
+    }
+    if (!move.length) continue
+    if (!skills) return
+    const rest = stay.join('\n\n')
+    // The block keeps some text and its cache mark: with nothing else in it, the sections stay.
+    if (!rest.trim()) return
+    if (typeof message.content === 'string') message.content = rest
+    else block.text = rest
+    body.system.push({ type: 'text', text: move.join('\n\n') })
+    return
+  }
+}
+
+/** The request text with the last unscoped system cache mark moved to the instruction block, and with `sections` the start sections moved before it; undefined when the request does not fit. */
+export function moveStartMark(text: string, sections = false): string | undefined {
   const body = parseBody(text)
   if (!body || bodyKind(body) !== 'main' || !Array.isArray(body.system)) return undefined
   const user = body.messages[0]
@@ -12,5 +50,6 @@ export function moveStartMark(text: string): string | undefined {
   if (!source) return undefined
   target.cache_control = source.cache_control
   delete source.cache_control
+  if (sections) moveSections(body)
   return JSON.stringify(body)
 }

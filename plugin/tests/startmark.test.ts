@@ -9,9 +9,15 @@ import { a, answers, call, fetchTest, given, MARK, out, res, send, sent, sys, u 
 const block = (text: string) => ({ type: 'text', text })
 const RULES = '<system-reminder>rules'
 const SYSTEM = [block('x; cc_turn_origin=human;'), { ...block('shared'), cache_control: { ...MARK, scope: 'global' } }, { ...block('early'), cache_control: MARK }, { ...block('last'), cache_control: MARK }]
-function request(o: { system?: unknown; first?: Record<string, unknown>; extra?: Record<string, unknown> } = {}): string {
-  return JSON.stringify({ model: 'm', system: o.system ?? SYSTEM, messages: [{ role: 'user', content: [o.first ?? block(RULES), block('p1')] }], ...o.extra })
+function request(o: { system?: unknown; first?: Record<string, unknown>; extra?: Record<string, unknown>; note?: string } = {}): string {
+  const note = o.note === undefined ? [] : [{ role: 'system', content: o.note }]
+  return JSON.stringify({ model: 'm', system: o.system ?? SYSTEM, messages: [{ role: 'user', content: [o.first ?? block(RULES), block('p1')] }, ...note], ...o.extra })
 }
+const SECTIONS = '# Output Style: s\nrule\n\n# Language\nen\n\nAvailable agent types for the Agent tool:\n- x: y'
+const SKILLS = 'The following skills are available:\n\n- one\n- two'
+const NOTE = 'hooks\n\n' + SECTIONS + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate'
+const NOTE_LEFT = 'hooks\n\n# MCP Server Instructions\n\nm1\n\ndate'
+const TOOLS = 'The following deferred tools are now available via ToolSearch.\nt1\n\nThe following MCP servers are still connecting:\nc7\n\nIf the request fits one of these servers, call ToolSearch.'
 
 test('moveStartMark: the last unscoped system mark moves to the instruction block, the rest stays', () => {
   expect(JSON.parse(moveStartMark(request())!)).toEqual({
@@ -32,6 +38,44 @@ test('moveStartMark: a request that does not fit stays as it is', () => {
     request({ system: [SYSTEM[0], SYSTEM[1]] }),
   ]) expect(moveStartMark(text)).toBeUndefined()
 })
+test('moveStartMark with sections: the style, agent and skill sections become the last system block, the MCP section stays', () => {
+  const body = JSON.parse(moveStartMark(request({ note: NOTE }), true)!)
+  expect(body.system).toEqual([SYSTEM[0], SYSTEM[1], SYSTEM[2], block('last'), block(SECTIONS + '\n\n' + SKILLS)])
+  expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
+  expect(body.messages[1]).toEqual({ role: 'system', content: NOTE_LEFT })
+})
+test('moveStartMark with sections: the tool lists between the sections stay in the message', () => {
+  const note = 'hooks\n\n# Output Style: s\nrule\n\n# Language\nen\n\n' + TOOLS + '\n\nAvailable agent types for the Agent tool:\n- x: y\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate'
+  const body = JSON.parse(moveStartMark(request({ note }), true)!)
+  expect(body.system.at(-1)).toEqual(block(SECTIONS + '\n\n' + SKILLS))
+  expect(body.messages[1]).toEqual({ role: 'system', content: 'hooks\n\n' + TOOLS + '\n\n# MCP Server Instructions\n\nm1\n\ndate' })
+})
+test('moveStartMark with sections: with no system message, no skill list or nothing else in the message, only the mark moves', () => {
+  for (const note of [undefined, 'hooks\n\n# Language\nen', SECTIONS + '\n\n' + SKILLS]) expect(moveStartMark(request({ note }), true)).toBe(moveStartMark(request({ note })))
+})
+test('moveStartMark with sections: a style paragraph that reads like a section start, or stands in a code fence, moves with the style', () => {
+  const style = '# Output Style: s\nrule\n\nThe following examples show the shape.\n\n```sh\nrun\n\n# a comment\n```\n\nlast rule'
+  const body = JSON.parse(moveStartMark(request({ note: 'hooks\n\n' + style + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate' }), true)!)
+  expect(body.system.at(-1)).toEqual(block(style + '\n\n' + SKILLS))
+  expect(body.messages[1]).toEqual({ role: 'system', content: 'hooks\n\n# MCP Server Instructions\n\nm1\n\ndate' })
+})
+
+test('moveStartMark with sections: a style paragraph that reads like a section start, in a tilde code fence moves with the style', () => {
+  const style = '# Output Style: s\nrule\n\nThe following examples show the shape.\n\n~~~sh\nrun\n\n# a comment\n~~~\n\nlast rule'
+  const body = JSON.parse(moveStartMark(request({ note: 'hooks\n\n' + style + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate' }), true)!)
+  expect(body.system.at(-1)).toEqual(block(style + '\n\n' + SKILLS))
+  expect(body.messages[1]).toEqual({ role: 'system', content: 'hooks\n\n# MCP Server Instructions\n\nm1\n\ndate' })
+})
+
+test('moveStartMark with sections: a backtick marker inside a line of a tilde fence leaves the fence open', () => {
+  const style = '# Output Style: s\nrule\n\n~~~sh\necho \'```\'\n\n# a comment\n~~~\n\nlast rule'
+  const body = JSON.parse(moveStartMark(request({ note: 'hooks\n\n' + style + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate' }), true)!)
+  expect(body.system.at(-1)).toEqual(block(style + '\n\n' + SKILLS))
+})
+test('moveStartMark with sections: a block that holds only the sections stays, with its cache mark', () => {
+  const messages = [{ role: 'user', content: [block(RULES), block('p1')] }, { role: 'system', content: [{ ...block(SECTIONS + '\n\n' + SKILLS), cache_control: MARK }, block(' ')] }]
+  expect(moveStartMark(request({ extra: { messages } }), true)).toBe(moveStartMark(request({ extra: { messages } })))
+})
 
 const START = [u(RULES), u('p1')]
 const on = { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true }) } }
@@ -47,6 +91,19 @@ fetchTest('shareStartCache on: a main request leaves with the mark on the instru
   expect(sent[0]!.init.headers).toEqual({ a: 'b' })
   expect(sent.length).toBe(1)
 }, on)
+fetchTest('shareStartSections on with shareStartCache: a main request leaves with the sections in the system array', async f => {
+  await send(f, [u(RULES), sys(NOTE), u('p1')])
+  const body = sentBody(0)
+  expect(body.system).toEqual([block('x; cc_turn_origin=human;'), block(SECTIONS + '\n\n' + SKILLS)])
+  expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
+  expect(body.messages[1]).toEqual({ role: 'system', content: NOTE_LEFT })
+  expect(sent.length).toBe(1)
+}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true, shareStartSections: true }) } })
+fetchTest('shareStartSections on without shareStartCache: the request leaves as the same object', async f => {
+  await send(f, [u(RULES), sys(NOTE), u('p1')])
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toBe(given[0])
+}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartSections: true }) } })
 fetchTest('shareStartCache off: the request leaves as the same object', async f => {
   await send(f, START)
   expect(sent.length).toBe(1)

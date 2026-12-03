@@ -50,6 +50,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
 | `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
 | `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
+| `shareStartSections` | bool | false | on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; needs `shareStartCache` |
 
 ### Levels
 
@@ -166,6 +167,7 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 ## Cache rules
 
 - `shareStartCache` moves 1 cache mark and no text. Measured at the first request of a new session with a new prompt: 22,450 tokens read and 16,010 written, against 13,387 and 25,074 with the mark in its old place. Limit, not measured: the system block before the instruction block loses its mark, so a new session with other instruction files can read less than before.
+- `shareStartSections` moves text and no mark: 4 sections of the first system message go to the end of the system array. Measured on 3 sessions of 1 account with a new prompt each: the 2 starts that hit read 32,123 tokens and wrote 7,521 and 3,485, against 10,941 and 28,692 at the start that missed; the last start had no MCP server connected. The MCP instructions stay, because they differ between starts. The first request after a compaction stays as it is. Limits: the sections lose their place inside the conversation, and how well the model then follows the output style is checked on short test sessions only; a cut that removes the skill list from that message ends the move of the sections, and the next request then writes again every token after the system blocks that stayed.
 
 ## Data and privacy
 
@@ -193,7 +195,7 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`, `entryRepeats`, `entrySkills`, `shareStartCache`.
+- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartSections`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request.

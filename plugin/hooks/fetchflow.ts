@@ -498,9 +498,12 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     if (next.signal?.aborted) throw new Error('contextmon: the request left without this hook')
   }
   // A failed config read must not fail a model request.
-  const share = await (async () => (settings?.config ?? await readSettings($, await $.clock.now())).shareStartCache)().catch(() => false)
+  const share = await (async () => {
+    const config = settings?.config ?? await readSettings($, await $.clock.now())
+    return config.shareStartCache ? { sections: config.shareStartSections } : undefined
+  })().catch(() => undefined)
   const send = async (outgoing?: string): Promise<R> => {
-    const moved = share ? moveStartMark(outgoing ?? text) : undefined
+    const moved = share ? moveStartMark(outgoing ?? text, share.sections) : undefined
     const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
     const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
