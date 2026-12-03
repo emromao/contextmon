@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript 5.9.3, the Claude Code mod API (`claude-code`, `claude-code/testing`), `claude plugin test`.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-context-prune-request-route-design.md` ("Measure first" names this build). The note and the prune file: `docs/superpowers/specs/2026-11-28-context-prune-design.md`.
+**Spec:** `docs/dev/specs/2026-11-29-context-prune-request-route-design.md` ("Measure first" names this build). The note and the prune file: `docs/dev/specs/2026-11-28-context-prune-design.md`.
 
 ## Global Constraints
 
@@ -900,8 +900,8 @@ git commit -m "feat: the prune runs on the request route; the compaction route l
 **Depends on:** Task 5
 
 **Files:**
-- Create: `docs/superpowers/specs/2026-11-29-context-prune-request-route-measurements.md`
-- Modify: `docs/superpowers/specs/2026-11-29-context-prune-request-route-design.md` (the status line; each rule that a result changes)
+- Create: `docs/dev/specs/2026-11-29-context-prune-request-route-measurements.md`
+- Modify: `docs/dev/specs/2026-11-29-context-prune-request-route-design.md` (the status line; each rule that a result changes)
 
 **Interfaces:** none (no code).
 

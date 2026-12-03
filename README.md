@@ -1,6 +1,6 @@
 # contextmon
 
-contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. You can compact now, wait for the next boundary, or turn off suggestions for the session.
+contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. You can compact now, wait for the next boundary, or turn off suggestions for the session. With a seat, contextmon also prunes old tool output from the requests the model receives (see [Prune](#prune)).
 
 ## Install
 
@@ -11,7 +11,7 @@ claude plugin marketplace add <this repo>
 claude plugin install contextmon@contextmon
 ```
 
-Built on Claude Code 2.1.332.
+Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. Windows is not supported: the mod uses POSIX paths and runs `sh`, `mv`, `rm`, `mkdir`, `find`, `tail` and `grep`.
 
 ## Commands
 
@@ -68,7 +68,17 @@ When a prune removes the run that starts at the first assistant message of the c
 
 ### Seat
 
-The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before.
+The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before. With `pruneEnabled` on and no seat, contextmon shows one toast after the first turn of a process.
+
+A user settings file that seats contextmon:
+
+```json
+{
+  "appendPlugins": ["contextmon@contextmon"]
+}
+```
+
+A settings file that already has `appendPlugins` gets the ID added to its list. On a machine with managed settings the entry goes in the managed settings.
 
 Automatic jumps need the engine's own request line, which it sends only on its first-party route, not with another base URL or the attribution opt-out. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
 
@@ -92,6 +102,11 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 
 ### Known limits
 
+- `thresholdPct` is a percent of the model's context window: 20 is 40,000 tokens on a 200,000-token window and 200,000 tokens on a 1,000,000-token window. Raise it for a small window.
+- With `onTimeout` `compact`, a dialog nobody answers compacts the session at the end of the turn, and contextmon then submits 1 continue prompt, also in an unattended session.
+- A note sends the model to a prune file under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add a Read allow rule for `<claude config dir>/contextmon/prune/`.
+- The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
+- 2 processes that run the same session ID share 1 state file: the last writer wins.
 - shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. Store a position anchor when a measurement shows it.
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
 - The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
@@ -123,6 +138,10 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 - `entryRepeats` counts the copies of each output style reminder text per session and subagent, in memory. A compaction starts the count again. In a process that resumed a session, every row passes until the first turn ends, so the stored rows the engine asks again keep their answer. Limit: with 9 of 10 copies gone, the output style can drift.
 - `entrySkills` replaces each skill's text with a note to load it again. Limit: the model gets a skill's rules back only with a Skill call.
 
+## Data and privacy
+
+Everything contextmon stores stays on the machine; contextmon sends nothing itself. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed. The prune and tags folders have mode `700`. Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days. It also removes `saved-*` files older than 30 days. `events.jsonl` is capped at 1 MiB.
+
 ## Files
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
@@ -133,6 +152,15 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
+- `<claude config dir>/contextmon/saved-<day>-<session id>.json`: daily saving counts for one session; removed after 30 days.
+
+### Debug switches
+
+For tests and diagnosis only.
+
+- `CONTEXTMON_PRUNE_SHAPE=1`: log the shape and size of model requests.
+- `CONTEXTMON_PRUNE_FAULT=1`: add extra cache marks to a rewritten request to test rejection.
+- `CONTEXTMON_PRUNE_NORESEND=1`: do not retry a rejected main-session request.
 
 ## Stable interface
 
@@ -164,6 +192,6 @@ claude plugin update contextmon@contextmon
 
 ## Uninstall
 
-```sh
-claude plugin uninstall contextmon@contextmon
-```
+1. In each open session that was pruned, run `/contextmon prune release`, then `/compact` if the conversation is long. Without the mod, the engine sends the full stored conversation, which can exceed the context window.
+2. Run `claude plugin uninstall contextmon@contextmon`.
+3. Delete `<claude config dir>/contextmon` to remove the settings and all stored tool output.

@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript 5.9.3, the Claude Code plugin API (`claude plugin test`), no dependency.
 
-**Spec:** `docs/superpowers/specs/2026-11-29-context-prune-request-route-design.md` (amended for this part) and its results file `2026-11-29-context-prune-request-route-measurements.md`.
+**Spec:** `docs/dev/specs/2026-11-29-context-prune-request-route-design.md` (amended for this part) and its results file `2026-11-29-context-prune-request-route-measurements.md`.
 
 ## Global Constraints
 

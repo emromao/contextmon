@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript 5.9.3, the Claude Code 2.1.332 mod API, `claude plugin test`, POSIX sh.
 
-**Spec:** `docs/superpowers/specs/2026-11-28-context-prune-design.md` (sections "Behaviour", "Guards", "Measure first").
+**Spec:** `docs/dev/specs/2026-11-28-context-prune-design.md` (sections "Behaviour", "Guards", "Measure first").
 
 ## Global Constraints
 
@@ -46,7 +46,7 @@
 | `plugin/hooks/precompact.sh` (new), `plugin/hooks/hooks.json` | G3 | 4 |
 | `plugin/tests/precompact.test.sh` (new), `tools/test.sh` | G3's test | 4 |
 | `plugin/.claude-plugin/plugin.json`, `README.md` | 0.1.3, the command, the seat | 4 |
-| `docs/superpowers/specs/2026-11-28-context-prune-measurements.md` (new) | results M1 to M14 | 5 |
+| `docs/dev/specs/2026-11-28-context-prune-measurements.md` (new) | results M1 to M14 | 5 |
 
 ---
 
@@ -508,8 +508,8 @@ git commit -m "feat: a PreCompact guard blocks a prune that core would answer (0
 This task belongs to the session that runs the plan, not to a coder. It needs 2 yeses from the owner, marked below.
 
 **Files:**
-- Create: `docs/superpowers/specs/2026-11-28-context-prune-measurements.md`
-- Modify: `docs/superpowers/specs/2026-11-28-context-prune-design.md` (the status line, the facts C1 to C13 that a result changes)
+- Create: `docs/dev/specs/2026-11-28-context-prune-measurements.md`
+- Modify: `docs/dev/specs/2026-11-28-context-prune-design.md` (the status line, the facts C1 to C13 that a result changes)
 
 - [x] **Step 1: Measure G3 before the install (M5, second and third part).** A scratch plugin with only `hooks.json` (the `hooks` key of Task 4, no `modules`) and `precompact.sh`, loaded with `claude --debug --plugin-dir <scratch>` in a throwaway session whose contextmon is still 0.1.2. Type `/compact contextmon-prune`: expected, the stderr line and an unchanged conversation. Give the scratch plugin 1 module with 1 command that calls `$.command.run({ command: 'compact', args: 'contextmon-prune' })` from `$.clock.after(0, ...)`, and run it: expected, the same block. Replace the script by `exit 1` and repeat: record whether core compacts.
 - [x] **Step 2: Ship as CLAUDE.md says:** PR, both checks, merge, tag `v0.1.3`. **Owner's yes 1:** push to the public copy. (The owner said no on 2026-11-28: the build stays off the public copy.)
