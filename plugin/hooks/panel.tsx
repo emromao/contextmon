@@ -4,14 +4,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView } from '../types'
-import { type Config, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
+import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, levelOf, writeKeys, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
-import { dropSettings } from './fetchflow'
+import { dropSettings, requestsSeen } from './fetchflow'
 import { readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
-// The colors of the deck style: controls white on black, an on toggle on green, an off toggle and Close on red.
+// The control colors: controls white on black, an on toggle on green, an off toggle and Close on red.
 const CONTROL_BG = '#000000'
 const ON_BG = '#1f7a1f'
 const OFF_BG = '#b3261e'
@@ -39,12 +39,12 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   answerTimeoutMin: [0, 5, 10, 20],
   remindEveryPts: [5, 10, 20],
   urgencyStepPts: [10, 20, 30],
+  workflowWaitPts: [0, 5, 10],
   pruneThresholdTokens: [5000, 10000, 20000],
   pruneKeepTurns: [0, 1, 2],
 }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
   onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
-  workflowWaitPts: [{ value: '0', label: 'off' }, { value: '5', label: '5' }, { value: '10', label: '10' }],
 }
 
 /** The buttons of a whole-number key: its presets and the current value, ascending. */
@@ -60,13 +60,13 @@ export function typedValue(key: keyof typeof RANGES, text: string): number | und
 // Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
 let inField = false
 
-const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-1' })
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-2' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
 export async function refresh($: EngineInterface, keepOpen = true): Promise<void> {
   const [cfg, saved] = await Promise.all([readConfig($), readSaved($)])
-  const next: PanelView = { cfg, ...(saved === undefined ? {} : { saved }) }
+  const next: PanelView = { cfg, seen: requestsSeen(await $.session.id()).all, ...(saved === undefined ? {} : { saved }) }
   await update($, view, prev => keepOpen && prev?.open !== undefined ? { ...next, open: prev.open } : next)
 }
 
@@ -88,6 +88,23 @@ export async function save($: EngineInterface, key: keyof Config, value: unknown
     if (key === 'enabled' && value === true) await clearOff($)
   } catch (err) {
     $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
+  }
+  await refresh($)
+}
+
+const levelGroups = {
+  prune: { name: 'Pruning', table: PRUNE_LEVELS },
+  compact: { name: 'Compact suggestion', table: COMPACT_LEVELS },
+}
+
+export async function saveLevel($: EngineInterface, which: keyof typeof levelGroups, level: Level): Promise<void> {
+  const { name, table } = levelGroups[which]
+  try {
+    await writeKeys($, table[level])
+    dropSettings()
+    if (which === 'compact' && table[level].enabled) await clearOff($)
+  } catch (err) {
+    $.ui.toast(`contextmon: could not save the ${name} level: ${message(err)}`)
   }
   await refresh($)
 }
@@ -138,7 +155,7 @@ export function registerPanel(on: On): void {
       return <Text dimColor>Loading.</Text>
     }
     const cell = (text: string, bg: string) => <Text color="white" backgroundColor={bg}>{text}</Text>
-    // The deck choice row: the whole value is the button; a press opens its options under the row.
+    // The choice row: the whole value is the button; a press opens its options under the row.
     const pickButton = (key: keyof Config, shown: string) => (
       <Button key={`set-${key}`} label={`${shown.padEnd(VALUE_WIDTH).slice(0, VALUE_WIDTH)} ▾`} onPress={() => fire(toggleList($, key))}>
         {cell(`${shown.padEnd(VALUE_WIDTH).slice(0, VALUE_WIDTH)} ▾`, CONTROL_BG)}
@@ -200,7 +217,22 @@ export function registerPanel(on: On): void {
         </Box>
       )]
     }
-    // The deck Close: large and red, as the engine's close mark on the frame is 1 small cell.
+    const levelRow = (which: keyof typeof levelGroups) => {
+      const { name, table } = levelGroups[which]
+      const current = levelOf(v.cfg as Config, table)
+      return (
+        <Box flexDirection="row" gap={1}>
+          <Text>{name.padEnd(NAME_WIDTH)}</Text>
+          {LEVELS.map(level => (
+            <Button key={`level-${which}:${level}`} label={level} onPress={() => fire(saveLevel($, which, level))}>
+              {cell(level, current === level ? ON_BG : CONTROL_BG)}
+            </Button>
+          ))}
+          {current === 'custom' ? <Text dimColor>custom</Text> : null}
+        </Box>
+      )
+    }
+    // The Close button: large and red, as the engine's close mark on the frame is 1 small cell.
     const close = (key: string) => (
       <Button key={key} role="dismiss" label="Close" onPress={() => fire($.ui.close({ id: PANE }).then(() => undefined))}>
         <Text bold color="white" backgroundColor={OFF_BG}>{'  ✕  Close  '}</Text>
@@ -221,6 +253,12 @@ export function registerPanel(on: On): void {
           <Box flexGrow={1} />
           {close('close-top')}
         </Box>
+        <Box width="100%" backgroundColor={HEADING_BG} marginTop={1}>
+          <Text bold color={HEADING_FG}>Levels</Text>
+        </Box>
+        {levelRow('prune')}
+        {v.seen === 0 ? <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (README, Seat).</Text> : null}
+        {levelRow('compact')}
         {GROUPS.map(group => (
           <Box flexDirection="column" marginTop={1}>
             <Box width="100%" backgroundColor={HEADING_BG}>

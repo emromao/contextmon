@@ -57,9 +57,9 @@ fetchTest('a_jump_after_a_compaction_writes_a_tag', async f => {
 fetchTest('a_tag_that_cannot_be_written_does_not_stop_the_jump', async f => {
   const write = f.$.fs.write
   const attempts: string[] = []
-  f.$.fs.write = ((path, text) => {
+  f.$.fs.write = ((path, text, opts) => {
     attempts.push(path)
-    return write(path, text)
+    return write(path, text, opts)
   }) as typeof write
   expect(await jump(f)).toEqual({ value: { status: 200 } })
   expect(attempts).toContain(TAG)
@@ -208,9 +208,11 @@ fetchTest('nothing_to_release', async f => {
 
 test('the_registration_carries_the_catch_handler', () => {
   let caught: unknown
+  const names: string[] = []
   registerFetch(((name: string) => {
-    expect(name).toBe('http.fetch')
-    return { catch: (handler: unknown) => { caught = handler } }
+    names.push(name)
+    return { catch: (handler: unknown) => { if (name === 'http.fetch') caught = handler } }
   }) as On)
+  expect(names).toEqual(['http.fetch', 'turn.complete'])
   expect(caught).toBe(catchFetch)
 })

@@ -1,5 +1,7 @@
 // The compact suggestion on the whole of contextmon: reminder lines past the threshold, guarded Compact dialogs,
 // and compaction after the turn followed by 1 continue prompt.
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { BUSY_TEXT, CONTINUE_TEXT, END_TURN_TEXT, gateText, NOT_NOW_TEXT, OFF_CHOSEN_TEXT, OFF_TEXT, SHAPE_TEXT, SUBAGENT_TEXT } from '../hooks/rules'
@@ -393,4 +395,47 @@ test('workflow_gate_opens_again_after_a_compaction', async ($, on) => {
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
   expect(b.marks.get('gate:ca-1')).toBeNull()
   expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(30, 20))
+})
+
+test('a_failed_turn_end_clears_the_pending_mark', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  b.s.idFails = true
+  await $.turn.complete(turnEnd())
+  b.s.idFails = false
+  await clock.settle()
+  expect(b.compacts.length).toBe(0)
+  expect((await $.tool.call(bash('next turn'))).result).toEqual(BASH_OK)
+})
+
+/** A mark an earlier process left in $.state, `minutes` old, then 1 finished main turn. */
+async function oldMark($: Engine, on: On, minutes?: number) {
+  const clock = mock.clock(on)
+  const marks = new Map<string, unknown>([['ca-1', { armed: 30 }]])
+  const b = engine(on, { marks })
+  const atMs = minutes === undefined ? {} : { atMs: clock.now() - minutes * 60_000 }
+  marks.set('pending:ca-1', { instructions: 'keep the plan', tokens: 5, ...atMs })
+  await start($, clock)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  return b
+}
+
+test('a_pending_mark_61_minutes_old_is_cleared_and_does_not_compact', async ($, on) => {
+  const b = await oldMark($, on, 61)
+  expect(b.compacts.length).toBe(0)
+  expect(b.marks.get('pending:ca-1')).toBeNull()
+})
+test('a_pending_mark_59_minutes_old_compacts', async ($, on) => {
+  const b = await oldMark($, on, 59)
+  expect(b.compacts.map(c => c.instructions)).toEqual(['keep the plan'])
+})
+test('a_pending_mark_without_its_time_compacts', async ($, on) => {
+  const b = await oldMark($, on)
+  expect(b.compacts.map(c => c.instructions)).toEqual(['keep the plan'])
 })

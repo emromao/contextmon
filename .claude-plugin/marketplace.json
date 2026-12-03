@@ -1,5 +1,6 @@
 {
   "name": "contextmon",
+  "metadata": { "description": "Asks to compact at a task boundary past a context threshold, and prunes old tool output from model requests" },
   "owner": {
     "name": "contextmon"
   },

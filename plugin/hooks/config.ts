@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 export const CUT_KEYS = ['pruneImages', 'pruneAgentResults', 'pruneSkills', 'pruneRepeats', 'pruneRestoredFiles', 'pruneRepeatSections'] as const
 
 export type Config = Record<typeof CUT_KEYS[number], boolean> & {
-  enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: 0 | 5 | 10
+  enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: number
   pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
   entryRepeats: boolean; entrySkills: boolean
 }
@@ -16,8 +16,36 @@ export const DEFAULTS: Config = {
   entryRepeats: false, entrySkills: false,
 }
 
+export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
+export type Level = typeof LEVELS[number]
+export type LevelTable = Record<Level, Partial<Config>>
+
+const pruneOff = {
+  pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneSubagents: false,
+  pruneImages: false, pruneAgentResults: false, pruneSkills: false, pruneRepeats: false,
+  pruneRestoredFiles: false, pruneRepeatSections: false, entryRepeats: false, entrySkills: false,
+}
+const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThresholdTokens: 20000, pruneKeepTurns: 2, pruneIdle: true }
+const pruneMedium = { ...pruneLow, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneInsideTurn: true, pruneSubagents: true }
+const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentResults: true, pruneSkills: true, pruneRestoredFiles: true, entryRepeats: true, entrySkills: true }
+export const PRUNE_LEVELS: LevelTable = {
+  off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
+  max: { ...pruneHigh, pruneThresholdTokens: 2500, pruneRepeats: true, pruneRepeatSections: true },
+}
+export const COMPACT_LEVELS: LevelTable = {
+  off: { enabled: false, onTimeout: 'nothing', workflowWaitPts: 0 },
+  low: { enabled: true, thresholdPct: 30, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 3 },
+  medium: { enabled: true, thresholdPct: 25, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 3 },
+  high: { enabled: true, thresholdPct: 20, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 18, workflowWaitPts: 5 },
+  max: { enabled: true, thresholdPct: 15, answerTimeoutMin: 2, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 10 },
+}
+
+export function levelOf(cfg: Config, table: LevelTable): Level | 'custom' {
+  return LEVELS.find(level => Object.entries(table[level]).every(([key, value]) => cfg[key as keyof Config] === value)) ?? 'custom'
+}
+
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
+export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], workflowWaitPts: [0, 10], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -27,7 +55,6 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
     if (key === 'onTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
-    if (key === 'workflowWaitPts') return raw === 0 || raw === 5 || raw === 10 ? raw : undefined
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]
     const n = Math.round(raw) || 0 // || 0: no -0
@@ -57,9 +84,13 @@ export function parseConfig(text: string | undefined): Config {
 
 /** The file's text with `key` set to `value`, every other key kept; throws for a value `checked` refuses. */
 export function withKey(text: string | undefined, key: keyof Config, value: unknown): string {
+  return JSON.stringify({ ...objectOf(text), [key]: requiredValue(key, value) }, null, 2) + '\n'
+}
+
+function requiredValue(key: keyof Config, value: unknown) {
   const valid = checked(key, value)
   if (valid === undefined) throw new Error(`contextmon: ${key} is not valid`)
-  return `${JSON.stringify({ ...objectOf(text), [key]: valid }, null, 2)}\n`
+  return valid
 }
 
 /** $CLAUDE_CONFIG_DIR resolved against an absolute $PWD when relative, else $HOME/.claude when unset. */
@@ -85,10 +116,15 @@ export async function readConfig($: EngineInterface): Promise<Config> {
 
 /** Sets one key in the file, whole or not at all: a temp file in the same folder, then a rename over it. */
 export async function writeKey($: EngineInterface, key: keyof Config, value: unknown): Promise<void> {
+  return writeKeys($, { [key]: value })
+}
+
+export async function writeKeys($: EngineInterface, values: Partial<Config>): Promise<void> {
+  const valid = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, requiredValue(key as keyof Config, value)]))
   const path = configPath(await claudeDir($))
   // A file that exists but cannot be read rejects here: starting from {} would drop its other keys.
   const text = (await $.fs.exists(path)) ? await $.fs.read(path) : undefined
-  const next = withKey(text, key, value)
+  const next = JSON.stringify({ ...objectOf(text), ...valid }, null, 2) + '\n'
   const temp = `${path.slice(0, path.lastIndexOf('/'))}/.config.json.${crypto.randomUUID()}.tmp`
   try {
     await $.fs.write(temp, next)

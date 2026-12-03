@@ -5,11 +5,11 @@ import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addSaved, bodyTokens } from './saved'
+import { addSaved, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
 import { planJump } from './notes'
-import { ensureDir, loadState, nextFile, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
+import { claimNext, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
@@ -34,6 +34,8 @@ let lastMainAt: number | undefined
 let session: string | undefined
 const emptyCounts = () => ({ all: 0, checked: 0, main: 0 })
 let counts = emptyCounts()
+// The first finished main turn of the process ran the sweep and the seat check.
+let firstTurnDone = false
 
 export function requestsSeen(sessionId: string): { all: number; checked: number; main: number } {
   return session === sessionId ? { ...counts } : emptyCounts()
@@ -92,6 +94,7 @@ export function resetFetch(): void {
   dropSettings()
   lastMainAt = session = sub = undefined
   counts = emptyCounts()
+  firstTurnDone = false
   resetReads()
 }
 
@@ -129,7 +132,7 @@ async function fail($: EngineInterface, state: PruneState, kind: 'shape' | 'writ
 async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, cutEnd?: BodyMessage) {
   let file: string | undefined
   try {
-    const next = await nextFile($, await ensureDir($))
+    const next = await claimNext($, await ensureDir($))
     file = next.file
     const image = imageWriter($, file), images = new Map<ReturnType<typeof blocksOf>[number], string>()
     let imageChars = 0
@@ -210,7 +213,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   if (typeof picked !== 'string') {
     let file: string | undefined
     try {
-      const next = await nextFile($, await ensureDir($))
+      const next = await claimNext($, await ensureDir($))
       file = next.file
       const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       await $.fs.write(file, plan.fileText)
@@ -640,6 +643,21 @@ export async function catchFetch<E extends { url: string; init?: Record<string, 
   return undefined
 }
 
+export const NO_SEAT_TEXT = 'contextmon: the prune saw no model request in this session, so it does nothing: it has no seat, or this API route is not one it reads. See README, Seat. pruneEnabled off stops this message.'
+
 export function registerFetch(on: On): void {
   on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next)).catch(catchFetch)
+  on('turn.complete', { reason: ['answer'] }, async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId !== undefined || firstTurnDone) return r
+    firstTurnDone = true
+    try {
+      const id = await $.session.id()
+      void sweepOld($, id)
+      if ((await readConfig($)).pruneEnabled && requestsSeen(id).all === 0) $.ui.toast(NO_SEAT_TEXT)
+    } catch (err) {
+      logError($, `contextmon: the first turn's checks: ${err}`)
+    }
+    return r
+  })
 }

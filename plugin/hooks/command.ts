@@ -4,7 +4,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
-import { type Config, CUT_KEYS, readConfig, writeKey } from './config'
+import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, levelOf, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { clearOff, openPanel } from './panel'
@@ -25,7 +25,7 @@ export function parseArgs(args: string): 'panel' | 'on' | 'off' | 'help' | 'rele
 
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
   const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
-  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}.`
+  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}.`
 }
 
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'

@@ -25,7 +25,7 @@ export async function tagsDir($: EngineInterface): Promise<string> {
   return (await claudeDir($)) + '/contextmon/tags'
 }
 
-async function pruneRoot($: EngineInterface): Promise<string> {
+export async function pruneRoot($: EngineInterface): Promise<string> {
   return (await claudeDir($)) + '/contextmon/prune'
 }
 
@@ -165,6 +165,16 @@ export async function nextFile($: EngineInterface, dir: string): Promise<{ file:
   }
   const name = 'p' + (highest + 1n)
   return { file: dir + '/' + name + '.md', name }
+}
+
+/** Creates the next p<N>.md empty, so a second process on the session picks another N; 5 tries.
+ * A failure after the claim leaves the empty file: no note names it, nextFile counts past it, the 30-day sweep removes it. */
+export async function claimNext($: EngineInterface, dir: string): Promise<{ file: string; name: string }> {
+  for (let i = 0; i < 5; i++) {
+    const next = await nextFile($, dir)
+    if ((await $.fs.write(next.file, '', { ifVersion: 0 })).isSet) return next
+  }
+  throw new Error('contextmon: could not claim a prune file')
 }
 
 export function dropMemory(): void {

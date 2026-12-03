@@ -1,6 +1,6 @@
 # contextmon
 
-contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. You can compact now, wait for the next boundary, or turn off suggestions for the session.
+contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. You can compact now, wait for the next boundary, or turn off suggestions for the session. With a seat, contextmon also prunes old tool output from the requests the model receives (see [Prune](#prune)).
 
 ## Install
 
@@ -11,11 +11,11 @@ claude plugin marketplace add <this repo>
 claude plugin install contextmon@contextmon
 ```
 
-Built on Claude Code 2.1.332.
+Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. Windows is not supported: the mod uses POSIX paths and runs `sh`, `mv`, `rm`, `mkdir`, `find`, `tail` and `grep`.
 
 ## Commands
 
-- `/contextmon`: open the settings pane. The pane starts with a "Metrics" header bar. Below it, a table shows the measured saving of the last 1, 7 and 30 days: the share of input the prune removed from the requests it rewrote, the tokens not sent out of the tokens the requests would have sent, the cost of the cache writes after prunes in cache-read tokens (1 written token counts as 19 reads, the price of the 1 hour cache), the net saving, and the tokens fetched again. A vertical line separates the columns, and the title row of each table is bold cyan. Two more tables split the same numbers into the main session and the subagents. A subagent rewrite counts 11.5 reads per written token, the price of the 5 minute cache. Its “Tokens fetched again” row counts calls repeated by the same identified subagent after their removal. Days counted before version 0.2.20 show — in these 2 tables. A column with fewer days of data than its span shows the count of days, for example `7 days (2)`. Each session adds its numbers to 1 file per day, `contextmon/saved-<date>-<session>.json` in the Claude config directory, and the pane removes files older than 30 days. The days count up from the first day with data. The pane has no prune buttons, so a stray press cannot prune or release: use the commands below. Below it, the 21 settings in 4 groups: Compact suggestion, Prune, Cuts, Entry. Each group starts with a header bar. An on/off setting is a button `[ On | Off ]` that toggles, its active word on green (on) or red (off). A setting with choices shows its value as a button `<value> ▾`: a press opens its options under the row, ● and green on the current one, and a whole-number setting adds a field for another whole number in range. A press on an option saves it and closes the list. A setting changed from its default shows a yellow ● before its name and a button `↺ <default>` after its control, which sets the default back. An open list marks the default option with a dim "default". A red Close button sits at the top right and at the bottom. Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
+- `/contextmon`: open the settings pane. The pane starts with a "Metrics" header bar. Below it, a table shows the measured saving of the last 1, 7 and 30 days: the share of input the prune removed from the requests it rewrote, the tokens not sent out of the tokens the requests would have sent, the cost of the cache writes after prunes in cache-read tokens (1 written token counts as 19 reads, the price of the 1 hour cache), the net saving, and the tokens fetched again. A vertical line separates the columns, and the title row of each table is bold cyan. Two more tables split the same numbers into the main session and the subagents. A subagent rewrite counts 11.5 reads per written token, the price of the 5 minute cache. Its “Tokens fetched again” row counts calls repeated by the same identified subagent after their removal. Days counted before version 0.2.20 show — in these 2 tables. A column with fewer days of data than its span shows the count of days, for example `7 days (2)`. Each session adds its numbers to 1 file per day, `contextmon/saved-<date>-<session>.json` in the Claude config directory, and the pane removes files older than 30 days. The days count up from the first day with data. The pane has no prune buttons, so a stray press cannot prune or release: use the commands below. Below the Metrics tables, a "Levels" block has two rows of five buttons (off, low, medium, high and max): one for Pruning and one for Compact suggestion. Pressing a button saves all its settings in one write. The current level is green; settings that fit no level show "custom". Below the levels are the 21 settings in 4 groups: Compact suggestion, Prune, Cuts, Entry. Each group starts with a header bar. An on/off setting is a button `[ On | Off ]` that toggles, its active word on green (on) or red (off). A setting with choices shows its value as a button `<value> ▾`: a press opens its options under the row, ● and green on the current one, and a whole-number setting adds a field for another whole number in range. A press on an option saves it and closes the list. A setting changed from its default shows a yellow ● before its name and a button `↺ <default>` after its control, which sets the default back. An open list marks the default option with a dim "default". A red Close button sits at the top right and at the bottom. Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
 - `/contextmon on`: enable suggestions and clear this session's “Not this session” choice.
 - `/contextmon off`: disable suggestions without changing the threshold.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
@@ -34,7 +34,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `onTimeout` | string | `compact` | `nothing` or `compact` |
 | `remindEveryPts` | int | 10 | 5-50: growth that sends the next reminder |
 | `urgencyStepPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
-| `workflowWaitPts` | int | 5 | 0, 5 or 10; 0: a new Workflow never waits |
+| `workflowWaitPts` | int | 5 | 0 to 10; 0: a new Workflow never waits |
 | `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |
 | `pruneThresholdTokens` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
@@ -49,6 +49,30 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
 | `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
 | `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
+
+### Levels
+
+A level is read from the settings on each draw and is never stored; the defaults are Pruning medium and Compact suggestion high. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0.
+
+**Pruning**
+
+| Level | Prune | Jump (tokens) | Turns kept | Idle | Inside turn | Subagents | Cuts enabled | Entry rules enabled |
+|---|---|---:|---:|---|---|---|---|---|
+| off | off | unchanged | unchanged | off | off | off | none | none |
+| low | on | 20000 | 2 | on | off | off | none | none |
+| medium | on | 5000 | 0 | on | on | on | none | none |
+| high | on | 5000 | 0 | on | on | on | images, agent results, skills, restored files | repeats, skills |
+| max | on | 2500 | 0 | on | on | on | all six | repeats, skills |
+
+**Compact suggestion**
+
+| Level | Enabled | Threshold (%) | Timeout (min) | On timeout | Remind every (points) | Urgency step (points) | Workflow wait (points) |
+|---|---|---:|---:|---|---:|---:|---:|
+| off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 |
+| low | on | 30 | 10 | nothing | 10 | 20 | 3 |
+| medium | on | 25 | 5 | compact | 10 | 20 | 3 |
+| high | on | 20 | 5 | compact | 10 | 18 | 5 |
+| max | on | 15 | 2 | compact | 5 | 10 | 10 |
 
 ## Prune
 
@@ -68,7 +92,17 @@ When a prune removes the run that starts at the first assistant message of the c
 
 ### Seat
 
-The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before.
+The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before. With `pruneEnabled` on and no seat, contextmon shows one toast after the first turn of a process.
+
+A user settings file that seats contextmon:
+
+```json
+{
+  "appendPlugins": ["contextmon@contextmon"]
+}
+```
+
+A settings file that already has `appendPlugins` gets the ID added to its list. On a machine with managed settings the entry goes in the managed settings.
 
 Automatic jumps need the engine's own request line, which it sends only on its first-party route, not with another base URL or the attribution opt-out. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
 
@@ -92,6 +126,11 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 
 ### Known limits
 
+- `thresholdPct` is a percent of the model's context window: 20 is 40,000 tokens on a 200,000-token window and 200,000 tokens on a 1,000,000-token window. Raise it for a small window.
+- With `onTimeout` `compact`, a dialog nobody answers compacts the session at the end of the turn, and contextmon then submits 1 continue prompt, also in an unattended session.
+- A note sends the model to a prune file under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add a Read allow rule for `<claude config dir>/contextmon/prune/`.
+- The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
+- 2 processes that run the same session ID share 1 state file: the last writer wins.
 - shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. Store a position anchor when a measurement shows it.
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
 - The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
@@ -123,6 +162,10 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 - `entryRepeats` counts the copies of each output style reminder text per session and subagent, in memory. A compaction starts the count again. In a process that resumed a session, every row passes until the first turn ends, so the stored rows the engine asks again keep their answer. Limit: with 9 of 10 copies gone, the output style can drift.
 - `entrySkills` replaces each skill's text with a note to load it again. Limit: the model gets a skill's rules back only with a Skill call.
 
+## Data and privacy
+
+Everything contextmon stores stays on the machine; contextmon sends nothing itself. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed. The prune and tags folders have mode `700`. Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days. It also removes `saved-*` files older than 30 days. `events.jsonl` is capped at 1 MiB.
+
 ## Files
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
@@ -133,6 +176,15 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
+- `<claude config dir>/contextmon/saved-<day>-<session id>.json`: daily saving counts for one session; removed after 30 days.
+
+### Debug switches
+
+For tests and diagnosis only.
+
+- `CONTEXTMON_PRUNE_SHAPE=1`: log the shape and size of model requests.
+- `CONTEXTMON_PRUNE_FAULT=1`: add extra cache marks to a rewritten request to test rejection.
+- `CONTEXTMON_PRUNE_NORESEND=1`: do not retry a rejected main-session request.
 
 ## Stable interface
 
@@ -164,6 +216,6 @@ claude plugin update contextmon@contextmon
 
 ## Uninstall
 
-```sh
-claude plugin uninstall contextmon@contextmon
-```
+1. In each open session that was pruned, run `/contextmon prune release`, then `/compact` if the conversation is long. Without the mod, the engine sends the full stored conversation, which can exceed the context window.
+2. Run `claude plugin uninstall contextmon@contextmon`.
+3. Delete `<claude config dir>/contextmon` to remove the settings and all stored tool output.

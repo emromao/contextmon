@@ -26,7 +26,7 @@ export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 10
 
 /**
  * Core beneath contextmon at context `pct` percent: records dialogs, compactions, prompts and the events log's
- * event names. `marks` stands for contextmon's $.state, which a reload keeps. `config` is the config file's
+ * event names. `dirs`: directories that exist. `s.idFails`: session.id rejects. `marks` stands for contextmon's $.state, which a reload keeps. `config` is the config file's
  * content, read on every use, so a test may change it later; `configText` wins over it.
  */
 export function engine(
@@ -41,9 +41,10 @@ export function engine(
     compactFails?: boolean
     compactSkips?: boolean
     noReading?: boolean
+    dirs?: string[]
   } = {},
 ) {
-  const s = { pct: o.pct ?? 30, id: 'ca-1' }
+  const s = { pct: o.pct ?? 30, id: 'ca-1', seen: undefined as number | undefined, idFails: false }
   const open: Dialog[] = []
   const compacts: { instructions?: string }[] = []
   const prompts: Prompt[] = []
@@ -74,7 +75,10 @@ export function engine(
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'no surface in a test' } }) as never)
   on('ui.panes', () => ({ value: [] }) as never)
   on('env.get', (_, e) => ({ value: (e as { name?: string }).name === 'HOME' ? '/h' : undefined }) as never)
-  on('session.id', () => ({ value: s.id }) as never)
+  on('session.id', () => {
+    if (s.idFails) throw new Error('session id failed')
+    return { value: s.id } as never
+  })
   on('session.usage', () => ({ value: { context: o.noReading ? { window: 100 } : { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)
   on('session.model', () => ({ value: 'm' }) as never)
   on('session.version', () => ({ value: { version: '2.1.325' } }) as never)
@@ -83,7 +87,7 @@ export function engine(
   on('settings.read', () => ({ value: {} }) as never)
   on('command.register', (_, e) => ({ value: { command: (e as { name?: string }).name } }) as never)
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
-  on('fs.exists', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.has(e.path) : e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined) }))
+  on('fs.exists', (_, e) => ({ value: o.dirs?.includes(e.path) || (e.path.endsWith('/state.json') ? files.has(e.path) : e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined)) }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.get(e.path) : e.path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
   on('fs.list', () => ({ value: [] }) as never)
   on('fs.write', (_, e) => {
@@ -116,6 +120,8 @@ export function engine(
     return { value: { value: marks.get(mark), version: versionOf(mark) } } as never
   })
   on('state.set', (_, e, next) => {
+    if (s.seen !== undefined && e.key === 'panel' && e.value?.value)
+      return next({ ...e, value: { ...e.value, value: { ...e.value.value, seen: s.seen } } })
     const r = e as { key: string; id?: string; value: unknown; ifVersion?: number }
     if (!KEYS.has(r.key)) return next(e)
     const mark = markOf(r)

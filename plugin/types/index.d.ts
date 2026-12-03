@@ -10,7 +10,7 @@ export type Saved = { sent: number; removed: number; rewrite: number; rerun: num
 export type SavedFile = Saved & { sub?: Saved }
 // main and sub sum only the files with the split; split counts their days.
 export type SavedSpan = { span: number; days: number; total: Saved; split: number; main: Saved; sub: Saved }
-export type PanelView = { cfg: Record<string, boolean | number | string>; open?: string; saved?: SavedSpan[] }
+export type PanelView = { cfg: Record<string, boolean | number | string>; seen: number; open?: string; saved?: SavedSpan[] }
 export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; restored?: string; calls?: Record<string, number> }
 
 declare module 'claude-code' {
