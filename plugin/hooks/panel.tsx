@@ -21,11 +21,38 @@ const HEADING_FG = '#ffffff'
 const CHANGED_FG = 'yellow'
 // The title row of a saving table: bold cyan, so each table starts apart from its rows.
 const TABLE_HEAD_FG = 'cyan'
-// A changed setting: a mark before its name. The name column and the control column, so every control and reset start in one column.
+// A changed setting: a mark before its name. The name column and the control column, so every control and description start in one column.
 const NAME_WIDTH = 22
 const CONTROL_WIDTH = 14
-// A pick shows its value cut or padded to this, then the ▾: "[ 10000   ▾ ]" fits CONTROL_WIDTH.
-const VALUE_WIDTH = 7
+// A pick pads its value to this, so "[ 5      ▾ ]" is as wide as "[ On | Off ]"; a longer value widens its pick.
+const VALUE_WIDTH = 6
+
+/** What each setting does, in 1 line beside its control. */
+const ABOUT: Record<keyof Config, string> = {
+  enabled: 'The compact reminders, the dialog and the Workflow gate',
+  thresholdPct: 'Context percent where the reminders start',
+  answerTimeoutMin: 'Minutes the dialog waits for an answer; 0: no limit',
+  onTimeout: 'What an unanswered dialog does',
+  remindEveryPts: 'Context growth, in points, that sends the next reminder',
+  urgencyStepPts: 'Points of growth after which the wording steps up',
+  workflowWaitPts: 'Points below the threshold where a new Workflow waits; 0: never',
+  pruneEnabled: 'The prune runs',
+  pruneThresholdTokens: 'Tokens of waiting tool messages that start a turn-end jump',
+  pruneKeepTurns: 'Newest finished turns that a jump leaves whole',
+  pruneIdle: 'The idle jump runs',
+  pruneInsideTurn: 'The jump inside a running turn runs',
+  pruneSubagents: 'The prune also runs on subagent requests',
+  pruneImages: 'A jump stores an old image as a file and leaves a note',
+  pruneAgentResults: 'A jump moves an old subagent result to the prune file',
+  pruneSkills: 'A jump moves an old skill body to the prune file',
+  pruneRepeats: 'A jump removes the older copies of a repeated reminder',
+  pruneRestoredFiles: 'After a compaction, a note replaces the restored file text',
+  pruneRepeatSections: 'A section that repeats in 1 system message is sent once',
+  entryRepeats: '1 of 10 output style reminders enters the context',
+  entrySkills: 'After a compaction, the skills block keeps names and paths only',
+  shareStartCache: 'A new session reads the instruction files from the cache',
+  shareStartSections: 'Also the style, agent and skill lists; needs shareStartCache',
+}
 
 export const GROUPS: readonly { title: string; keys: readonly (keyof Config)[] }[] = [
   { title: 'Compact suggestion', keys: ['enabled', 'thresholdPct', 'answerTimeoutMin', 'onTimeout', 'remindEveryPts', 'urgencyStepPts', 'workflowWaitPts'] },
@@ -156,12 +183,13 @@ export function registerPanel(on: On): void {
       return <Text dimColor>Loading.</Text>
     }
     const cell = (text: string, bg: string) => <Text color="white" backgroundColor={bg}>{text}</Text>
+    // A control draws its own brackets around a plain Button: the engine's "[ label ]" leaves the cell beside each bracket unpainted.
+    const framed = (button: ReturnType<typeof cell>) => <Box flexDirection="row"><Text>[</Text>{button}<Text>]</Text></Box>
     // The choice row: the whole value is the button; a press opens its options under the row.
-    const pickButton = (key: keyof Config, shown: string) => (
-      <Button key={`set-${key}`} label={`${shown.padEnd(VALUE_WIDTH).slice(0, VALUE_WIDTH)} ▾`} onPress={() => fire(toggleList($, key))}>
-        {cell(`${shown.padEnd(VALUE_WIDTH).slice(0, VALUE_WIDTH)} ▾`, CONTROL_BG)}
-      </Button>
-    )
+    const pickButton = (key: keyof Config, shown: string) => {
+      const label = ` ${shown.padEnd(VALUE_WIDTH)} ▾ `
+      return framed(<Button key={`set-${key}`} plain label={label} onPress={() => fire(toggleList($, key))}>{cell(label, CONTROL_BG)}</Button>)
+    }
     const choicesOf = (key: keyof Config): readonly { value: string; label: string }[] => {
       const value = v.cfg[key]
       const listed = CHOICES[key]
@@ -172,21 +200,15 @@ export function registerPanel(on: On): void {
     const labelOf = (key: keyof Config, value: unknown): string =>
       typeof value === 'boolean' ? (value ? 'On' : 'Off') : CHOICES[key]?.find(c => c.value === String(value))?.label ?? String(value)
     const changed = (key: keyof Config) => v.cfg[key] !== DEFAULTS[key]
-    // A changed setting gets 1 press back to its default, the default named on the button.
-    const reset = (key: keyof Config) => changed(key) ? (
-      <Button key={`reset-${key}`} label={`↺ ${labelOf(key, DEFAULTS[key])}`} onPress={() => fire(save($, key, DEFAULTS[key]))}>
-        {cell(`↺ ${labelOf(key, DEFAULTS[key])}`, CONTROL_BG)}
-      </Button>
-    ) : null
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
       if (typeof value === 'boolean') {
-        return (
-          <Button key={key} label="On | Off" onPress={() => fire(save($, key, !value))}>
-            {cell('On', value ? ON_BG : CONTROL_BG)}
-            {cell(' | ', CONTROL_BG)}
-            {cell('Off', value ? CONTROL_BG : OFF_BG)}
-          </Button>
+        return framed(
+          <Button key={key} plain label="On | Off" onPress={() => fire(save($, key, !value))}>
+            {cell(' On ', value ? ON_BG : CONTROL_BG)}
+            {cell('|', CONTROL_BG)}
+            {cell(' Off ', value ? CONTROL_BG : OFF_BG)}
+          </Button>,
         )
       }
       return pickButton(key, labelOf(key, value))
@@ -224,10 +246,10 @@ export function registerPanel(on: On): void {
       return (
         <Box flexDirection="row" gap={1}>
           <Text>{name.padEnd(NAME_WIDTH)}</Text>
-          {LEVELS.map(level => (
-            <Button key={`level-${which}:${level}`} label={level} onPress={() => fire(saveLevel($, which, level))}>
-              {cell(level, current === level ? ON_BG : CONTROL_BG)}
-            </Button>
+          {LEVELS.map(level => framed(
+            <Button key={`level-${which}:${level}`} plain label={level} onPress={() => fire(saveLevel($, which, level))}>
+              {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
+            </Button>,
           ))}
           {current === 'custom' ? <Text dimColor>custom</Text> : null}
         </Box>
@@ -258,7 +280,6 @@ export function registerPanel(on: On): void {
           <Text bold color={HEADING_FG}>Levels</Text>
         </Box>
         {levelRow('prune')}
-        {v.seen === 0 ? <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (README, Seat).</Text> : null}
         {levelRow('compact')}
         {GROUPS.map(group => (
           <Box flexDirection="column" marginTop={1}>
@@ -271,7 +292,7 @@ export function registerPanel(on: On): void {
                   <Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text>
                   <Text>{key.padEnd(NAME_WIDTH)}</Text>
                   <Box width={CONTROL_WIDTH}>{control(key)}</Box>
-                  {reset(key)}
+                  <Text dimColor>{ABOUT[key]}</Text>
                 </Box>
                 {optionRows(key)}
               </Box>
@@ -281,6 +302,11 @@ export function registerPanel(on: On): void {
         <Box flexDirection="row" marginTop={1}>
           {close('close-bottom')}
         </Box>
+        {v.seen === 0 ? (
+          <Box marginTop={1}>
+            <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (README, Seat).</Text>
+          </Box>
+        ) : null}
       </Box>
     )
   })

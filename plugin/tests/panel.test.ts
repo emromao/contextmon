@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { DEFAULTS, parseConfig } from '../hooks/config'
+import { DEFAULTS } from '../hooks/config'
 import { GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
@@ -30,8 +30,7 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await ui.press({ key: 'pruneSkills' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ pruneSkills: true })
-  expect(await ui.find({ key: 'reset-pruneEnabled' })).toBeUndefined()
-  expect((await ui.find({ key: 'reset-pruneSkills' }))?.props.label).toBe('↺ Off')
+  expect(await ui.find({ key: 'reset-pruneSkills' })).toBeUndefined()
   expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
   await ui.press({ key: 'set-thresholdPct' })
   await settle()
@@ -49,10 +48,23 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   expect(b.writes.length).toBe(2)
   expect(b.toasts.length).toBe(1)
   expect(b.toasts[0]!.startsWith('contextmon: thresholdPct stays 30: "500"')).toBe(true)
-  await ui.press({ key: 'reset-thresholdPct' })
+})
+
+test('pane paints the whole toggle and pick, and describes each setting', async ($, on) => {
+  engine(on)
+  await bind($)
+  const ui = await mount($)
   await settle()
-  expect(parseConfig(b.writes.at(-1)).thresholdPct).toBe(20)
-  expect(await ui.find({ key: 'reset-thresholdPct' })).toBeUndefined()
+  const sides = async (key: string) => (await ui.find({ key }))?.children.map(c => (c as { props: { backgroundColor?: string } }).props.backgroundColor)
+  expect((await ui.find({ key: 'pruneEnabled' }))?.props.plain).toBe(true)
+  expect((await ui.find({ key: 'pruneEnabled' }))?.text).toBe(' On | Off ')
+  expect(await sides('pruneEnabled')).toEqual(['#1f7a1f', '#000000', '#000000'])
+  expect(await sides('pruneImages')).toEqual(['#000000', '#000000', '#b3261e'])
+  // A pick is as wide as a toggle; a value that does not fit widens it.
+  expect((await ui.find({ key: 'set-workflowWaitPts' }))?.props.label).toBe(' 5      ▾ ')
+  expect((await ui.find({ key: 'set-onTimeout' }))?.props.label).toBe(' compact ▾ ')
+  expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
+  expect(await ui.find({ type: 'Text', text: 'The idle jump runs' })).toBeDefined()
 })
 
 test('pane shows and saves the two levels', async ($, on) => {
@@ -71,6 +83,8 @@ test('pane shows and saves the two levels', async ($, on) => {
   }
   const inactive = 'Prune inactive: no model request seen in this session (README, Seat).'
   expect(await text(inactive)).toBeDefined()
+  // The warning is the last line of the pane, below the Close button.
+  expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toBe(inactive)
   b.s.seen = 1
   await ui.press({ key: 'level-prune:max' })
   await settle()
