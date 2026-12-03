@@ -103,7 +103,7 @@ test('readSaved reuses successful past reads but retries failures and rereads to
   const dir = '/h/.claude/contextmon/saved-1970-01-'
   const past = dir + '01-cache.json', today = dir + '02-cache.json', retry = dir + '01-retry.json'
   const f = fake({ files: { [past]: '{"sent":1}', [today]: '{"sent":2}', [retry]: '{"sent":4}' } })
-  f.clock.ms = DAY
+  f.clock.ms = DAY + 2 * 3_600_000
   const reads: string[] = [], read = f.$.fs.read
   f.$.fs.read = new Proxy(read, {
     async apply(target, receiver, args) {
@@ -116,4 +116,18 @@ test('readSaved reuses successful past reads but retries failures and rereads to
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(7)
   expect(reads.filter(p => p === past)).toHaveLength(1)
   expect(reads.filter(p => p === today)).toHaveLength(2)
+})
+
+test('readSaved rereads the file of the day before in the first hour of a day, then keeps it', async () => {
+  const path = '/h/.claude/contextmon/saved-1970-01-01-late.json'
+  const f = fake({ files: { [path]: '{"sent":1}' } })
+  f.clock.ms = DAY + 60_000
+  expect((await readSaved(f.$))?.[1]?.total.sent).toBe(1)
+  // A write dated before midnight lands after the pane's first read.
+  f.files.set(path, '{"sent":5}')
+  expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
+  f.clock.ms = DAY + 2 * 3_600_000
+  expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
+  f.files.set(path, '{"sent":9}')
+  expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
 })
