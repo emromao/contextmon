@@ -13,6 +13,7 @@ import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, s
 import { checkCalls, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
+import { moveStartMark } from './startmark'
 import { fault, readSwitches, resetSwitches } from './switches'
 
 export const FETCH_TEXT = {
@@ -496,18 +497,27 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const checkAbort = () => {
     if (next.signal?.aborted) throw new Error('contextmon: the request left without this hook')
   }
-  if (!r) {
+  // A failed config read must not fail a model request.
+  const share = await (async () => (settings?.config ?? await readSettings($, await $.clock.now())).shareStartCache)().catch(() => false)
+  const send = async (outgoing?: string): Promise<R> => {
+    const moved = share ? moveStartMark(outgoing ?? text) : undefined
+    const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
-    return next(e)
+    const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
+    const refused = first.value?.status
+    if (moved === undefined || (refused !== 400 && refused !== 413 && refused !== 422)) return first
+    // The moved mark must not fail a request: the body goes again 1 time with the mark in its old place, and the code below judges that answer.
+    logError($, `contextmon: shared start: status ${refused}, sent again without the moved mark`)
+    checkAbort()
+    return next(plain)
   }
+  if (!r) return send()
   if ('deny' in r) {
     await giveUp($, r.deny)
-    checkAbort()
-    return next(e)
+    return send()
   }
   const body = faulty === '1' ? fault(r.body, text) : r.body
-  checkAbort()
-  const res = await next({ ...e, init: { ...e.init, body } })
+  const res = await send(body)
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     const left = bodyTokens(body)
