@@ -121,7 +121,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
       }
     }
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
-    const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back. A read-back after this note stays in the context: do not read it again.]`
+    const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
     const next = messages[run.start + 1]
     const kept = run.start === firstAssistant && next?.role === 'user' && isToolMessage(next)
       && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r =>

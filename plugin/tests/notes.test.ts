@@ -28,7 +28,7 @@ test('the_file_holds_every_removed_part_in_order', () => {
 })
 test('the_note_lists_each_call_with_its_line_range', () => {
   const [run] = planJump(MSGS, [{ start: 1, end: 6 }], O).runs
-  expect(run).toEqual({ first: 't1', last: 't2', kept: true, note: wrapNote('[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read /c/contextmon/prune/s1/p1.md to get it back. A read-back after this note stays in the context: do not read it again.]\nr1 L6-9 Bash: ls\nr2 L11-14 Bash: ls') })
+  expect(run).toEqual({ first: 't1', last: 't2', kept: true, note: wrapNote('[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read /c/contextmon/prune/s1/p1.md to get it back.]\nr1 L6-9 Bash: ls\nr2 L11-14 Bash: ls') })
 })
 test('two_runs_share_one_file_and_one_numbering', () => {
   const more = [...MSGS, call('t3'), res('t3'), a('Found.')]
@@ -156,7 +156,7 @@ test('planJump marks the first run of a body', () => {
 })
 test('the heading says that the calls ran', () => {
   expect(planJump(FIRST, [RUN], { ...O, file: 'F' }).runs[0]!.note.split('\n')[1]).toBe(
-    '[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read F to get it back. A read-back after this note stays in the context: do not read it again.]',
+    '[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read F to get it back.]',
   )
 })
 

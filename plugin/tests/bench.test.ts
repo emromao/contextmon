@@ -31,11 +31,11 @@ function measure(turns: number, calls: number, chars: number, inside = false) {
 }
 
 test('tool-heavy main', () => {
-  expect(measure(30, 3, 2000)).toEqual({ reason: 'turn-end', runs: 30, tokens: 75700, before: 202491, after: 16414 })
+  expect(measure(30, 3, 2000)).toEqual({ reason: 'turn-end', runs: 30, tokens: 75700, before: 202491, after: 14254 })
 })
 
 test('long single turn', () => {
-  expect(measure(1, 60, 1500, true)).toEqual({ reason: 'inside', runs: 1, tokens: 37626, before: 101565, after: 5293 })
+  expect(measure(1, 60, 1500, true)).toEqual({ reason: 'inside', runs: 1, tokens: 37626, before: 101565, after: 5221 })
 })
 
 test('small session', () => {

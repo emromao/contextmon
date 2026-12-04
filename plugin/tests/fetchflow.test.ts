@@ -58,7 +58,7 @@ fetchTest('the_flag_makes_one_jump_at_a_turn_start', async f => {
   await settle()
   const m = out().messages
   expect(m.map((x: BodyMessage) => x.role)).toEqual(['user', 'system', 'assistant', 'user', 'user', 'system', 'assistant', 'user', 'user', 'assistant', 'user'])
-  expect(m[4].content[0].text).toContain('2 tool calls ran here, and the model read the output. The text left the context; read ' + P1 + ' to get it back. A read-back after this note stays in the context: do not read it again.]')
+  expect(m[4].content[0].text).toContain('2 tool calls ran here, and the model read the output. The text left the context; read ' + P1 + ' to get it back.]')
   expect(m[5]).toEqual(T1[3])                 // the rider stays, after the note
   expect(m[6]).toEqual(T1[6])                 // the final answer, thinking included, untouched
   expect(m[8].content[0].text).toContain('\nr3 L')
