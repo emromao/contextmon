@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { logEvent } from '../hooks/events'
 import { catchFetch, requestPrune, resetFetch } from '../hooks/fetchflow'
-import { dropTags, engineBody, mayPass, tagName, tagsOf } from '../hooks/guard'
+import { dropTags, engineBody, mayPass, tagName, tagsOf, writeTag } from '../hooks/guard'
 import { dropMemory, loadState, setMemory, type PruneState } from '../hooks/prunestate'
 import { settle, type Fake } from './fake'
 import { a, bodyOf, call, dispatch, eventOf, fetchTest, given, ORIGIN, res, send, sent, STATE, u } from './fetchhelp'
@@ -40,6 +40,11 @@ test('tagName_writes_an_unfit_id_as_a_dash', () => {
   const fit = 'tool_abc-01234567890'
   expect(tagName('ca-1', fit)).toBe('ca-1.' + fit)
   for (const id of ['', 't1', '../' + fit, 'x'.repeat(129)]) expect(tagName('ca-1', id)).toBe('ca-1.-')
+})
+
+fetchTest('writeTag_creates_the_tags_directory_with_mode_700', async f => {
+  await writeTag(f.$, 't1')
+  expect(f.runs).toContainEqual(['mkdir', '-p', '-m', '700', '--', TAGS])
 })
 
 fetchTest('dropTags_skips_a_tag_removed_after_listing', async f => {
