@@ -10,7 +10,7 @@ import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, write
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { CHECK_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
-import { checkCalls, hashText, removedCalls, resetReads } from './reads'
+import { checkCalls, copyTokens, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
 import { moveStartMark } from './startmark'
@@ -143,7 +143,11 @@ async function fail($: EngineInterface, state: PruneState, kind: 'shape' | 'writ
   }
 }
 
-async function saveJump($: EngineInterface, state: PruneState, messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, cutEnd?: BodyMessage) {
+function sumCopies(runs: readonly StoredRun[]): number {
+  return runs.reduce((sum, { copies: c }) => sum + (typeof c === 'number' && Number.isFinite(c) && c > 0 ? c : 0), 0)
+}
+
+async function saveJump($: EngineInterface, state: PruneState, original: readonly BodyMessage[], messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, cutEnd?: BodyMessage) {
   let file: string | undefined
   try {
     const next = await claimNext($, await ensureDir($))
@@ -160,6 +164,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
       }
     }
     const plan = planJump(messages, runs, { ...next, images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
+    copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
     const archive = { file, fileText: plan.fileText, image }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentOutput || config.pruneRepeats)
@@ -208,14 +213,16 @@ function resultId(m: BodyMessage): string | undefined {
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true } | 'off' | undefined> {
   if (agent !== undefined) {
     const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {}, agent)
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
     if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
-  const stored = replaceStored(body.messages, [...state.runs, ...pool.runs])
+  const earlier = [...state.runs, ...pool.runs]
+  const stored = replaceStored(body.messages, earlier)
+  let copies = sumCopies(stored.replaced)
   let messages = stored.messages
   let warnedAt = -1
   const warnAt = (i: number) => {
@@ -306,8 +313,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       const next = await claimNext($, await ensureDir($))
       file = next.file
       const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
+      copies += sumCopies(plan.runs)
       pool.runs.push(...plan.runs)
       if (pool.runs.length > SUB_RUNS_MAX) pool.runs.splice(0, pool.runs.length - SUB_RUNS_MAX)
       if (agent !== undefined) {
@@ -341,7 +350,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
   const rewritten = sections !== messages || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
-  return rewritten === undefined ? undefined : { body: rewritten, pruned: stored.notes.size > 0 || jump > 0, sub: true }
+  return rewritten === undefined ? undefined : { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true }
 }
 
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
@@ -353,7 +362,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; agent?: number; sub?: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -409,6 +418,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         }
       }
       const stored = replaceStored(body.messages, state.runs)
+      let copies = sumCopies(stored.replaced)
       if (stored.missed > 0 && skipped !== id) {
         skipped = id
         void logEvent($, 'prune-skip', 0, 'run')
@@ -516,8 +526,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const kept = finished[Math.max(0, finished.length - keep)] ?? turns.at(-1)!
             const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
             const cutStart = turns.find(t => t.end > runs[0]!.start)!.start
-            const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
+            const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
             if (plan) {
+              copies += sumCopies(plan.runs)
               newFirst = plan.runs[0]!.first
               const done = plan.done
               cuts = plan.cuts
@@ -579,7 +590,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (rewritten === undefined) return undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
       const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
-      return { body: rewritten, pruned, agent: agentTokens, ...(first === undefined ? {} : { first }) }
+      return { body: rewritten, copies, pruned, agent: agentTokens, ...(first === undefined ? {} : { first }) }
     } finally {
       durationsMs.push(Date.now() - started)
       if (durationsMs.length > 200) durationsMs.shift()
@@ -640,7 +651,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     const left = bodyTokens(body)
-    void addSaved($, { sent: left, removed: bodyTokens(text) - left, agent: r.agent ?? 0 }, r.sub === true)
+    // shortcut: a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
+    void addSaved($, { sent: left, removed: Math.max(0, bodyTokens(text) - left - (r.copies ?? 0)), agent: r.agent ?? 0 }, r.sub === true)
   }
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res

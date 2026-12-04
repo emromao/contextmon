@@ -13,7 +13,7 @@ export function unwrapNote(note: string): string {
 }
 
 export type Call = { id: string; tool: string; input: Record<string, unknown>; result: string }
-export type RunPlan = { first: string; last: string; note: string; kept?: true; drop?: number[] }
+export type RunPlan = { first: string; last: string; note: string; copies?: number; kept?: true; drop?: number[] }
 export type JumpPlan = { runs: RunPlan[]; fileText: string; calls: number; tokens: number }
 
 export function shortText({ tool, input, result }: Call): string {

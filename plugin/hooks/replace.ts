@@ -31,5 +31,5 @@ export function replaceStored(messages: BodyMessage[], runs: StoredRun[]) {
       if (ids.has(run.first) && ids.has(run.last)) missed++
     }
   }
-  return { ...replace(messages, found), missed }
+  return { ...replace(messages, found), missed, replaced: found.map(r => r.run) }
 }

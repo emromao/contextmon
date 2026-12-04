@@ -29,3 +29,8 @@ test('a_stored_run_that_forms_no_run_counts_as_missed', () => {
   expect(replaceStored(malformed, [run])).toMatchObject({ messages: malformed, missed: 1 })
   expect(replaceStored(messages.slice(0, 5), [run]).missed).toBe(0)
 })
+
+test('a_second_run_with_the_same_span_is_not_replaced_again', () => {
+  const twice = { ...run, copies: 9 }
+  expect(replaceStored(messages, [run, twice]).replaced).toEqual([run])
+})

@@ -1,4 +1,36 @@
-import { blocksOf, isToolMessage, type BodyMessage, type Span } from './body'
+import { blocksOf, estimateChars, findRun, isToolMessage, type BodyMessage, type Span } from './body'
+import type { StoredRun } from './prunestate'
+
+const LINE_PREFIX = /^\s*(?:\S*\.md[:-])?\d+[\t→:-]/
+
+function* resultLines(messages: readonly BodyMessage[], { start, end }: Span) {
+  for (let i = start; i < end; i++) {
+    const message = messages[i]!
+    if (message.role !== 'user') continue
+    for (const b of blocksOf(message)) {
+      if (b?.type !== 'tool_result') continue
+      const parts = Array.isArray(b.content) ? b.content.filter(p => p?.type === 'text').map(p => p.text) : [b.content]
+      for (const text of parts) if (typeof text === 'string') for (const raw of text.split('\n')) {
+        const line = raw.replace(LINE_PREFIX, '').replace(LINE_PREFIX, '').trim()
+        const key = /^.{30,160}/su.exec(line)?.[0]
+        if (key) yield { key, line }
+      }
+    }
+  }
+}
+
+export function copyTokens(original: readonly BodyMessage[], earlier: readonly StoredRun[], messages: readonly BodyMessage[], runs: readonly Span[]): number[] {
+  const keys = new Set<string>()
+  for (const { first, last } of earlier) {
+    const span = findRun(original, first, last)
+    if (span) for (const { key } of resultLines(original, span)) keys.add(key)
+  }
+  return runs.map(span => {
+    let chars = 0
+    if (keys.size) for (const { key, line } of resultLines(messages, span)) if (keys.has(key)) chars += line.replace(/[\u{10000}-\u{10ffff}]/gu, 'x').length
+    return estimateChars(chars)
+  })
+}
 
 const judged = new Set<string>()
 /** REPL read-backs waiting for their output: the key is the owner and the eval number of the receipt, the value the tool name. */

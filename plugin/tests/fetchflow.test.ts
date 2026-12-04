@@ -1,5 +1,7 @@
 import { expect } from 'claude-code/testing'
 
+import { bodyTokens } from '../hooks/saved'
+
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { FETCH_TEXT, requestDry, requestPrune, resetFetch } from '../hooks/fetchflow'
@@ -368,3 +370,22 @@ fetchTest('a_failed_switch_read_uses_no_switches_and_is_retried', async f => {
   await send(f, [u('p')])
   expect(f.logs).toHaveLength(1)
 }, { files: pruneOff, env: { CONTEXTMON_PRUNE_SHAPE: '1' } })
+
+fetchTest('later requests exclude copies removed by a second manual jump', async f => {
+  const result = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'line'.repeat(400) }] })
+  const messages = [u('p1'), call('one'), result('one'), a('done'), u('p2')]
+  const removed = () => JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!).removed
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  messages.push(call('two'), result('two'), a('done'), u('p3'))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  await settle()
+  const copies = JSON.parse(f.files.get(STATE)!).runs[1].copies
+  expect(copies).toBeGreaterThan(0)
+  const before = removed()
+  messages.push(call('three'), res('three'))
+  await send(f, messages)
+  await settle()
+  expect(removed() - before).toBe(bodyTokens(bodyOf(messages)) - bodyTokens(sent.at(-1)!.init.body as string) - copies)
+})
