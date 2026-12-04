@@ -344,7 +344,7 @@ export function registerPanel(on: On): void {
                   return [
                     <Text key={`b${k}`}>{'│ '}</Text>,
                     ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(11), FIELD_FG)]),
-                    <Text key={`g${k}`}>{inShort ? '     ' : ' '}</Text>,
+                    <Text key={`g${k}`}>{inShort ? '   ' : ' '}</Text>,
                     inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
                     <Text key={`s${k}`}>{'  '}</Text>,
                   ]
