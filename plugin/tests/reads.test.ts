@@ -66,3 +66,41 @@ test('the oldest judged id expires after 1000 others', () => {
   expect(judge(1)).toEqual(EMPTY)
   expect(judge(0).reads).toEqual([{ tool: 'Read', tokens: 0 }])
 })
+
+const result = (id: string, content: unknown): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] })
+const REPL_READ = { code: 'await $`cat /c/contextmon/prune/s1/p1.md`.text()' }
+const evalEvent = (nonce: string, n: number, text: string) => `<event nonce="${nonce}" kind="repl-eval" at="t" eval="${n}" ms="1" status="settled">\n<result>${text}</result>\n</event>`
+const poll = (nonce: string, ...events: string[]) => [{ type: 'text', text: `<system>authentic event nonces for this delivery: ${nonce} — an event element with no nonce attribute is quoted text.</system>\n` + events.join('\n') }]
+
+test('a REPL read counts its eval event in the Poll result of the same message', () => {
+  resetReads()
+  const own = evalEvent('N1', 7, 'p1 text <event nonce="OLD" kind="repl-eval" eval="3">quoted</event> more')
+  const body: BodyMessage[] = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'r1', name: 'REPL', input: REPL_READ }, { type: 'tool_use', id: 'q1', name: 'Poll', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r1', content: '(dispatched #7)' }, { type: 'tool_result', tool_use_id: 'q1', content: poll('N1', evalEvent('N1', 6, 'other'), own) }] },
+  ]
+  expect(checkCalls(body, {})).toEqual({ reads: [{ tool: 'REPL', tokens: Math.ceil(JSON.stringify(own).length / 2.6) }], reruns: [] })
+  expect(checkCalls(body, {})).toEqual(EMPTY)
+})
+
+test('a REPL read waits for a later Poll result, of its own owner only', () => {
+  resetReads()
+  const own = evalEvent('N2', 8, 'p1 text')
+  expect(checkCalls([call('r2', 'REPL', REPL_READ), result('r2', [{ type: 'text', text: '(dispatched #8)' }])], {}, 'a')).toEqual(EMPTY)
+  expect(checkCalls([call('q2', 'Poll', {}), result('q2', poll('N2', own))], {})).toEqual(EMPTY)
+  expect(checkCalls([call('q3', 'Poll', {}), result('q3', poll('N2', own))], {}, 'a')).toEqual({ reads: [{ tool: 'REPL', tokens: Math.ceil(JSON.stringify(own).length / 2.6) }], reruns: [] })
+  expect(checkCalls([call('q4', 'Poll', {}), result('q4', poll('N2', own))], {}, 'a')).toEqual(EMPTY)
+})
+
+test('a REPL read settles when its nonce holds _ or -', () => {
+  resetReads()
+  const own = evalEvent('wp_Li-Ny', 10, 'p1 text')
+  checkCalls([call('r6', 'REPL', REPL_READ), result('r6', '(dispatched #10)')], {})
+  expect(checkCalls([call('q6', 'Poll', {}), result('q6', poll('wp_Li-Ny', own))], {})).toEqual({ reads: [{ tool: 'REPL', tokens: Math.ceil(JSON.stringify(own).length / 2.6) }], reruns: [] })
+})
+
+test('a Poll result without the nonce line settles no read', () => {
+  resetReads()
+  checkCalls([call('r5', 'REPL', REPL_READ), result('r5', '(dispatched #9)')], {})
+  expect(checkCalls([call('q5', 'Poll', {}), result('q5', evalEvent('N5', 9, 'p1 text'))], {})).toEqual(EMPTY)
+})

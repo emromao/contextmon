@@ -1,6 +1,11 @@
 import { blocksOf, isToolMessage, type BodyMessage, type Span } from './body'
 
 const judged = new Set<string>()
+/** REPL read-backs waiting for their output: the key is the owner and the eval number of the receipt, the value the tool name. */
+const pending = new Map<string, string>()
+const RECEIPT = /^\(dispatched #(\d+)\)/
+const NONCES = /event nonces for this delivery: ([^\n—]*)/
+const EVENT_TAG = /<event nonce="([^"]+)"[^>]*>/g
 
 export function callHash(tool: string, input: unknown): string {
   return hashText(tool + '\n' + JSON.stringify(input ?? {}))
@@ -35,7 +40,28 @@ export function removedCalls(messages: readonly BodyMessage[], runs: readonly Sp
   return removed
 }
 
-export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<Record<string, number>>): { reads: { tool: string; tokens: number }[]; reruns: { tool: string; tokens: number }[] } {
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map(b => (typeof b?.text === 'string' ? b.text : '')).join('\n')
+}
+
+/** The chars of each repl-eval event in a Poll result, by eval number. An event ends where the next event with a delivered nonce starts, because a read-back quotes older events. */
+export function evalSizes(content: unknown): Map<string, number> {
+  const sizes = new Map<string, number>()
+  const text = textOf(content)
+  const nonces = new Set(text.match(NONCES)?.[1]?.match(/[\w-]+/g) ?? [])
+  if (!nonces.size) return sizes
+  const starts = [...text.matchAll(EVENT_TAG)].filter(m => nonces.has(m[1]!))
+  for (const [i, m] of starts.entries()) {
+    const n = m[0].includes('kind="repl-eval"') ? /\beval="(\d+)"/.exec(m[0])?.[1] : undefined
+    if (n !== undefined) sizes.set(n, JSON.stringify(text.slice(m.index, starts[i + 1]?.index ?? text.length)).length)
+  }
+  return sizes
+}
+
+/** owner: the subagent id, so a Poll of 1 agent never settles the receipt of another. */
+export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<Record<string, number>>, owner = ''): { reads: { tool: string; tokens: number }[]; reruns: { tool: string; tokens: number }[] } {
   const reads: { tool: string; tokens: number }[] = []
   const reruns: { tool: string; tokens: number }[] = []
   const at = messages.findLastIndex(m => m.role === 'assistant' && isToolMessage(m))
@@ -43,15 +69,31 @@ export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<R
     const results = new Map<string, unknown>()
     const next = messages[at + 1]
     if (next?.role === 'user') for (const b of blocksOf(next)) if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string') results.set(b.tool_use_id, b.content)
+    const fresh: string[] = []
     for (const b of blocksOf(messages[at]!)) {
       if (b?.type !== 'tool_use' || typeof b.id !== 'string' || typeof b.name !== 'string' || judged.has(b.id)) continue
       // Only the ids of the latest tool message matter.
       if (judged.size >= 1000) judged.delete(judged.values().next().value!)
       judged.add(b.id)
-      if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) reads.push({ tool: b.name, tokens: results.has(b.id) ? Math.ceil(JSON.stringify(results.get(b.id) ?? '').length / 2.6) : 0 })
+      fresh.push(b.id)
+      if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) {
+        // A REPL call returns only a receipt: its output comes in a later Poll result.
+        const n = RECEIPT.exec(textOf(results.get(b.id)).trim())?.[1]
+        if (n === undefined) reads.push({ tool: b.name, tokens: results.has(b.id) ? Math.ceil(JSON.stringify(results.get(b.id) ?? '').length / 2.6) : 0 })
+        else {
+          if (pending.size >= 1000) pending.delete(pending.keys().next().value!)
+          pending.set(owner + '#' + n, b.name)
+        }
+      }
       if (typeof b.input !== 'object' || b.input === null || Object.keys(b.input).length === 0) continue
       const hash = callHash(b.name, b.input)
       if (Object.hasOwn(removed, hash)) reruns.push({ tool: b.name, tokens: removed[hash]! })
+    }
+    if (pending.size) for (const id of fresh) for (const [n, chars] of evalSizes(results.get(id))) {
+      const tool = pending.get(owner + '#' + n)
+      if (tool === undefined) continue
+      pending.delete(owner + '#' + n)
+      reads.push({ tool, tokens: Math.ceil(chars / 2.6) })
     }
   }
   return { reads, reruns }
@@ -59,4 +101,5 @@ export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<R
 
 export function resetReads(): void {
   judged.clear()
+  pending.clear()
 }
