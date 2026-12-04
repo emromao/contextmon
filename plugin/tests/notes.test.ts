@@ -62,6 +62,7 @@ test('short_text_of_a_call', () => {
   expect(shortText({ id: 't', tool: 'Bash', input: { command: 'ls  -la\nxyz', description: 'list files' }, result: '' })).toBe('list files')
   expect(shortText({ id: 't', tool: 'Read', input: { file_path: '/w/' + 'x'.repeat(100) + '/end' }, result: '' })).toBe('…' + 'x'.repeat(75) + '/end')
   expect(shortText({ id: 't', tool: 'Bash', input: { command: 'a\n  b' }, result: '' })).toBe('a b')
+  expect(shortText({ id: 't', tool: 'REPL', input: { code: 'const a =\n  1' }, result: '' })).toBe('const a = 1')
   expect(shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which dir?' }] }, result: 'abc' })).toBe('"Which dir?" -> abc')
 })
 test('the_replacement_is_the_note_then_the_kept_text_then_the_riders', () => {
