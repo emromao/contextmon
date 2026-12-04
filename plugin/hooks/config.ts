@@ -3,11 +3,20 @@ import type { EngineInterface } from 'claude-code'
 
 export const CUT_KEYS = ['pruneImages', 'pruneAgentResults', 'pruneSkills', 'pruneRepeats', 'pruneRestoredFiles', 'pruneRepeatSections'] as const
 
-export type Config = Record<typeof CUT_KEYS[number], boolean> & {
+export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
+const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGainPercent'] as const
+
+export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
+export type Level = typeof LEVELS[number]
+
+export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[number], boolean> & {
   enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: number
   pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
   entryRepeats: boolean; entrySkills: boolean
   shareStartCache: boolean; shareStartSections: boolean
+  shortenMinChars: number; shortenMinLines: number; shortenMinGainPercent: number
+  // The base level: fills the shorten keys the file lacks.
+  shortenLevel: Level
   // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
   showAdvanced: boolean
 }
@@ -18,11 +27,11 @@ export const DEFAULTS: Config = {
   pruneEnabled: true, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true,
   entryRepeats: false, entrySkills: false,
   shareStartCache: false, shareStartSections: false,
+  shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
+  shortenMinChars: 6000, shortenMinLines: 120, shortenMinGainPercent: 10, shortenLevel: 'off',
   showAdvanced: false,
 }
 
-export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
-export type Level = typeof LEVELS[number]
 export type LevelTable = Record<Level, Partial<Config>>
 
 const pruneOff = {
@@ -46,12 +55,24 @@ export const COMPACT_LEVELS: LevelTable = {
   max: { enabled: true, thresholdPct: 15, answerTimeoutMin: 2, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 10 },
 }
 
+const shortenOff = {
+  shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false,
+  shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
+}
+const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenPaths: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGainPercent: 10 }
+const shortenMedium = { ...shortenLow, shortenLogs: true, shortenDiffs: true, shortenGrep: true, shortenOutline: true }
+const shortenHigh = { ...shortenMedium, shortenGeneric: true, shortenCommands: true }
+export const SHORTEN_LEVELS: LevelTable = {
+  off: shortenOff, low: shortenLow, medium: shortenMedium, high: shortenHigh,
+  max: { ...shortenHigh, shortenMinChars: 4000, shortenMinLines: 80 },
+}
+
 export function levelOf(cfg: Config, table: LevelTable): Level | 'custom' {
   return LEVELS.find(level => Object.entries(table[level]).every(([key, value]) => cfg[key as keyof Config] === value)) ?? 'custom'
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], workflowWaitPts: [0, 10], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10] } as const
+export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], workflowWaitPts: [0, 10], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGainPercent: [0, 90] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -61,6 +82,7 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
     if (key === 'onTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
+    if (key === 'shortenLevel') return LEVELS.find(level => level === raw)
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]
     const n = Math.round(raw) || 0 // || 0: no -0
@@ -85,6 +107,8 @@ export function parseConfig(text: string | undefined): Config {
   const raw = objectOf(text) ?? {}
   const config: Record<string, unknown> = {}
   for (const key of Object.keys(DEFAULTS) as (keyof Config)[]) config[key] = checked(key, raw[key]) ?? DEFAULTS[key]
+  const base = SHORTEN_LEVELS[config.shortenLevel as Level]
+  for (const key of [...SHORTEN_SWITCHES, ...SHORTEN_BARS]) if (checked(key, raw[key]) === undefined) config[key] = base[key] ?? DEFAULTS[key]
   return config as Config
 }
 

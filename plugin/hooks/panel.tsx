@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView } from '../types'
-import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, levelOf, writeKeys, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
+import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, requestsSeen } from './fetchflow'
 import { readSaved, savedTable } from './saved'
@@ -28,7 +28,7 @@ const CONTROL_WIDTH = 14
 const VALUE_WIDTH = 6
 
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
-type SettingKey = Exclude<keyof Config, 'showAdvanced'>
+type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel'>
 
 /** What each setting does, in 1 line beside its control. */
 const ABOUT: Record<SettingKey, string> = {
@@ -55,6 +55,18 @@ const ABOUT: Record<SettingKey, string> = {
   entrySkills: 'After a compaction, the skills block keeps names and paths only',
   shareStartCache: 'A new session reads the instruction files from the cache',
   shareStartSections: 'Also the style, agent and skill lists; needs shareStartCache',
+  shortenJson: 'Remove JSON whitespace and keep every value; the full text goes to a file',
+  shortenJsonTable: 'A JSON array of like objects becomes a table; the full text goes to a file',
+  shortenPaths: 'A long path list keeps a count per folder; the full text goes to a file',
+  shortenLogs: 'A long log keeps its errors and folds repeated lines; the full text goes to a file',
+  shortenDiffs: 'A long diff keeps the changed lines and some context; the full text goes to a file',
+  shortenGrep: 'Long search results keep the first hits per file; the full text goes to a file',
+  shortenOutline: 'Outline data such as JSON or YAML (Read results stay whole); the full text goes to a file',
+  shortenGeneric: 'Other long output keeps its head and tail; the full text goes to a file',
+  shortenCommands: 'Long command output is shortened too; the full text goes to a file',
+  shortenMinChars: 'Characters an output needs before it is shortened',
+  shortenMinLines: 'Lines an output needs before it is shortened',
+  shortenMinGainPercent: 'Percent an output must shrink, or it stays whole',
 }
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
@@ -63,6 +75,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartSections'] },
+  { title: 'Shorten tool output', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGainPercent'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
@@ -73,6 +86,9 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   workflowWaitPts: [0, 5, 10],
   pruneThresholdTokens: [5000, 10000, 20000],
   pruneKeepTurns: [0, 1, 2],
+  shortenMinChars: [2000, 4000, 6000, 10000, 20000],
+  shortenMinLines: [40, 80, 120, 200, 500],
+  shortenMinGainPercent: [0, 10, 20, 30, 50],
 }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
   onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
@@ -126,12 +142,13 @@ export async function save($: EngineInterface, key: keyof Config, value: unknown
 const levelGroups = {
   prune: { name: 'Pruning', table: PRUNE_LEVELS },
   compact: { name: 'Compact suggestion', table: COMPACT_LEVELS },
+  shorten: { name: 'Shorten tool output', table: SHORTEN_LEVELS },
 }
 
 export async function saveLevel($: EngineInterface, which: keyof typeof levelGroups, level: Level): Promise<void> {
   const { name, table } = levelGroups[which]
   try {
-    await writeKeys($, table[level])
+    await writeKeys($, which === 'shorten' ? { ...table[level], shortenLevel: level } : table[level])
     dropSettings()
     if (which === 'compact' && table[level].enabled) await clearOff($)
   } catch (err) {
@@ -291,6 +308,7 @@ export function registerPanel(on: On): void {
         </Box>
         {levelRow('prune')}
         {levelRow('compact')}
+        {levelRow('shorten')}
         <Box flexDirection="row" gap={1}>
           <Text>{'Show advanced'.padEnd(NAME_WIDTH + 2)}</Text>
           {control('showAdvanced')}

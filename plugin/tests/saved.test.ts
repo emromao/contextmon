@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addSaved, bodyTokens, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
+import { addSaved, addShortened, bodyTokens, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
 import { fake } from './fake'
 
 const DAY = 86_400_000
@@ -33,9 +33,9 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   const main = { sent: 400, removed: 100, agent: 20, rewrite: 50, rerun: 7 }
   const sub = { sent: 200, removed: 200, agent: 5, rewrite: 10, rerun: 0 }
   expect(s).toEqual([
-    { span: 1, days: 1, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
-    { span: 7, days: 2, total: { sent: 600, removed: 300, agent: 25, rewrite: 60, rerun: 7 }, split: 2, main, sub },
-    { span: 30, days: 3, total: { sent: 1600, removed: 1300, agent: 25, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 1, days: 1, shorten: {}, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
+    { span: 7, days: 2, shorten: {}, total: { sent: 600, removed: 300, agent: 25, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 30, days: 3, shorten: {}, total: { sent: 1600, removed: 1300, agent: 25, rewrite: 60, rerun: 7 }, split: 2, main, sub },
   ])
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   // All: the subagents' 10 rewritten tokens cost 11.5 reads each, the main 50 cost 19.
@@ -128,4 +128,28 @@ test('readSaved rereads the file of the day before in the first hour of a day, t
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
   f.files.set(path, '{"sent":9}')
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
+})
+
+test('parseSaved reads a missing or bad shorten as empty counts', () => {
+  expect(parseSaved('{"sent":5}').shorten ?? {}).toEqual({})
+  expect(parseSaved('{"shorten":{"log":{"count":-1,"tokens":"x"},"../x":{"count":3}}}').shorten).toEqual({ log: { count: 0, before: 0, after: 0, tokens: 0, recovered: 0 } })
+})
+test('addShortened shares the day file and sums cuts and recoveries across spans', async () => {
+  const f = fake({ id: 'shorten', files: { '/h/.claude/contextmon/saved-1970-01-01-earlier.json': '{"shorten":{"json-min":{"tokens":5000}}}' } })
+  f.clock.ms = DAY
+  const cut = { count: 1, before: 9000, after: 1000, tokens: 2000 }
+  await Promise.all([addShortened(f.$, 'log', cut), addSaved(f.$, { sent: 10 }), addShortened(f.$, 'log', cut), addShortened(f.$, 'json-min', { count: 1 }), addShortened(f.$, 'log', { recovered: 1 }), addShortened(f.$, '../x', cut)])
+  const totals = { log: { count: 2, before: 18000, after: 2000, tokens: 4000, recovered: 1 }, 'json-min': { count: 1, before: 0, after: 0, tokens: 0, recovered: 0 } }
+  const day = parseSaved(f.files.get('/h/.claude/contextmon/saved-1970-01-02-shorten.json')!)
+  expect(day.shorten).toEqual(totals)
+  expect(day.sent).toBe(10)
+  const spans = await readSaved(f.$)
+  expect(spans?.[0]?.shorten).toEqual(totals)
+  expect(savedTable(spans).slice(-4)).toEqual([' ', 'Shortened: tokens cuts reads', 'json-min              │ 0 1 0                   │ 5k 1 0                  │ 5k 1 0', 'log                   │ 4k 2 1                  │ 4k 2 1                  │ 4k 2 1'])
+})
+test('sweepOld removes other shorten folders past 30 days without a prune folder', async () => {
+  const root = '/h/.claude/contextmon/shorten'
+  const f = fake({ files: { [root + '/old/log']: '' } })
+  await sweepOld(f.$, 'ca-1')
+  expect(f.runs).toEqual([['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', '+30', '!', '-name', 'ca-1', '-exec', 'rm', '-rf', '--', '{}', '+']])
 })

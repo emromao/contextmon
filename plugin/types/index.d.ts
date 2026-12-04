@@ -7,9 +7,10 @@ export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 's
 /** The settings pane's values: the config file and the session's status, as last read. */
 /** Tokens: sent in model requests, removed from them by the prune, written to the cache after a prune, fetched again after a prune. */
 export type Saved = { sent: number; removed: number; agent: number; rewrite: number; rerun: number }
-export type SavedFile = Saved & { sub?: Saved }
+export type ShortenTally = { count: number; before: number; after: number; tokens: number; recovered: number }
+export type SavedFile = Saved & { sub?: Saved; shorten?: Record<string, ShortenTally> }
 // main and sub sum only the files with the split; split counts their days.
-export type SavedSpan = { span: number; days: number; total: Saved; split: number; main: Saved; sub: Saved }
+export type SavedSpan = { span: number; days: number; total: Saved; split: number; main: Saved; sub: Saved; shorten: Record<string, ShortenTally> }
 export type PanelView = { cfg: Record<string, boolean | number | string>; seen: number; open?: string; saved?: SavedSpan[] }
 export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; restored?: string; calls?: Record<string, number> }
 
