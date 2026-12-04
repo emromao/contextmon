@@ -223,7 +223,11 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 
 ## Data and privacy
 
-Everything contextmon stores stays on the machine; contextmon sends nothing itself. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed. The prune and tags folders have mode `700`. Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days. It also removes `saved-*` files older than 30 days. `events.jsonl` is capped at 1 MiB.
+contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `rm`, `find`, `ls`, `head`, `tail`, `grep`, `gzip`, `wc`, `sed` and `mv`). The only network requests it rewrites are the engine’s own model requests.
+
+**Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
+
+Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days. It also removes `saved-*` files older than 30 days. `events.jsonl` is capped at 1 MiB.
 
 ## Files
 
