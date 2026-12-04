@@ -20,10 +20,10 @@ const HEADING_BG = '#3a3a3a'
 const HEADING_FG = '#ffffff'
 const CHANGED_FG = 'yellow'
 // A read-only value: dark text on light grey, as a form field that takes no input; its shares in darker colors that read on grey.
-const FIELD_BG = '#d0d0d0'
-const FIELD_FG = '#303030'
-const FIELD_GOOD = '#1f6b1f'
-const FIELD_BAD = '#a01e16'
+const FIELD_BG = '#3a3a3a'
+const FIELD_FG = '#e0e0e0'
+const FIELD_GOOD = '#5fd75f'
+const FIELD_BAD = '#ff6b5f'
 // The title row of a saving table: bold cyan, so each table starts apart from its rows.
 const TABLE_HEAD_FG = 'cyan'
 // A changed setting: a mark before its name. The name column is as wide as the longest setting name, so every control starts 1 space after it.
@@ -326,6 +326,7 @@ export function registerPanel(on: On): void {
         </Box>
         <Box flexDirection="column" marginY={1}>
           {savedTable(v.saved).map((line, i, all) => {
+            const inShort = all.slice(0, i + 1).some(l => l.startsWith('Shortened'))
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
             const bad = line.startsWith('Cache rewrite cost') || line.startsWith('Tokens fetched again')
@@ -336,9 +337,18 @@ export function registerPanel(on: On): void {
             return (
               <Text key={`saved-${i}`}>
                 {label}
-                {cells.map((c, k) => [<Text key={`b${k}`}>{'│ '}</Text>, ...c.padEnd(24).split(/(\([^)]*%\))/).map((part, j) => (
-                  <Text key={`c${k}-${j}`} color={j % 2 === 0 ? FIELD_FG : bad || part.includes('−') ? FIELD_BAD : FIELD_GOOD} backgroundColor={FIELD_BG}>{part}</Text>
-                )), <Text key={`s${k}`}> </Text>])}
+                {cells.map((c, k) => {
+                  // Each cell keeps its 24 columns: a right-aligned value field, a space, a right-aligned share field, a space.
+                  const [value = '', share = ''] = c.trim().split(/\s+(?=\()/)
+                  const field = (key: string, text: string, color: string) => <Text key={key} color={color} backgroundColor={FIELD_BG}>{text}</Text>
+                  return [
+                    <Text key={`b${k}`}>{'│ '}</Text>,
+                    inShort ? field(`v${k}`, c.trim().padStart(23).slice(-23), FIELD_FG) : field(`v${k}`, value.padStart(13), FIELD_FG),
+                    inShort ? null : <Text key={`g${k}`}> </Text>,
+                    inShort ? null : share ? field(`p${k}`, share.padStart(9), bad || share.includes('−') ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(9)}</Text>,
+                    <Text key={`s${k}`}> </Text>,
+                  ]
+                })}
               </Text>
             )
           })}
