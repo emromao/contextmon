@@ -213,7 +213,8 @@ function resultId(m: BodyMessage): string | undefined {
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true } | 'off' | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, text: string, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true } | 'off' | undefined> {
+  const chars = text.length
   if (agent !== undefined) {
     const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {}, agent)
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
@@ -247,7 +248,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const last = turns.at(-1)
   const inside = last !== undefined && !isFresh(messages, last)
   const start = last?.start ?? Infinity
-  const enough = estimateChars(chars) >= SUB_FLOOR_TOKENS && body.messages.filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
+  // The floor counts this turn only: a fork carries the messages of its parent, and the length of an image says nothing of its tokens.
+  const from = last === undefined ? 0 : Math.max(0, body.messages.indexOf(messages[last.start]!))
+  const enough = body.messages.slice(from).filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
+    && bodyTokens(text) - (from > 0 ? bodyTokens(JSON.stringify(body.messages.slice(0, from))) : 0) >= SUB_FLOOR_TOKENS
   if (inside && !enough && !stored.notes.size && warnedAt < 0) return undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
   const limited = limitBy.length >= SUB_INSIDE_LIMIT && inside
@@ -307,6 +311,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   }
   let jump = 0
   let aheadAt: number | undefined
+  let added: { runs: StoredRun[]; notes: { has(m: BodyMessage): boolean } } | undefined
   if (typeof picked !== 'string') {
     let file: string | undefined
     try {
@@ -324,6 +329,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
         pool.calls.set(agent, { ...pool.calls.get(agent), ...removedCalls(messages, picked.runs) })
       }
       messages = done.messages
+      added = { runs: plan.runs, notes: done.notes }
       const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
       if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
         const target = settled(messages, at)
@@ -338,6 +344,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       return undefined
     }
   }
+  // A subagent jumps 1 time a turn, so no later jump removes what it fetches again: the copies it holds leave the count on each request.
+  // shortcut: a kept message that repeats removed text counts as a copy too, so removed reads low by its size; skip the kept tail when that matters.
+  const noted = messages.findLastIndex(m => stored.notes.has(m) || added?.notes.has(m) === true)
+  if (noted >= 0) copies += copyTokens(body.messages, [...stored.replaced, ...(added?.runs ?? [])], messages, [{ start: noted + 1, end: messages.length }])[0]!
   let mark: number | undefined
   let ahead: number | undefined
   if (canMark) {
@@ -413,7 +423,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
         const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map() })
         if (!pool.off) {
-          const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
+          const done = await rewriteSub($, id, state, body, config, pool, text, now, agent)
           if (done !== 'off') return done
         }
       }
@@ -651,7 +661,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     const left = bodyTokens(body)
-    // shortcut: a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
+    // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
     void addSaved($, { sent: left, removed: Math.max(0, bodyTokens(text) - left - (r.copies ?? 0)), agent: r.agent ?? 0 }, r.sub === true)
   }
   if (r.sub) {

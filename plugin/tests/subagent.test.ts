@@ -49,6 +49,39 @@ fetchTest('both the assistant count and the context floor must be met', async f 
   expect(reasons(f)).toEqual([])
 })
 
+fetchTest('the floor counts the last turn only, so the turns of a parent leave it out', async f => {
+  config(f)
+  const e = event([...run('a'), { role: 'assistant', content: 'done' }, ...run('b', 6)])
+  await dispatch(f, e)
+  expect(sent.at(-1) === e).toBe(true)
+  expect(reasons(f)).toEqual([])
+})
+
+fetchTest('an image counts toward the floor as its tokens', async f => {
+  config(f)
+  const messages = run('a', 20, 3200)
+  messages[4] = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a2', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(240_000) } }] }] }
+  const e = event(messages)
+  await dispatch(f, e)
+  expect(sent.at(-1) === e).toBe(true)
+  expect(reasons(f)).toEqual([])
+})
+
+fetchTest('a copy of removed text that a subagent holds in context leaves the removed count', async f => {
+  config(f)
+  const messages = await jumped(f)
+  const removed = () => JSON.parse(f.files.get(CONFIG.replace('config.json', 'saved-1970-01-01-ca-1.json'))!).sub.removed
+  const gross = () => bodyTokens(event(messages).init.body as string) - bodyTokens(sent.at(-1)!.init.body as string)
+  messages.push(tool('new'), res('new'))
+  let before = removed()
+  await send(f, messages)
+  expect(removed() - before).toBe(gross())
+  messages.push(tool('again', 'cat it'), big('again'))
+  before = removed()
+  await send(f, messages)
+  expect(removed() - before).toBe(gross() - Math.ceil(3200 / 2.6))
+})
+
 fetchTest('the warning is stable across the checkpoint jump and later limited requests', async f => {
   config(f)
   const messages = run('a')
