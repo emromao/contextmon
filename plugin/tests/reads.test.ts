@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { BodyMessage } from '../hooks/body'
-import { callHash, checkCalls, removedCalls, resetReads } from '../hooks/reads'
+import { estimateChars, type BodyMessage } from '../hooks/body'
+import { callHash, copyTokens, checkCalls, removedCalls, resetReads } from '../hooks/reads'
 
 function call(id: string, name: string, input: unknown): BodyMessage {
   return { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] }
@@ -103,4 +103,12 @@ test('a Poll result without the nonce line settles no read', () => {
   resetReads()
   checkCalls([call('r5', 'REPL', REPL_READ), result('r5', '(dispatched #9)')], {})
   expect(checkCalls([call('q5', 'Poll', {}), result('q5', evalEvent('N5', 9, 'p1 text'))], {})).toEqual(EMPTY)
+})
+
+test('copies match earlier result lines after stripping prefixes, not other lines in the jump', () => {
+  const short = 's'.repeat(10), long = 'l'.repeat(40), prefix = '𐀀'.repeat(160)
+  const result = (id: string, text: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] })
+  const original = [call('old', 'Read', {}), result('old', ['     12→' + long, short, prefix + 'a'.repeat(40)].join('\n'))]
+  const messages = [result('new', ['7\t' + long, short].join('\n')), result('more', prefix + 'b'.repeat(40)), result('other', ['z'.repeat(40), 'z'.repeat(40)].join('\n'))]
+  expect(copyTokens(original, [{ first: 'old', last: 'old', note: '' }], messages, messages.map((_, i) => ({ start: i, end: i + 1 })))).toEqual([estimateChars(40), estimateChars(200), 0])
 })

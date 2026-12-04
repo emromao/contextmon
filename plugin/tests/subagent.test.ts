@@ -1,5 +1,7 @@
 import { expect } from 'claude-code/testing'
 
+import { bodyTokens } from '../hooks/saved'
+
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { configPath } from '../hooks/config'
 import { FETCH_TEXT, requestRelease } from '../hooks/fetchflow'
@@ -190,6 +192,11 @@ fetchTest('a new turn of the same subagent can jump inside again', async f => {
   const messages = await jumped(f)
   messages.push({ role: 'assistant', content: 'done' }, ...run('b'))
   await send(f, messages)
-  await send(f, [...messages, ...checked('b')])
+  const removed = () => JSON.parse(f.files.get(CONFIG.replace('config.json', 'saved-1970-01-01-ca-1.json'))!).sub.removed
+  const before = removed()
+  messages.push(...checked('b'))
+  await send(f, messages)
+  const gross = bodyTokens(event(messages).init.body as string) - bodyTokens(sent.at(-1)!.init.body as string)
+  expect(removed() - before).toBe(gross - Math.ceil((3200 + 240_000) / 2.6))
   expect(reasons(f)).toEqual([warn, jump, warn, jump])
 })

@@ -23,8 +23,8 @@ test('a_saved_state_is_written_whole_and_read_from_memory', async () => {
 })
 test('a_reload_reads_the_file_and_drops_bad_parts', async () => {
   dropMemory()
-  const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [RUN1, { ...RUN1, drop: [0, 2] }, { ...RUN1, drop: [-1] }, { first: 1 }], fails: 1, flag: { keep: 99 }, stopped: 'write', off: 3 }) } })
-  expect(await loadState(f.$)).toEqual({ runs: [RUN1, { ...RUN1, drop: [0, 2] }], fails: 1, stopped: 'write' })
+  const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [{ ...RUN1, copies: 'x' }, { ...RUN1, drop: [0, 2] }, { ...RUN1, drop: [-1] }, { first: 1 }], fails: 1, flag: { keep: 99 }, stopped: 'write', off: 3 }) } })
+  expect(await loadState(f.$)).toEqual({ runs: [{ ...RUN1, copies: 'x' }, { ...RUN1, drop: [0, 2] }], fails: 1, stopped: 'write' })
 })
 test('a_reload_keeps_only_whole_call_token_counts', async () => {
   dropMemory()

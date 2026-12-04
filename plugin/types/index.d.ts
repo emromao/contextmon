@@ -1,6 +1,6 @@
 export type AskState = 'idle' | 'off' | { armed: number }
 
-export type StoredRun = { first: string; last: string; note: string; kept?: true; drop?: number[] }
+export type StoredRun = { first: string; last: string; note: string; copies?: number; kept?: true; drop?: number[] }
 export type Flag = { keep: number } | { inside: true }
 /** stopped: no new jump (replacements go on). off: no replacement at all. */
 export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 'skill' | 'repeat' | 'file'; note?: string; run?: string }
