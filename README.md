@@ -213,6 +213,18 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
+### Benchmark
+
+These synthetic sessions measure only the medium prune planner, not cache use or answer quality. Turns counts the finished turns, or the 1 running turn of the long single turn. The tool-heavy and small sessions end with a new prompt, and both sizes include it.
+
+| Session | Turns | Runs replaced | Tokens removed | Size before | Size after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tool-heavy main | 30 | 30 | 75,700 | 202,491 chars | 14,254 chars |
+| Long single turn | 1 | 1 | 37,626 | 101,565 chars | 5,221 chars |
+| Small session | 5 | 0 | 0 | 3,556 chars | 3,556 chars |
+
+Run `bash tools/test.sh` to rerun `plugin/tests/bench.test.ts` with the suite.
+
 ## Entry rules
 
 The entry rules change a row the engine adds before it is stored, so the row stays changed in later requests. They apply to subagent rows too and log an `entry-cut` event per change.

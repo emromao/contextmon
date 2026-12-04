@@ -1,6 +1,6 @@
 {
   "name": "contextmon",
-  "version": "0.4.9",
+  "version": "0.4.10",
   "description": "Asks to compact at a task boundary past a context threshold, prunes old tool output from model requests, and shortens long tool results",
   "engines": { "claude-code": ">=2.1.334" },
   "license": "MIT",
