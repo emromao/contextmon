@@ -251,7 +251,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   // The floor counts this turn only: a fork carries the messages of its parent, and the length of an image says nothing of its tokens.
   const from = last === undefined ? 0 : Math.max(0, body.messages.indexOf(messages[last.start]!))
   const enough = body.messages.slice(from).filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
-    && bodyTokens(text) - (from > 0 ? bodyTokens(JSON.stringify(body.messages.slice(0, from))) : 0) >= SUB_FLOOR_TOKENS
+    && bodyTokens(from > 0 ? JSON.stringify({ ...body, messages: body.messages.slice(from) }) : text) >= SUB_FLOOR_TOKENS
   if (inside && !enough && !stored.notes.size && warnedAt < 0) return undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
   const limited = limitBy.length >= SUB_INSIDE_LIMIT && inside

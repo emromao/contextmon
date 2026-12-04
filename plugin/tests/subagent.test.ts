@@ -51,10 +51,15 @@ fetchTest('both the assistant count and the context floor must be met', async f 
 
 fetchTest('the floor counts the last turn only, so the turns of a parent leave it out', async f => {
   config(f)
-  const e = event([...run('a'), { role: 'assistant', content: 'done' }, ...run('b', 6)])
-  await dispatch(f, e)
-  expect(sent.at(-1) === e).toBe(true)
+  // The first body is short of messages in its last turn, the second of tokens.
+  for (const turn of [run('b', 6), run('c', 20, 3200)]) {
+    const e = event([...run('a'), { role: 'assistant', content: 'done' }, ...turn])
+    await dispatch(f, e)
+    expect(sent.at(-1) === e).toBe(true)
+  }
   expect(reasons(f)).toEqual([])
+  await send(f, [...run('a', 20, 3200), { role: 'assistant', content: 'done' }, ...run('d')])
+  expect(reasons(f)).toEqual([warn])
 })
 
 fetchTest('an image counts toward the floor as its tokens', async f => {
