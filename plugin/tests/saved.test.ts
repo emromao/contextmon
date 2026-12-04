@@ -40,27 +40,27 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   // All: the subagents' 10 rewritten tokens cost 11.5 reads each, the main 50 cost 19.
   expect(savedTable(s)).toEqual([
-    'Saved                 │ 1 day                   │ 7 days (2)              │ 30 days (3)',
-    'Tokens removed        │ 0 / 100     (0%)        │ 300 / 900   (33%)       │ 1.3k / 2.9k (45%)',
-    'Subagent results cut  │ 0                       │ 25                      │ 25',
-    'Cache rewrite cost    │ 0           (0%)        │ −1.1k       (−118%)     │ −1.1k       (−37%)',
-    'Net saved             │ 0           (0%)        │ −765        (−85%)      │ 235         (8.1%)',
-    'Tokens fetched again  │ 0           (0%)        │ 7           (0.8%)      │ 7           (0.2%)',
+    'Saved                 │ 1 day                 │ 7 days (2)            │ 30 days (3)',
+    'Tokens removed        │     0 / 100     (0%)  │   300 / 900    (33%)  │ 1.3k / 2.9k    (45%)',
+    'Subagent results cut  │           0           │          25           │          25',
+    'Cache rewrite cost    │           0     (0%)  │       −1.1k  (−118%)  │       −1.1k   (−37%)',
+    'Net saved             │           0     (0%)  │        −765   (−85%)  │         235   (8.1%)',
+    'Tokens fetched again  │           0     (0%)  │           7   (0.8%)  │           7   (0.2%)',
     ' ',
-    'Main session          │ 1 day                   │ 7 days (2)              │ 30 days (2)',
-    'Tokens removed        │ 0 / 100     (0%)        │ 100 / 500   (20%)       │ 100 / 500   (20%)',
-    'Cache rewrite cost    │ 0           (0%)        │ −950        (−190%)     │ −950        (−190%)',
-    'Net saved             │ 0           (0%)        │ −850        (−170%)     │ −850        (−170%)',
-    'Tokens fetched again  │ 0           (0%)        │ 7           (1.4%)      │ 7           (1.4%)',
+    'Main session',
+    'Tokens removed        │     0 / 100     (0%)  │   100 / 500    (20%)  │   100 / 500    (20%)',
+    'Cache rewrite cost    │           0     (0%)  │        −950  (−190%)  │        −950  (−190%)',
+    'Net saved             │           0     (0%)  │        −850  (−170%)  │        −850  (−170%)',
+    'Tokens fetched again  │           0     (0%)  │           7   (1.4%)  │           7   (1.4%)',
     ' ',
-    'Subagents             │ 1 day                   │ 7 days (2)              │ 30 days (2)',
-    'Tokens removed        │ 0 / 0       (0%)        │ 200 / 400   (50%)       │ 200 / 400   (50%)',
-    'Cache rewrite cost    │ 0           (0%)        │ −115        (−29%)      │ −115        (−29%)',
-    'Net saved             │ 0           (0%)        │ 85          (21%)       │ 85          (21%)',
-    'Tokens fetched again  │ 0           (0%)        │ 0           (0%)        │ 0           (0%)'
+    'Subagents',
+    'Tokens removed        │       0 / 0     (0%)  │   200 / 400    (50%)  │   200 / 400    (50%)',
+    'Cache rewrite cost    │           0     (0%)  │        −115   (−29%)  │        −115   (−29%)',
+    'Net saved             │           0     (0%)  │          85    (21%)  │          85    (21%)',
+    'Tokens fetched again  │           0     (0%)  │           0     (0%)  │           0     (0%)'
   ])
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session          │ 1 day                   │ 7 days                  │ 30 days','Tokens removed        │ —                       │ —                       │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(7, 9)).toEqual(['Main session','Tokens removed        │ —                     │ —                     │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })
@@ -145,7 +145,7 @@ test('addShortened shares the day file and sums cuts and recoveries across spans
   expect(day.sent).toBe(10)
   const spans = await readSaved(f.$)
   expect(spans?.[0]?.shorten).toEqual(totals)
-  expect(savedTable(spans).slice(-5)).toEqual([' ', 'Shortened             │ 1 day                   │ 7 days                  │ 30 days', '                      │ tokens  cuts  reads     │ tokens  cuts  reads     │ tokens  cuts  reads', 'json-min              │      0     1      0     │     5k     1      0     │     5k     1      0', 'log                   │     4k     2      1     │     4k     2      1     │     4k     2      1'])
+  expect(savedTable(spans).slice(-4)).toEqual([' ','Shortened             │ tokens cuts reads     │ tokens cuts reads     │ tokens cuts reads','json-min              │      0    1     0     │     5k    1     0     │     5k    1     0','log                   │     4k    2     1     │     4k    2     1     │     4k    2     1'])
 })
 test('sweepOld removes other shorten folders past 30 days without a prune folder', async () => {
   const root = '/h/.claude/contextmon/shorten'

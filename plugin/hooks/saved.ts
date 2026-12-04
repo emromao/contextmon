@@ -216,9 +216,9 @@ const share = (n: number, of: number): string => {
   const p = of > 0 ? (100 * Math.abs(n)) / of : 0
   return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? '< 0.1' : digits(p)}%`
 }
-// The value pads to 12 columns, so the ( of each share lines up in a column.
-const withShare = (v: string, p: string): string => `${v.padEnd(12)}(${p})`
-const shortCells = (tokens: string, cuts: string, reads: string): string => tokens.padStart(6) + cuts.padStart(6) + reads.padStart(7)
+// A value fits 11 columns ("421M / 549M") and a share 8 ("(< 0.1%)"); both align right.
+const withShare = (v: string, p: string): string => `${v.padStart(11)} ${`(${p})`.padStart(8)}`
+const shortCells = (tokens: string, cuts: string, reads: string): string => `${tokens.padStart(6)} ${cuts.padStart(4)} ${reads.padStart(5)}`
 const SHORT_COLS = shortCells('tokens', 'cuts', 'reads')
 const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
@@ -229,14 +229,15 @@ export function savedTable(spans: unknown): string[] {
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
-  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(24)).join('')).trimEnd()
-  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, agentRow = true) => {
+  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
+  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, agentRow = true, spanHead = false) => {
     const all = (x: SavedSpan) => pick(x).sent + pick(x).removed
     const row = (label: string, f: (x: SavedSpan) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(x))
     return [
-      renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`),
+      // Only the first table names the spans.
+      spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
       row('Tokens removed', x => withShare(`${short(pick(x).removed)} / ${short(all(x))}`, pct(pick(x)))),
-      ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0))] : []),
+      ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0).padStart(11))] : []),
       row('Cache rewrite cost', x => withShare(signed(-cost(x)), share(-cost(x), all(x)))),
       row('Net saved', x => withShare(signed(pick(x).removed - cost(x)), share(pick(x).removed - cost(x), all(x)))),
       row('Tokens fetched again', x => withShare(short(pick(x).rerun), share(pick(x).rerun, all(x)))),
@@ -248,14 +249,14 @@ export function savedTable(spans: unknown): string[] {
   const largest = s.at(-1)?.shorten ?? {}
   const kinds = [...new Set(s.flatMap(x => Object.keys(x.shorten ?? {})))].sort((a, b) => (largest[b]?.tokens ?? 0) - (largest[a]?.tokens ?? 0))
   return [
-    ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x)),
+    ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x), true, true),
     ' ',
     ...table('Main session', split, x => x.main, x => REWRITE_READS * x.main.rewrite, false),
     ' ',
     // The result cut shows once, in the first table.
     ...table('Subagents', split, x => x.sub, subCost, false),
     // Each number right-aligned under its column name; the blank-label row names the columns.
-    ...(kinds.length ? [' ', renderRow('Shortened', x => `${x.span} day${x.span === 1 ? '' : 's'}`), renderRow('', () => SHORT_COLS), ...kinds.map(kind => renderRow(kind, x => {
+    ...(kinds.length ? [' ', renderRow('Shortened', () => SHORT_COLS), ...kinds.map(kind => renderRow(kind, x => {
       const t = x.shorten?.[kind]
       return shortCells(short(t?.tokens ?? 0), String(t?.count ?? 0), String(t?.recovered ?? 0))
     }))] : []),
