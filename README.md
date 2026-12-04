@@ -126,6 +126,24 @@ A request makes 1 jump at most. The order is: `/contextmon prune`, idle, turn en
 
 When a prune removes the run that starts at the first assistant message of the conversation, and the next message holds its results, that assistant message stays in context with its tool calls and their input. The note stands in its first result. Both `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off.
 
+### What a prune keeps
+
+| Kept | Jump types | Test |
+| --- | --- | --- |
+| The user's prompt text and their own text beside a tool result. That text stays with the note. | all | plugin/tests/notes.test.ts "the_replacement_is_the_note_then_the_kept_text_then_the_riders" |
+| Final answers. Assistant text beside a removed call goes into the prune file. | all | plugin/tests/fetchflow.test.ts "the_flag_makes_one_jump_at_a_turn_start"; plugin/tests/notes.test.ts "the_file_holds_every_removed_part_in_order" |
+| The system prompt. On a main request, `shareStartParts` with `shareStartCache` can move 4 sections from the first system message into the prompt. | all | plugin/tests/startmark.test.ts "shareStartParts on with shareStartCache: a main request leaves with the sections in the system array" |
+| System cache marks. On a main request, `shareStartCache` can move the last unscoped system mark to the instruction block. The engine's last message mark can give way to a prune mark (no test). | all | plugin/tests/startmark.test.ts "moveStartMark: the last unscoped system mark moves to the instruction block, the rest stays" |
+| The newest `n` finished turns (`0` if omitted). | manual (`/contextmon prune [n]`) | plugin/tests/fetchflow.test.ts "keep_1_leaves_the_newest_finished_turn_whole" |
+| The newest `pruneKeepTurns` finished turns. An inside-turn jump can still prune their tool messages. | automatic, idle, subagent at turn end | plugin/tests/jumps.test.ts "keepTurns leaves the newest finished turns"; plugin/tests/jumps.test.ts "J3 takes the runs of a finished turn that keepTurns kept" |
+| The current unfinished turn. These jumps prune only finished turns. | manual, automatic, idle, subagent at turn end | plugin/tests/fetchflow.test.ts "the_flag_waits_while_a_turn_runs_and_the_mark_is_set" |
+| At least the newest 4 tool messages in the running turn. Calls and results count as separate messages. | inside-turn, subagent inside a turn | plugin/tests/fetchflow.test.ts "the_inside_flag_prunes_a_running_turn_and_keeps_4_tool_messages" |
+| The first assistant message's calls and input if the run starts there and the next message holds all their results. | all | plugin/tests/notes.test.ts "2 calls in the first message"; plugin/tests/notes.test.ts "a first message with 2 calls whose results stand in 2 messages is not kept" |
+| Images in messages before the first assistant message, such as the first prompt of a session. | all | plugin/tests/cuts.test.ts "an image in the first prompt stays" |
+| The user's refusal comment when an error result contains “To tell you how to proceed, the user said:” starting in its first 300 characters. This is a text match. | all | plugin/tests/notes.test.ts "a refusal comment stays whole"; plugin/tests/notes.test.ts "an error with a late refusal lead does not supply refusal words" |
+
+A prune replaces a run's removed tool calls and results with a note that names the prune file.
+
 ### Seat
 
 The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before. With `pruneEnabled` on and no seat, contextmon shows one toast after the first turn of a process.
