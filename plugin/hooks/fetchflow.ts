@@ -260,6 +260,12 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     limitLogged.add(limitBy[0]!)
     void logEvent($, 'prune-skip', 0, 'sub-limit', agent)
   }
+  const noCheck = () => {
+    const id = resultId(messages[warnedAt]!)!
+    if (pool.noCheck.has(id)) return
+    pool.noCheck.add(id)
+    void logEvent($, 'prune-skip', 0, 'sub-nocheck', agent)
+  }
   let picked: AutoPick | 'nomark' | 'stopped' | 'limit' | 'check'
   if (!canMark) picked = 'nomark'
   else if (state.stopped !== undefined) picked = 'stopped'
@@ -271,20 +277,18 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     const warned = warnedAt >= start
     const replies = warned ? messages.slice(warnedAt + 1).filter(m => m.role === 'assistant') : []
     const checkpoint = replies.slice(0, CHECK_WAIT).find(m => blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim().length >= CHECK_MIN_CHARS)
-    if (warned && !checkpoint) {
+    // With pruneSubSilent, an agent that wrote no checkpoint in the wait jumps too: its state is in the files it wrote.
+    const silent = warned && !checkpoint
+    if (silent && !(config.pruneSubSilent && replies.length >= CHECK_WAIT)) {
       picked = 'check'
-      const id = resultId(messages[warnedAt]!)!
-      if (replies.length >= CHECK_WAIT && !pool.noCheck.has(id)) {
-        pool.noCheck.add(id)
-        void logEvent($, 'prune-skip', 0, 'sub-nocheck', agent)
-      }
+      if (replies.length >= CHECK_WAIT) noCheck()
     } else {
       // Keep the warned call/result pair too when the checkpoint arrives after another call.
       const runs = insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, warned ? warnedAt : Infinity)
       if (typeof runs === 'string') picked = runs
       else {
         const removed = runs.flatMap(r => messages.slice(r.start, r.end).filter(m => !isRider(m)))
-        picked = estimate(removed, { start: 0, end: removed.length }) >= 2000 ? { runs, reason: 'inside' } : 'under'
+        picked = estimate(removed, { start: 0, end: removed.length }) >= 2000 ? { runs, reason: silent ? 'silent' : 'inside' } : 'under'
       }
     }
   }
@@ -307,6 +311,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
         void logEvent($, 'prune-warn', 0, 'sub-check', agent)
       }
       picked = 'check'
+    } else if (picked.reason === 'silent' && !fresh.pruneSubSilent) {
+      picked = 'check'
+      noCheck()
     }
   }
   let jump = 0

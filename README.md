@@ -42,6 +42,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 | `pruneSubagents` | bool | false | Experimental. on: the prune also runs on subagent requests; needs `pruneEnabled` |
+| `pruneSubSilent` | bool | false | Experimental. on: a subagent that writes no checkpoint in the 3 messages after the request jumps too; needs `pruneSubagents` |
 | `pruneImages` | bool | false | Experimental. on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
 | `pruneAgentOutput` | bool | false | Experimental. on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | Experimental. on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
@@ -209,7 +210,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
 - A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
-- With `pruneSubagents` on, a subagent can jump at turn end but never on an idle gap. Inside a turn, it first gets a checkpoint request beside its last tool result, once its last turn has at least 20 assistant messages, the body without the earlier turns has 92,000 estimated tokens, with each image counted as 1,600, and 2,000 tokens are removable. The next 3 assistant messages have a chance to supply at least 200 characters of plain text. A jump keeps that checkpoint and the warned result; without a checkpoint, the turn stays whole and logs `sub-nocheck` once. At most 1 inside jump runs per turn; a later request logs `sub-limit` once. Its runs stay in memory: a new process sends a pruned subagent's full conversation as a cold request, and the rules then apply to it again. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests get no new jump for the rest of the session. Release covers subagent requests too.
+- With `pruneSubagents` on, a subagent can jump at turn end but never on an idle gap. Inside a turn, it first gets a checkpoint request beside its last tool result, once its last turn has at least 20 assistant messages, the body without the earlier turns has 92,000 estimated tokens, with each image counted as 1,600, and 2,000 tokens are removable. The next 3 assistant messages have a chance to supply at least 200 characters of plain text. A jump keeps that checkpoint and the warned result; without a checkpoint, the turn stays whole and logs `sub-nocheck` once. With `pruneSubSilent` on, a jump can run from then on, as `sub-silent`, when 2,000 tokens are removable: it keeps the warned result and all after it. This serves an agent that keeps its state in the files it writes. At most 1 inside jump runs per turn; a later request logs `sub-limit` once. Its runs stay in memory: a new process sends a pruned subagent's full conversation as a cold request, and the rules then apply to it again. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests get no new jump for the rest of the session. Release covers subagent requests too.
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
@@ -299,7 +300,7 @@ For tests and diagnosis only.
 | Event | Reason | What to do |
 | --- | --- | --- |
 | `prune-warn` | `sub-check` | The subagent was asked to write a checkpoint before the jump. |
-| `prune` | `manual`, `turn-end`, `idle`, `inside`, `sub-inside` or `sub-turn-end` | Normal: no action. |
+| `prune` | `manual`, `turn-end`, `idle`, `inside`, `sub-inside`, `sub-silent` or `sub-turn-end` | Normal: no action. |
 | `prune-cut`, `prune-adopt` | A cut kind and count, or an adopted run count | Normal: no action. |
 | `prune-read`, `prune-rerun`, `prune-cache` | Tool name or cache write count | Normal: no action. |
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
@@ -316,13 +317,13 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartParts`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
+- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartParts`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request. When the engine names causes for its latest miss, the row and the toast carry them. That miss can come from another request.
 - Prune events and reasons (`prune-read` and `prune-rerun` cover identified subagent requests too and carry the subagent ID in `agent`):
-  - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside` or `sub-turn-end`.
+  - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside`, `sub-silent` or `sub-turn-end`.
   - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
   - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed.

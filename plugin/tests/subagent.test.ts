@@ -36,7 +36,7 @@ const jumped = async (f: Fake, p = 'a', prefix: BodyMessage[] = []) => {
   return messages
 }
 const reasons = (f: Fake) => f.rows.map(row => [row.event, row.reason])
-const warn = ['prune-warn', 'sub-check'], jump = ['prune', 'sub-inside'], limit = ['prune-skip', 'sub-limit']
+const warn = ['prune-warn', 'sub-check'], jump = ['prune', 'sub-inside'], limit = ['prune-skip', 'sub-limit'], silent = ['prune', 'sub-silent']
 const warning = { type: 'text', text: '<system-reminder>\n[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]\n</system-reminder>' }
 
 fetchTest('both the assistant count and the context floor must be met', async f => {
@@ -130,6 +130,40 @@ fetchTest('three short replies end the wait without another warning or a later j
     expect(out().messages[40]).toEqual(warned)
     expect(reasons(f)).toEqual(i < 3 ? [warn] : [warn, ['prune-skip', 'sub-nocheck']])
   }
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('with pruneSubSilent on, three short replies end the wait with a jump that keeps the warned pair', async f => {
+  config(f, { pruneSubSilent: true })
+  const messages = run('a')
+  await send(f, messages)
+  const warned = out().messages.at(-2)
+  for (let i = 1; i <= 3; i++) {
+    expect(reasons(f)).toEqual([warn])
+    messages.push(call('wait' + i, checkpoint.slice(1)), res('wait' + i))
+    await send(f, messages)
+  }
+  expect(reasons(f)).toEqual([warn, silent])
+  expect(f.files.has(P1)).toBe(true)
+  expect(JSON.stringify(out())).not.toContain('x'.repeat(3200))
+  expect(out().messages.slice(-8, -1)).toEqual([warned, ...messages.slice(-6)])
+  messages.push(tool('more'), big('more'), tool('again'), big('again'))
+  await send(f, messages)
+  expect(reasons(f)).toEqual([warn, silent, limit])
+})
+
+fetchTest('turning pruneSubSilent off after the warning leaves the turn whole', async f => {
+  config(f, { pruneSubSilent: true })
+  const messages = run('a')
+  await send(f, messages)
+  for (let i = 1; i <= 2; i++) messages.push(call('wait' + i, 'short'), res('wait' + i))
+  await send(f, messages)
+  config(f)
+  messages.push(call('wait3', 'short'), res('wait3'))
+  await send(f, messages)
+  expect(reasons(f)).toEqual([warn, ['prune-skip', 'sub-nocheck']])
+  await send(f, [...messages, tool('next'), res('next')])
+  expect(reasons(f)).toEqual([warn, ['prune-skip', 'sub-nocheck']])
   expect(f.files.has(P1)).toBe(false)
 })
 
