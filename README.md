@@ -25,7 +25,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 ## Settings
 
-From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, pruneKeepTurns 0 and pruneThreshold 5000; a config file that sets a key keeps its value.
+From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; from 0.4.20 pruneSubagents is off by default and off in every level. A config file that sets a key keeps its value.
 
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
@@ -41,7 +41,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
-| `pruneSubagents` | bool | true | on: the prune also runs on subagent requests; needs `pruneEnabled` |
+| `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneImages` | bool | false | Experimental. on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
 | `pruneAgentOutput` | bool | false | Experimental. on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | Experimental. on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
@@ -79,9 +79,9 @@ The pane matches each row against its current settings. The defaults are Pruning
 |---|---|---:|---:|---|---|---|---|---|---|
 | off | off | unchanged | unchanged | off | off | off | none | none | none |
 | low | on | 20000 | 2 | on | off | off | none | none | none |
-| medium | on | 5000 | 0 | on | on | on | none | none | none |
-| high | on | 5000 | 0 | on | on | on | images, agent results, skills, restored files | repeats, skills | both |
-| max | on | 2500 | 0 | on | on | on | all six | repeats, skills | both |
+| medium | on | 5000 | 0 | on | on | off | none | none | none |
+| high | on | 5000 | 0 | on | on | off | images, agent results, skills, restored files | repeats, skills | both |
+| max | on | 2500 | 0 | on | on | off | all six | repeats, skills | both |
 
 **Compact suggestion**
 

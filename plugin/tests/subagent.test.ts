@@ -46,12 +46,11 @@ fetchTest('only the subagent that lost a call counts its tokens again', async f 
   ])
 })
 
-fetchTest('with pruneSubagents at its default a subagent body is pruned', async f => {
+fetchTest('with pruneSubagents at its default a subagent body gets no jump of its own', async f => {
   config(f, { pruneSubagents: undefined })
-  const event = eventOf(subBodyOf(run('a')))
-  await dispatch(f, event)
-  expect(sent.at(-1)).not.toBe(event)
-  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside'])
+  await dispatch(f, eventOf(subBodyOf(run('a'))))
+  expect(f.rows.filter(row => String(row.reason).startsWith('sub-'))).toEqual([])
+  expect(f.files.has(P1)).toBe(false)
 })
 
 fetchTest('a later request of the subagent keeps the note, and another subagent stays whole', async f => {
