@@ -19,6 +19,11 @@ const OFF_BG = '#b3261e'
 const HEADING_BG = '#3a3a3a'
 const HEADING_FG = '#ffffff'
 const CHANGED_FG = 'yellow'
+// A read-only value: dark text on light grey, as a form field that takes no input; its shares in darker colors that read on grey.
+const FIELD_BG = '#d0d0d0'
+const FIELD_FG = '#303030'
+const FIELD_GOOD = '#1f6b1f'
+const FIELD_BAD = '#a01e16'
 // The title row of a saving table: bold cyan, so each table starts apart from its rows.
 const TABLE_HEAD_FG = 'cyan'
 // A changed setting: a mark before its name. The name column is as wide as the longest setting name, so every control starts 1 space after it.
@@ -26,6 +31,8 @@ const NAME_WIDTH = Math.max(...Object.keys(DEFAULTS).map(key => key.length))
 const CONTROL_WIDTH = 14
 // A pick pads its value to this, so "[ 5      ▾ ]" is as wide as "[ On | Off ]"; a longer value widens its pick.
 const VALUE_WIDTH = 6
+// The level names pad to the longest of them and the setting names, so every level row starts its buttons in 1 column.
+const LEVEL_NAME_WIDTH = Math.max(NAME_WIDTH + 2, ...['Pruning', 'Compact suggestion', 'Shorten tool output', 'Show advanced'].map(n => n.length))
 
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
 type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel'>
@@ -70,7 +77,7 @@ export const ABOUT: Record<SettingKey, string> = {
   shortenMinGain: 'Percent an output must shrink, or it stays whole',
 }
 
-for (const key of EXPERIMENTAL) ABOUT[key] += ' Experimental.'
+const EXPERIMENTAL_FG = '#c678dd'
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
   { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdPct', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] },
@@ -231,6 +238,7 @@ export function registerPanel(on: On): void {
       return <Text dimColor>Loading.</Text>
     }
     const shares = shortenShares(v.cfg, v.saved?.find(span => span.span === 7))
+    const field = (text: string) => <Text color={FIELD_FG} backgroundColor={FIELD_BG}>{` ${text.padStart(4)} `}</Text>
     const cell = (text: string, bg: string) => <Text color="white" backgroundColor={bg}>{text}</Text>
     // A control draws its own brackets around a plain Button: the engine's "[ label ]" leaves the cell beside each bracket unpainted.
     const framed = (button: ReturnType<typeof cell>) => <Box flexDirection="row"><Text>[</Text>{button}<Text>]</Text></Box>
@@ -294,14 +302,14 @@ export function registerPanel(on: On): void {
       const current = levelOf(v.cfg as Config, table)
       return (
         <Box flexDirection="row" gap={1}>
-          <Text>{name.padEnd(NAME_WIDTH + 2)}</Text>
+          <Text>{name.padEnd(LEVEL_NAME_WIDTH)}</Text>
           {[...LEVELS, 'custom' as const].map(level => (level === 'custom' ? [<Text key={`gap-${which}`}> </Text>] : []).concat(framed(
             // custom is no preset: a press shows the settings, to change them by hand.
             <Button key={`level-${which}:${level}`} plain label={level} onPress={() => fire(level === 'custom' ? save($, 'showAdvanced', true) : saveLevel($, which, level))}>
               {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
             </Button>,
           )))}
-          {which === 'shorten' ? <Text>{shares.shortenLevel}</Text> : null}
+          {which === 'shorten' ? <Box flexDirection="row" gap={1}><Text dimColor>saved 7d</Text>{field(shares.shortenLevel ?? '—')}</Box> : null}
         </Box>
       )
     }
@@ -321,10 +329,16 @@ export function registerPanel(on: On): void {
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
             const bad = line.startsWith('Cache rewrite cost') || line.startsWith('Tokens fetched again')
-            const parts = head ? [line] : line.split(/(\([^)]*%\))/)
+            if (head || line === ' ') return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
+            // Each value cell is a read-only field; a row with a blank label names the columns, so it stays dim.
+            const [label, ...cells] = line.split('│ ')
+            if (label === undefined || label.trim() === '') return <Text key={`saved-${i}`} dimColor>{line}</Text>
             return (
-              <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>
-                {parts.map((part, j) => j % 2 === 0 ? part : <Text key={String(j)} color={bad || part.includes('−') ? 'red' : 'green'}>{part}</Text>)}
+              <Text key={`saved-${i}`}>
+                {label}
+                {cells.map((c, k) => [<Text key={`b${k}`}>{'│ '}</Text>, ...c.padEnd(24).split(/(\([^)]*%\))/).map((part, j) => (
+                  <Text key={`c${k}-${j}`} color={j % 2 === 0 ? FIELD_FG : bad || part.includes('−') ? FIELD_BAD : FIELD_GOOD} backgroundColor={FIELD_BG}>{part}</Text>
+                )), <Text key={`s${k}`}> </Text>])}
               </Text>
             )
           })}
@@ -340,7 +354,7 @@ export function registerPanel(on: On): void {
         {levelRow('compact')}
         {levelRow('shorten')}
         <Box flexDirection="row" gap={1} marginTop={1}>
-          <Text>{'Show advanced'.padEnd(NAME_WIDTH + 2)}</Text>
+          <Text>{'Show advanced'.padEnd(LEVEL_NAME_WIDTH)}</Text>
           {control('showAdvanced')}
         </Box>
         {(v.cfg.showAdvanced === true ? GROUPS : []).map(group => (
@@ -355,8 +369,9 @@ export function registerPanel(on: On): void {
                   <Box flexShrink={0}><Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text></Box>
                   <Box flexShrink={0}><Text>{key.padEnd(NAME_WIDTH)}</Text></Box>
                   <Box width={CONTROL_WIDTH} flexShrink={0}>{control(key)}</Box>
-                  {shares[key] !== undefined ? <Text>{shares[key]}</Text> : null}
-                  <Text dimColor>{ABOUT[key]}</Text>
+                  {shares[key] !== undefined ? field(shares[key]) : null}
+                  <Box flexGrow={1}><Text dimColor>{ABOUT[key]}</Text></Box>
+                  {(EXPERIMENTAL as readonly string[]).includes(key) ? <Box flexShrink={0}><Text color={EXPERIMENTAL_FG}>Experimental</Text></Box> : null}
                 </Box>
                 {optionRows(key)}
               </Box>

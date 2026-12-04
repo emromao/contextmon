@@ -145,7 +145,7 @@ test('addShortened shares the day file and sums cuts and recoveries across spans
   expect(day.sent).toBe(10)
   const spans = await readSaved(f.$)
   expect(spans?.[0]?.shorten).toEqual(totals)
-  expect(savedTable(spans).slice(-4)).toEqual([' ', 'Shortened: tokens cuts reads', 'json-min              │ 0 1 0                   │ 5k 1 0                  │ 5k 1 0', 'log                   │ 4k 2 1                  │ 4k 2 1                  │ 4k 2 1'])
+  expect(savedTable(spans).slice(-5)).toEqual([' ', 'Shortened             │ 1 day                   │ 7 days                  │ 30 days', '                      │ tokens  cuts  reads     │ tokens  cuts  reads     │ tokens  cuts  reads', 'json-min              │      0     1      0     │     5k     1      0     │     5k     1      0', 'log                   │     4k     2      1     │     4k     2      1     │     4k     2      1'])
 })
 test('sweepOld removes other shorten folders past 30 days without a prune folder', async () => {
   const root = '/h/.claude/contextmon/shorten'
