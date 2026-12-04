@@ -4,14 +4,14 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 import { registerCache, resetCache } from '../hooks/cache'
 import { registerFlow } from '../hooks/flow'
 
-function fixture(toastFails = false, lifetime = '1h') {
+function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
   let stepHook!: HookFor<'turn.step'>
   resetCache()
   registerCache(((_event: string, hook: never) => { stepHook = hook }) as On)
   let now = 0
   const rows: string[] = [], toasts: string[] = [], debug: string[] = []
   const $ = {
-    clock: { now: async () => now }, session: { id: async () => 's' }, env: { get: async () => '/h' },
+    clock: { now: async () => now }, session: { id: async () => 's', usage: async () => ({ promptCache: causes && { lastMissCauses: causes } }) }, env: { get: async () => '/h' },
     process: { run: async (args: string[]) => {
       if (args.at(-1) !== 's') rows.push(args.at(-1)!)
       return { exitCode: 0, stdout: `"ephemeral_${lifetime}_input_tokens":500` }
@@ -37,6 +37,20 @@ test('alarm: a subagent alerts once per run, and a hit rearms it', async () => {
   await f.step(id, 23250)
   for (let i = 0; i < 3; i++) await f.step(id)
   expect(f.rows).toHaveLength(2)
+})
+
+test('alarm: the row and the toast carry the engine\'s latest miss causes', async () => {
+  const f = fixture(false, '1h', ['messages_rewritten', 'unknown'])
+  for (let i = 0; i < 4; i++) await f.step('a')
+  expect(JSON.parse(f.rows[0]!).reason).toBe('subagent a: 3 misses, read 5000 of 46500, latest miss messages_rewritten+unknown')
+  expect(f.toasts).toEqual(['contextmon: subagent a missed the prompt cache on 3 requests in a row. Each request now writes about 42k tokens again. The engine\'s latest miss cause: messages_rewritten, unknown (it can come from another request).'])
+})
+
+test('alarm: without engine causes the row and the toast stay as before', async () => {
+  const f = fixture(false, '1h', [])
+  for (let i = 0; i < 4; i++) await f.step('a')
+  expect(JSON.parse(f.rows[0]!).reason).toBe('subagent a: 3 misses, read 5000 of 46500')
+  expect(f.toasts).toEqual(['contextmon: subagent a missed the prompt cache on 3 requests in a row. Each request now writes about 42k tokens again.'])
 })
 
 test('alarm: a hit resets misses, independent streams do not add up', async () => {
