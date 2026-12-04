@@ -1,6 +1,11 @@
 import { estimate, isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
 import type { Flag } from './prunestate'
 
+export const SUB_MIN_REQUESTS = 20
+export const SUB_FLOOR_TOKENS = 92_000
+export const CHECK_MIN_CHARS = 200
+export const CHECK_WAIT = 3
+
 export type Turn = Span & { finished: boolean; runs: Span[] }
 
 export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: ReadonlySet<number>, flag: Flag): Span[] | 'turn' | 'few' | 'thinking' | 'norun' | 'nothing' {
@@ -15,19 +20,24 @@ export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: Readonly
   }
 
   if (fresh) return 'turn'
-  const kept = keptStart(messages, last)
+  return insideRuns(messages, last, finished, notes)
+}
+
+export function insideRuns(messages: BodyMessage[], last: Span, finished: Turn[], notes: ReadonlySet<number>, latest = Infinity) {
+  const kept = keptStart(messages, last, latest)
   if (typeof kept !== 'number') return kept
   const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes)]
   return runs.length ? runs : 'norun'
 }
 
-function keptStart(messages: readonly BodyMessage[], last: Span): number | 'turn' | 'few' | 'thinking' {
+function keptStart(messages: readonly BodyMessage[], last: Span, latest = Infinity): number | 'turn' | 'few' | 'thinking' {
   const part = messages.slice(last.start, last.end)
   const end = part.findLast(m => !isRider(m))
   if (end?.role !== 'user' || !isToolMessage(end)) return 'turn'
   const tools = part.flatMap((m, i) => isToolMessage(m) ? [last.start + i] : [])
   if (tools.length < 6) return 'few'
   let kept = tools.length - 4
+  while (kept > 0 && tools[kept]! > latest) kept--
   if (messages[tools[kept]!]!.role === 'user') kept--
   if (part.some(startsWithThinking)) {
     while (kept >= 0 && !startsWithThinking(messages[tools[kept]!]!)) kept--

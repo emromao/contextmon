@@ -47,6 +47,15 @@ test('a_multiline_tool_name_keeps_the_call_sections_on_the_expected_lines', () =
   expect(plan.runs[0]!.note).toContain('\nr1 L3-6 Ba sh\nr2 L8-11 Bash: ls\n')
   expect(lines.slice(7, 11)).toEqual(['## r2 Bash: ls', 'input: {"command":"ls"}', 'output:', 'out t2'])
 })
+test('thinking is archived in place without changing what the note indexes', () => {
+  const thought = { role: 'assistant', content: [{ type: 'thinking', thinking: 'one\ntwo' }, { type: 'redacted_thinking', data: 'hidden' }, ...blocksOf(call('t2'))] }
+  const plan = planJump([call('t1'), res('t1'), thought, res('t2')], [{ start: 0, end: 4 }], O)
+  const lines = plan.fileText.split('\n')
+  expect(lines.slice(7, 11)).toEqual(['## thinking', 'one', 'two', ''])
+  expect(plan.fileText).not.toContain('hidden')
+  expect(plan.runs[0]!.note).toContain('r1 L3-6 Bash: ls\nr2 L12-15 Bash: ls')
+  expect(lines.slice(11, 15)).toEqual(['## r2 Bash: ls', 'input: {"command":"ls"}', 'output:', 'out t2'])
+})
 test('a_result_of_many_lines_moves_the_ranges', () => {
   const big: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a\nb\nc' }] }
   const [run] = planJump([u('p'), call('t1'), big, call('t2'), res('t2')], [{ start: 1, end: 5 }], O).runs

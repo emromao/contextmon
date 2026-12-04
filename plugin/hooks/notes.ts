@@ -2,6 +2,7 @@ import { blocksOf, estimate, isRider, isToolMessage, keptBlocks, type Block, typ
 
 export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n</system-reminder>`
 
+export const CHECK_TEXT = '[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]'
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
 // shortcut: the refusal sentence puts the lead early; deeper matches are quoted output. Use structured refusal data when available.
@@ -101,6 +102,10 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
         if (b?.type === 'text' && typeof b.text === 'string') {
           lines.push(m.role === 'user' ? '## user text' : '## text')
           for (const line of b.text.split('\n')) lines.push(line)
+          lines.push('')
+        } else if (m.role === 'assistant' && b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.length) {
+          lines.push('## thinking')
+          for (const line of b.thinking.split('\n')) lines.push(line)
           lines.push('')
         } else if (m.role === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
           first ??= b.id

@@ -1,128 +1,196 @@
 import { expect } from 'claude-code/testing'
 
-import type { BodyMessage } from '../hooks/body'
+import { blocksOf, type BodyMessage } from '../hooks/body'
 import { configPath } from '../hooks/config'
 import { FETCH_TEXT, requestRelease } from '../hooks/fetchflow'
 import { settle, type Fake } from './fake'
-import { answers, dispatch, eventOf, fetchTest, out, P1, res, sent, STATE, strip, subBodyOf, u } from './fetchhelp'
+import { answers, call, dispatch, eventOf, fetchTest, out, P1, res, sent, STATE, strip, subBodyOf, u } from './fetchhelp'
 
 const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
 const config = (f: Fake, keys = {}) => f.files.set(CONFIG, JSON.stringify({ pruneEnabled: true, pruneSubagents: true, ...keys }))
 const tool = (id: string, command = id): BodyMessage => ({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] })
-const big = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(3200) }] })
-/** 1 prompt, 2 large tool results, then 2 small ones: the inside rule removes the 2 large ones. */
-const run = (p: string): BodyMessage[] => [u('prompt ' + p), tool(p + '1'), big(p + '1'), tool(p + '2'), big(p + '2'), tool(p + '3'), res(p + '3'), tool(p + '4'), res(p + '4')]
+const big = (id: string, chars = 3200): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(chars) }] })
+const run = (p: string, count = 20, chars = 240_000): BodyMessage[] => [u('prompt ' + p), ...Array.from({ length: count }, (_, i) => {
+  const id = p + (i + 1)
+  return [tool(id), i === 0 ? big(id) : i === 1 ? big(id, chars) : res(id)]
+}).flat()]
+const checkpoint = 'state'.repeat(40)
+const checked = (p: string) => [call(p + 'check', checkpoint), res(p + 'check')]
+// The tail rider takes the moving engine mark, not the warned result.
+const event = (messages: BodyMessage[], agent = 'a') => {
+  const e = eventOf(subBodyOf([...messages, { ...u('tail'), role: 'system' }]))
+  Object.assign(e.init.headers, { 'x-claude-code-agent-id': agent })
+  return e
+}
+const send = async (f: Fake, messages: BodyMessage[], agent = 'a') => {
+  await dispatch(f, event(messages, agent))
+  await settle()
+}
+const jumped = async (f: Fake, p = 'a', prefix: BodyMessage[] = []) => {
+  const messages = [...prefix, ...run(p)]
+  await send(f, messages, p)
+  messages.push(...checked(p))
+  await send(f, messages, p)
+  return messages
+}
+const reasons = (f: Fake) => f.rows.map(row => [row.event, row.reason])
+const warn = ['prune-warn', 'sub-check'], jump = ['prune', 'sub-inside'], limit = ['prune-skip', 'sub-limit']
+const warning = { type: 'text', text: '<system-reminder>\n[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]\n</system-reminder>' }
 
-fetchTest('a subagent body jumps inside its turn, and the session state stays as it was', async f => {
+fetchTest('both the assistant count and the context floor must be met', async f => {
   config(f)
-  const text = subBodyOf(run('a'))
-  await dispatch(f, eventOf(text))
-  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside'])
+  for (const messages of [run('a', 19), run('b', 20, 3200)]) {
+    const e = event(messages)
+    await dispatch(f, e)
+    expect(sent.at(-1) === e).toBe(true)
+  }
+  expect(reasons(f)).toEqual([])
+})
+
+fetchTest('the warning is stable across the checkpoint jump and later limited requests', async f => {
+  config(f)
+  const messages = run('a')
+  await send(f, messages)
+  const warned = out().messages.at(-2)
+  expect(warned.content.at(-1)).toEqual(warning)
+  expect(reasons(f)).toEqual([warn])
+  expect(f.files.has(P1)).toBe(false)
+  messages.push(...checked('a'))
+  await send(f, messages)
+  expect(reasons(f)).toEqual([warn, jump])
   expect(f.files.has(P1)).toBe(true)
   expect(f.files.has(STATE)).toBe(false)
   expect(JSON.stringify(out())).not.toContain('x'.repeat(3200))
-  expect(out().messages.slice(-4)).toEqual(JSON.parse(text).messages.slice(-4))
+  expect(out().messages.at(-4)).toEqual(warned)
+  expect(out().messages.slice(-3, -1)).toEqual(checked('a'))
+  const noted = out().messages.slice(0, -1).map(strip)
+  expect(JSON.stringify(noted)).toContain(P1)
+  messages.push(tool('more'), big('more'), tool('again'), big('again'))
+  await send(f, messages)
+  expect(out().messages.slice(0, noted.length).map(strip)).toEqual(noted)
+  expect(out().messages.slice(-5, -1)).toEqual(messages.slice(-4))
+  expect(f.logs.some(line => line.includes('why=limit'))).toBe(true)
+  await send(f, [...messages, tool('last'), res('last')])
+  const other = [u('prompt b'), tool('b1'), res('b1')]
+  await send(f, other, 'b')
+  expect(out().messages.slice(0, -1).map(strip)).toEqual(other)
+  expect(reasons(f)).toEqual([warn, jump, limit])
+})
+
+fetchTest('three short replies end the wait without another warning or a later jump', async f => {
+  config(f)
+  const messages = run('a')
+  await send(f, messages)
+  const warned = out().messages.at(-2)
+  expect(warned.content.at(-1)).toEqual(warning)
+  for (let i = 1; i <= 4; i++) {
+    const id = 'wait' + i
+    messages.push(call(id, i === 4 ? checkpoint : checkpoint.slice(1)), res(id))
+    await send(f, messages)
+    expect(out().messages[40]).toEqual(warned)
+    expect(reasons(f)).toEqual(i < 3 ? [warn] : [warn, ['prune-skip', 'sub-nocheck']])
+  }
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('a delayed checkpoint keeps its warned pair and starts at a thinking-led call', async f => {
+  config(f)
+  const messages = run('a')
+  const thinking = { type: 'thinking', thinking: 'checking' }
+  const earlier = messages[33]!
+  earlier.content = [thinking, ...blocksOf(earlier)]
+  // A large kept result rules out the main loop's 8x ratio.
+  messages[messages.length - 1] = big('a20', 48_000)
+  await send(f, messages)
+  expect(reasons(f)).toEqual([warn])
+  const warned = out().messages.at(-2)
+  messages[4] = big('a2', 3200) // Below the floor now; do not restart the check.
+  messages.push(tool('wait'), res('wait'))
+  await send(f, messages)
+  expect(f.logs.some(line => line.includes('why=check'))).toBe(true)
+  messages.push(...checked('a'))
+  await send(f, messages)
+  expect(reasons(f)).toEqual([warn, jump])
+  expect(out().messages.slice(3, -1).map(strip)).toEqual([...messages.slice(33, 40), warned, ...messages.slice(41)])
 })
 
 fetchTest('only the subagent that lost a call counts its tokens again', async f => {
   config(f)
-  const send = async (agent: string, messages: BodyMessage[]) => {
-    const event = eventOf(subBodyOf(messages))
-    Object.assign(event.init.headers, { 'x-claude-code-agent-id': agent })
-    await dispatch(f, event)
-    await settle()
-  }
-  await send('a', run('a'))
-  const rerun = () => JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!).sub.rerun
-  await send('b', [u('prompt b'), tool('b1', 'a1'), res('b1')])
+  const messages = await jumped(f)
+  const rerun = () => JSON.parse(f.files.get(CONFIG.replace('config.json', 'saved-1970-01-01-ca-1.json'))!).sub.rerun
+  await send(f, [u('prompt b'), tool('b1', 'a1'), res('b1')], 'b')
   expect(rerun()).toBe(0)
-  expect(f.rows.length).toBe(1)
-  await send('a', [...run('a'), tool('a5', 'a1'), res('a5')])
+  expect(reasons(f)).toEqual([warn, jump])
+  await send(f, [...messages, tool('again', 'a1'), res('again')])
   const tokens = Math.ceil((JSON.stringify({ command: 'a1' }).length + 3202) / 2.6)
   expect(rerun()).toBe(tokens)
-  await send('a', [...run('a'), tool('a6', P1), res('a6')])
-  expect(f.rows.slice(1).map(r => [r.event, r.reason, r.tokens, r.agent])).toEqual([
-    ['prune-rerun', 'Bash', tokens, 'a'], ['prune-skip', 'sub-limit', 0, 'a'], ['prune-read', 'Bash', Math.ceil(JSON.stringify([{ type: 'text', text: 'out a6' }]).length / 2.6), 'a'],
+  await send(f, [...messages, tool('read', P1), res('read')])
+  expect(f.rows.slice(2).map(r => [r.event, r.reason, r.tokens, r.agent])).toEqual([
+    ['prune-rerun', 'Bash', tokens, 'a'], ['prune-skip', 'sub-limit', 0, 'a'], ['prune-read', 'Bash', Math.ceil(JSON.stringify([{ type: 'text', text: 'out read' }]).length / 2.6), 'a'],
   ])
 })
 
-fetchTest('with pruneSubagents at its default a subagent body is pruned', async f => {
+fetchTest('subagents at the default do not get a warning or jump', async f => {
   config(f, { pruneSubagents: undefined })
-  const event = eventOf(subBodyOf(run('a')))
-  await dispatch(f, event)
-  expect(sent.at(-1)).not.toBe(event)
-  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside'])
+  const e = event(run('a'))
+  await dispatch(f, e)
+  expect(sent.at(-1) === e).toBe(true)
+  expect(reasons(f)).toEqual([])
 })
 
-fetchTest('a later request of the subagent keeps the note, and another subagent stays whole', async f => {
+fetchTest('a rejected subagent jump retries the engine body and stops subagent pruning', async f => {
   config(f)
-  await dispatch(f, eventOf(subBodyOf(run('a'))))
-  const noted = out().messages.slice(0, -4).map(strip)
-  await dispatch(f, eventOf(subBodyOf([...run('a'), tool('a5'), res('a5')])))
-  expect(out().messages.slice(0, noted.length).map(strip)).toEqual(noted)
-  expect(out().messages.length).toBe(noted.length + 6)
-  const other = [u('prompt b'), tool('b1'), res('b1')]
-  await dispatch(f, eventOf(subBodyOf(other)))
-  expect(out().messages.map(strip)).toEqual(other)
-  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside', 'sub-limit'])
-  expect(f.files.has(STATE)).toBe(false)
-})
-
-fetchTest('the API refuses a pruned subagent request: the engine body goes out, and subagent bodies stay whole after it', async f => {
-  config(f)
+  const messages = run('a')
+  await send(f, messages)
+  messages.push(...checked('a'))
   answers.push(400)
-  const event = eventOf(subBodyOf(run('a')))
-  expect(await dispatch(f, event)).toEqual({ value: { status: 200 } })
-  expect(sent.length).toBe(2)
-  expect(sent[1]).toBe(event)
+  const e = event(messages)
+  expect(await dispatch(f, e)).toEqual({ value: { status: 200 } })
+  expect(sent.length).toBe(3)
+  expect(sent[2] === e).toBe(true)
   await settle()
-  expect(f.rows.map(row => [row.event, row.reason])).toEqual([['prune', 'sub-inside'], ['prune-off', 'sub status 400']])
+  expect(reasons(f)).toEqual([warn, jump, ['prune-off', 'sub status 400']])
   expect(f.toasts.length).toBe(1)
-  const next = eventOf(subBodyOf([...run('a'), tool('a5'), res('a5')]))
+  const next = event([...messages, tool('next'), res('next')])
   await dispatch(f, next)
-  expect(sent.at(-1)).toBe(next)
+  expect(sent.at(-1) === next).toBe(true)
 })
 
 fetchTest('release covers a session where only subagent requests were pruned', async f => {
   config(f)
-  await dispatch(f, eventOf(subBodyOf(run('a'))))
+  const messages = await jumped(f)
   expect(await requestRelease(f.$)).toBe(FETCH_TEXT.released)
-  const next = eventOf(subBodyOf([...run('a'), tool('a5'), res('a5')]))
+  const next = event([...messages, tool('next'), res('next')])
   await dispatch(f, next)
-  expect(sent.at(-1)).toBe(next)
+  expect(sent.at(-1) === next).toBe(true)
 })
 
-fetchTest('pruneSubagents turned off in the settings file stops the jump of a subagent body', async f => {
+fetchTest('a fresh settings read can stop the warning', async f => {
   config(f)
-  await dispatch(f, eventOf(subBodyOf([u('prompt b'), tool('b1'), res('b1')])))
+  await send(f, [u('prompt b'), tool('b1'), res('b1')], 'b')
   config(f, { pruneSubagents: false })
-  f.clock.ms += 1
-  const event = eventOf(subBodyOf(run('a')))
-  await dispatch(f, event)
-  expect(sent.at(-1)).toBe(event)
-  expect(f.rows).toEqual([])
+  const e = event(run('a'))
+  await dispatch(f, e)
+  expect(sent.at(-1) === e).toBe(true)
+  expect(reasons(f)).toEqual([])
 })
 
-fetchTest('a subagent jumps once inside a turn: the next large part stays, the note stays, 1 limit row', async f => {
+fetchTest('turning subagents off after the warning stops the checkpoint jump', async f => {
   config(f)
-  await dispatch(f, eventOf(subBodyOf(run('a'))))
-  const noted = out().messages.slice(0, -4).map(strip)
-  const more = [...run('a'), tool('a5'), big('a5'), tool('a6'), big('a6'), tool('a7'), res('a7'), tool('a8'), res('a8')]
-  await dispatch(f, eventOf(subBodyOf(more)))
-  await settle()
-  expect(out().messages.slice(0, noted.length).map(strip)).toEqual(noted)
-  expect(JSON.stringify(out())).toContain('x'.repeat(3200))
-  expect(f.rows.map(row => [row.event, row.reason])).toEqual([['prune', 'sub-inside'], ['prune-skip', 'sub-limit']])
-  expect(f.logs.some(line => line.includes('why=limit'))).toBe(true)
-  await dispatch(f, eventOf(subBodyOf([...more, tool('a9'), res('a9')])))
-  await settle()
-  expect(f.rows.length).toBe(2)
+  const messages = run('a')
+  await send(f, messages)
+  config(f, { pruneSubagents: false })
+  const next = event([...messages, ...checked('a')])
+  await dispatch(f, next)
+  expect(sent.at(-1) === next).toBe(true)
+  expect(reasons(f)).toEqual([warn])
 })
 
 fetchTest('a new turn of the same subagent can jump inside again', async f => {
   config(f)
-  await dispatch(f, eventOf(subBodyOf(run('a'))))
-  await dispatch(f, eventOf(subBodyOf([...run('a'), { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, ...run('b')])))
-  await settle()
-  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside', 'sub-inside'])
+  const messages = await jumped(f)
+  messages.push({ role: 'assistant', content: 'done' }, ...run('b'))
+  await send(f, messages)
+  await send(f, [...messages, ...checked('b')])
+  expect(reasons(f)).toEqual([warn, jump, warn, jump])
 })

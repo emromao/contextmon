@@ -24,10 +24,12 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
 })
 
 test('experimental settings are off by default', () => {
+  expect(EXPERIMENTAL).toContain('pruneSubagents')
+  for (const level of ['medium', 'high', 'max'] as const) expect(PRUNE_LEVELS[level].pruneSubagents).toBe(false)
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
-const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
+const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
 
 test('prune settings: defaults, bounds and invalid values', () => {
   expect(parseConfig(undefined)).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS })

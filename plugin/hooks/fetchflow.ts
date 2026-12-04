@@ -1,14 +1,14 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimateChars, isFinished, isFresh, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
 import { addSaved, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
-import { autoPick, jumpRuns, type AutoPick, type JumpRules } from './jumps'
-import { planJump } from './notes'
+import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
+import { CHECK_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
@@ -188,7 +188,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
 }
 
 // shortcut: the runs of subagent bodies stay in memory, so a pruned subagent that outlives the process sends 1 full request; store them when that costs.
-let sub: { session: string; runs: StoredRun[]; calls: Map<string, Record<string, number>>; off?: true } | undefined
+let sub: { session: string; runs: StoredRun[]; warned: Set<string>; noCheck: Set<string>; calls: Map<string, Record<string, number>>; off?: true } | undefined
 /** A run names its own tool call ids, so 1 list serves every subagent of the session; past the cap the subagent of the oldest run sends its full body. */
 const SUB_RUNS_MAX = 400
 /** 1 inside jump per subagent turn: each later jump removed the research a read-only agent needs at once to write its reply, so it gathered again (613 requests against 32). */
@@ -197,9 +197,14 @@ const SUB_INSIDE_LIMIT = 1
 const limitLogged = new Set<string>()
 
 function stopSub($: EngineInterface, id: string, reason: string): void {
-  sub = { session: id, runs: [], calls: new Map(), off: true }
+  sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map(), off: true }
   void logEvent($, 'prune-off', 0, 'sub ' + reason)
   $.ui.toast(`contextmon: subagent requests stay whole from now on in this session: ${reason}.`)
+}
+
+function resultId(m: BodyMessage): string | undefined {
+  const id = m.role === 'user' ? blocksOf(m).findLast(b => b?.type === 'tool_result')?.tool_use_id : undefined
+  return typeof id === 'string' ? id : undefined
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
@@ -212,6 +217,16 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   }
   const stored = replaceStored(body.messages, [...state.runs, ...pool.runs])
   let messages = stored.messages
+  let warnedAt = -1
+  const warnAt = (i: number) => {
+    const m = messages[i]!
+    messages[i] = { ...m, content: [...blocksOf(m), { type: 'text', text: wrapNote(CHECK_TEXT) }] }
+    warnedAt = i
+  }
+  if (pool.warned.size) for (const [i, m] of messages.entries()) {
+    const id = resultId(m)
+    if (id !== undefined && pool.warned.has(id)) warnAt(i)
+  }
   const notes = new Set<number>()
   for (const [i, m] of messages.entries()) if (stored.notes.has(m)) notes.add(i)
   const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
@@ -222,19 +237,66 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
   // Only this pool's notes count: a main-session note in the body is no jump of this agent.
   const own = new Set(pool.runs.map(r => r.first))
-  const start = turns.at(-1)?.start ?? Infinity
+  const last = turns.at(-1)
+  const inside = last !== undefined && !isFresh(messages, last)
+  const start = last?.start ?? Infinity
+  const enough = estimateChars(chars) >= SUB_FLOOR_TOKENS && body.messages.filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
+  if (inside && !enough && !stored.notes.size && warnedAt < 0) return undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
-  const limited = limitBy.length >= SUB_INSIDE_LIMIT && turns.at(-1) !== undefined && !isFresh(messages, turns.at(-1)!)
+  const limited = limitBy.length >= SUB_INSIDE_LIMIT && inside
   if (limited && !limitLogged.has(limitBy[0]!)) {
     if (limitLogged.size >= 1000) limitLogged.delete(limitLogged.values().next().value!)
     limitLogged.add(limitBy[0]!)
     void logEvent($, 'prune-skip', 0, 'sub-limit', agent)
   }
-  let picked: AutoPick | 'nomark' | 'stopped' | 'limit' = !canMark ? 'nomark' : state.stopped !== undefined ? 'stopped' : limited ? 'limit' : autoPick(messages, turns, notes, jumpRules(config), false)
-  if (typeof picked !== 'string') {   // a jump waits for the settings file, as in the main loop
+  let picked: AutoPick | 'nomark' | 'stopped' | 'limit' | 'check'
+  if (!canMark) picked = 'nomark'
+  else if (state.stopped !== undefined) picked = 'stopped'
+  else if (limited) picked = 'limit'
+  else if (!inside) picked = autoPick(messages, turns, notes, jumpRules(config), false)
+  else if (!config.pruneInsideTurn) picked = 'turn'
+  else if (warnedAt < start && !enough) picked = 'under'
+  else {
+    const warned = warnedAt >= start
+    const replies = warned ? messages.slice(warnedAt + 1).filter(m => m.role === 'assistant') : []
+    const checkpoint = replies.slice(0, CHECK_WAIT).find(m => blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim().length >= CHECK_MIN_CHARS)
+    if (warned && !checkpoint) {
+      picked = 'check'
+      const id = resultId(messages[warnedAt]!)!
+      if (replies.length >= CHECK_WAIT && !pool.noCheck.has(id)) {
+        pool.noCheck.add(id)
+        void logEvent($, 'prune-skip', 0, 'sub-nocheck', agent)
+      }
+    } else {
+      // Keep the warned call/result pair too when the checkpoint arrives after another call.
+      const runs = insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, warned ? warnedAt : Infinity)
+      if (typeof runs === 'string') picked = runs
+      else {
+        const removed = runs.flatMap(r => messages.slice(r.start, r.end).filter(m => !isRider(m)))
+        picked = estimate(removed, { start: 0, end: removed.length }) >= 2000 ? { runs, reason: 'inside' } : 'under'
+      }
+    }
+  }
+  if (typeof picked !== 'string') {
     const fresh = await readSettings($, now)
     if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
-    picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
+    if (!inside) picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
+    else if (!fresh.pruneInsideTurn) picked = 'turn'
+    else if (warnedAt < start) {
+      const at = messages.findLastIndex(m => !isRider(m))
+      const id = resultId(messages[at]!)
+      if (id !== undefined) {
+        if (pool.warned.size >= 200) {
+          const oldest = pool.warned.values().next().value!
+          pool.warned.delete(oldest)
+          pool.noCheck.delete(oldest)
+        }
+        pool.warned.add(id)
+        warnAt(at)
+        void logEvent($, 'prune-warn', 0, 'sub-check', agent)
+      }
+      picked = 'check'
+    }
   }
   let jump = 0
   let aheadAt: number | undefined
@@ -277,7 +339,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     mark = setMark(messages, markAt, stamp)
   }
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
-  const rewritten = sections !== messages || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
+  const rewritten = sections !== messages || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
   return rewritten === undefined ? undefined : { body: rewritten, pruned: stored.notes.size > 0 || jump > 0, sub: true }
 }
@@ -340,7 +402,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (dryOnly && kind !== 'main') return undefined
       if (kind === 'main') counts.main++
       if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
-        const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], calls: new Map() })
+        const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map() })
         if (!pool.off) {
           const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
           if (done !== 'off') return done
