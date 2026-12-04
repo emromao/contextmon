@@ -41,7 +41,7 @@ export function shortText({ tool, input, result }: Call): string {
     const q: unknown = questions[0]?.question
     return [...collapse('"' + (typeof q === 'string' ? q : '') + '" -> ' + result)].slice(0, 200).join('')
   }
-  for (const key of ['description', 'file_path', 'path', 'pattern', 'command', 'url', 'query']) {
+  for (const key of ['description', 'file_path', 'path', 'pattern', 'command', 'url', 'query', 'code']) {
     const value = input[key]
     if (typeof value !== 'string') continue
     const chars = [...collapse(value)]

@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimateChars, isFinished, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimateChars, isFinished, isFresh, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
@@ -178,6 +178,10 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
 let sub: { session: string; runs: StoredRun[]; calls: Map<string, Record<string, number>>; off?: true } | undefined
 /** A run names its own tool call ids, so 1 list serves every subagent of the session; past the cap the subagent of the oldest run sends its full body. */
 const SUB_RUNS_MAX = 400
+/** 1 inside jump per subagent turn: each later jump removed the research a read-only agent needs at once to write its reply, so it gathered again (613 requests against 32). */
+const SUB_INSIDE_LIMIT = 1
+/** The first call id of each subagent run whose limit was logged, so the skip row is written once. */
+const limitLogged = new Set<string>()
 
 function stopSub($: EngineInterface, id: string, reason: string): void {
   sub = { session: id, runs: [], calls: new Map(), off: true }
@@ -203,7 +207,17 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const marks = countMarks(body)
   const stamp = engineMark(body)
   const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
-  let picked: AutoPick | 'nomark' | 'stopped' = !canMark ? 'nomark' : state.stopped !== undefined ? 'stopped' : autoPick(messages, turns, notes, jumpRules(config), false)
+  // Only this pool's notes count: a main-session note in the body is no jump of this agent.
+  const own = new Set(pool.runs.map(r => r.first))
+  const start = turns.at(-1)?.start ?? Infinity
+  const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
+  const limited = limitBy.length >= SUB_INSIDE_LIMIT && turns.at(-1) !== undefined && !isFresh(messages, turns.at(-1)!)
+  if (limited && !limitLogged.has(limitBy[0]!)) {
+    if (limitLogged.size >= 1000) limitLogged.delete(limitLogged.values().next().value!)
+    limitLogged.add(limitBy[0]!)
+    void logEvent($, 'prune-skip', 0, 'sub-limit', agent)
+  }
+  let picked: AutoPick | 'nomark' | 'stopped' | 'limit' = !canMark ? 'nomark' : state.stopped !== undefined ? 'stopped' : limited ? 'limit' : autoPick(messages, turns, notes, jumpRules(config), false)
   if (typeof picked !== 'string') {   // a jump waits for the settings file, as in the main loop
     const fresh = await readSettings($, now)
     if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
@@ -308,7 +322,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
     const kind = bodyKind(body)
     if (kind === 'main') counts.main++
     if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
-      const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (sub = { session: id, runs: [], calls: new Map() })
+      const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], calls: new Map() })
       if (!pool.off) {
         const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
         if (done !== 'off') return done

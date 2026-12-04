@@ -42,7 +42,7 @@ fetchTest('only the subagent that lost a call counts its tokens again', async f 
   expect(rerun()).toBe(tokens)
   await send('a', [...run('a'), tool('a6', P1), res('a6')])
   expect(f.rows.slice(1).map(r => [r.event, r.reason, r.tokens, r.agent])).toEqual([
-    ['prune-rerun', 'Bash', tokens, 'a'], ['prune-read', 'Bash', Math.ceil(JSON.stringify([{ type: 'text', text: 'out a6' }]).length / 2.6), 'a'],
+    ['prune-rerun', 'Bash', tokens, 'a'], ['prune-skip', 'sub-limit', 0, 'a'], ['prune-read', 'Bash', Math.ceil(JSON.stringify([{ type: 'text', text: 'out a6' }]).length / 2.6), 'a'],
   ])
 })
 
@@ -64,7 +64,7 @@ fetchTest('a later request of the subagent keeps the note, and another subagent 
   const other = [u('prompt b'), tool('b1'), res('b1')]
   await dispatch(f, eventOf(subBodyOf(other)))
   expect(out().messages.map(strip)).toEqual(other)
-  expect(f.rows.length).toBe(1)
+  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside', 'sub-limit'])
   expect(f.files.has(STATE)).toBe(false)
 })
 
@@ -101,4 +101,28 @@ fetchTest('pruneSubagents turned off in the settings file stops the jump of a su
   await dispatch(f, event)
   expect(sent.at(-1)).toBe(event)
   expect(f.rows).toEqual([])
+})
+
+fetchTest('a subagent jumps once inside a turn: the next large part stays, the note stays, 1 limit row', async f => {
+  config(f)
+  await dispatch(f, eventOf(subBodyOf(run('a'))))
+  const noted = out().messages.slice(0, -4).map(strip)
+  const more = [...run('a'), tool('a5'), big('a5'), tool('a6'), big('a6'), tool('a7'), res('a7'), tool('a8'), res('a8')]
+  await dispatch(f, eventOf(subBodyOf(more)))
+  await settle()
+  expect(out().messages.slice(0, noted.length).map(strip)).toEqual(noted)
+  expect(JSON.stringify(out())).toContain('x'.repeat(3200))
+  expect(f.rows.map(row => [row.event, row.reason])).toEqual([['prune', 'sub-inside'], ['prune-skip', 'sub-limit']])
+  expect(f.logs.some(line => line.includes('why=limit'))).toBe(true)
+  await dispatch(f, eventOf(subBodyOf([...more, tool('a9'), res('a9')])))
+  await settle()
+  expect(f.rows.length).toBe(2)
+})
+
+fetchTest('a new turn of the same subagent can jump inside again', async f => {
+  config(f)
+  await dispatch(f, eventOf(subBodyOf(run('a'))))
+  await dispatch(f, eventOf(subBodyOf([...run('a'), { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, ...run('b')])))
+  await settle()
+  expect(f.rows.map(row => row.reason)).toEqual(['sub-inside', 'sub-inside'])
 })
