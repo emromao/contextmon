@@ -15,7 +15,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 ## Commands
 
-- `/contextmon`: open the settings pane. The pane starts with a "Metrics" header bar. Below it, a table shows the measured saving of the last 1, 7 and 30 days: the share of input the prune removed from the requests it rewrote, the tokens not sent out of the tokens the requests would have sent, the cost of the cache writes after prunes in cache-read tokens (1 written token counts as 19 reads, the price of the 1 hour cache), the net saving, and the tokens fetched again. The “Subagent results cut” row counts the tokens that subagent result cuts kept out of those requests; days counted before version 0.2.30 count 0 in it. The subagents table has no such row, because the cut runs on main session requests only. A vertical line separates the columns, and the title row of each table is bold cyan. Two more tables split the same numbers into the main session and the subagents. A subagent rewrite counts 11.5 reads per written token, the price of the 5 minute cache. Its “Tokens fetched again” row counts calls repeated by the same identified subagent after their removal. Days counted before version 0.2.20 show — in these 2 tables. A column with fewer days of data than its span shows the count of days, for example `7 days (2)`. Each session adds its numbers to 1 file per day, `contextmon/saved-<date>-<session>.json` in the Claude config directory, and the first finished turn of a process removes files older than 30 days. The days count up from the first day with data. The pane has no prune buttons, so a stray press cannot prune or release: use the commands below. Below the Metrics tables, a "Levels" block has two rows of six buttons (off, low, medium, high, max and custom): one for Pruning and one for Compact suggestion. Pressing one of the first five saves all its settings in one write. The current level is green; settings that fit no level turn "custom" green, and a press on "custom" shows the settings. Below the two rows, the toggle "Show advanced" shows or hides the settings, and the config file keeps that choice as `showAdvanced`. The 23 settings are in 5 groups: Compact suggestion, Prune, Cuts, Entry, Cache. Every control starts 1 space after the longest setting name, and a long description wraps in its own column. Each group starts with a header bar. An on/off setting is a button `[ On | Off ]` that toggles, its active side on green (on) or red (off), the cells beside the brackets painted too. A setting with choices shows its value as a button `<value> ▾` of the same width, wider only for a value that does not fit: a press opens its options under the row, ● and green on the current one, and a whole-number setting adds a field for another whole number in range. A press on an option saves it and closes the list. A setting changed from its default shows a yellow ● before its name. After each control, a dim line says what the setting does. An open list marks the default option with a dim "default". A red Close button sits at the top right and at the bottom. While the hook has seen no model request in the session, the last line of the pane is the yellow warning "Prune inactive". Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
+- `/contextmon`: open the settings pane. The pane starts with a "Metrics" header bar. Below it, a table shows the measured saving of the last 1, 7 and 30 days: the share of input the prune removed from the requests it rewrote, the tokens not sent out of the tokens the requests would have sent, the cost of the cache writes after prunes in cache-read tokens (1 written token counts as 19 reads, the price of the 1 hour cache), the net saving, and the tokens fetched again. The “Subagent results cut” row counts the tokens that subagent result cuts kept out of those requests; days counted before version 0.2.30 count 0 in it. The subagents table has no such row, because the cut runs on main session requests only. A vertical line separates the columns, and the title row of each table is bold cyan. Two more tables split the same numbers into the main session and the subagents. A subagent rewrite counts 11.5 reads per written token, the price of the 5 minute cache. Its “Tokens fetched again” row counts calls repeated by the same identified subagent after their removal. Days counted before version 0.2.20 show — in these 2 tables. A column with fewer days of data than its span shows the count of days, for example `7 days (2)`. Each session adds its numbers to 1 file per day, `contextmon/saved-<date>-<session>.json` in the Claude config directory, and the first finished turn of a process removes files older than 30 days. The days count up from the first day with data. The pane has no prune buttons, so a stray press cannot prune or release: use the commands below. Below the Metrics tables, a "Levels" block has three rows of six buttons (off, low, medium, high, max and custom): Pruning, Compact suggestion and Shorten tool output. Pressing one of the first five saves all its settings in one write. The current level is green; settings that fit no level turn "custom" green, and a press on "custom" shows the settings. Below the three rows, the toggle "Show advanced" shows or hides the settings, and the config file keeps that choice as `showAdvanced`. The 35 settings are in 6 groups: Compact suggestion, Prune, Cuts, Entry, Cache and Shorten tool output. Every control starts 1 space after the longest setting name, and a long description wraps in its own column. Each group starts with a header bar. An on/off setting is a button `[ On | Off ]` that toggles, its active side on green (on) or red (off), the cells beside the brackets painted too. A setting with choices shows its value as a button `<value> ▾` of the same width, wider only for a value that does not fit: a press opens its options under the row, ● and green on the current one, and a whole-number setting adds a field for another whole number in range. A press on an option saves it and closes the list. A setting changed from its default shows a yellow ● before its name. After each control, a dim line says what the setting does. An open list marks the default option with a dim "default". A red Close button sits at the top right and at the bottom. While the hook has seen no model request in the session, the last line of the pane is the yellow warning "Prune inactive". Each change is saved at once to the config file, after the same range check. Where no pane can be drawn, the command prints the settings and the session's prune state as text.
 - `/contextmon on`: enable suggestions and clear this session's “Not this session” choice.
 - `/contextmon off`: disable suggestions without changing the threshold.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
@@ -51,11 +51,24 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
 | `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
 | `shareStartSections` | bool | false | on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; needs `shareStartCache` |
+| `shortenJson` | bool | false | Remove JSON whitespace; keep every value |
+| `shortenJsonTable` | bool | false | Show an array of similar JSON objects as a table |
+| `shortenPaths` | bool | false | Count paths per folder |
+| `shortenLogs` | bool | false | Fold repetitive log lines |
+| `shortenDiffs` | bool | false | Keep changed lines with two lines of context |
+| `shortenGrep` | bool | false | Keep hits from every file |
+| `shortenOutline` | bool | false | Outline structured data such as JSON or YAML |
+| `shortenGeneric` | bool | false | Keep the head, tail and selected error or warning lines |
+| `shortenCommands` | bool | false | Use command-specific filters |
+| `shortenMinChars` | int | 6000 | 2000–100000: consider results longer than this many characters or over the line limit |
+| `shortenMinLines` | int | 120 | 40–2000: consider results longer than this many lines or over the character limit |
+| `shortenMinGainPercent` | int | 10 | 0–90: minimum percent reduction including the note |
+| `shortenLevel` | string | `off` | base preset for shorten settings not set explicitly |
 | `showAdvanced` | bool | false | the state of the settings pane: on shows the settings below the levels; no level sets it |
 
 ### Levels
 
-A level is read from the settings on each draw and is never stored; the defaults are Pruning medium and Compact suggestion high. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0.
+The pane matches each row against its current settings. The defaults are Pruning medium, Compact suggestion high and Shorten tool output off. Choosing a shorten preset also saves `shortenLevel`; individual settings override that base. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0.
 
 **Pruning**
 
@@ -76,6 +89,26 @@ A level is read from the settings on each draw and is never stored; the defaults
 | medium | on | 25 | 5 | compact | 10 | 20 | 3 |
 | high | on | 20 | 5 | compact | 10 | 18 | 5 |
 | max | on | 15 | 2 | compact | 5 | 10 | 10 |
+
+**Shorten tool output**
+
+| Level | Cuts enabled | Character / line limits |
+|---|---|---|
+| off | none | unchanged |
+| low | JSON whitespace, JSON tables, paths | 6000 / 120 |
+| medium | low plus logs, diffs, grep and data outlines | 6000 / 120 |
+| high | medium plus generic and command-specific cuts | 6000 / 120 |
+| max | same as high | 4000 / 80 |
+
+Each active preset requires a 10% reduction.
+
+## Shorten tool output
+
+Unlike pruning, shortening changes what enters the transcript, including subagent results. It can shorten text from Bash, Grep, Glob, WebFetch and MCP tools other than read/write operations. The note points to a local file with the full text, which can include secrets. If the full text cannot be saved, the result stays whole.
+
+Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole except for recognizable logs when log shortening is on. Failed calls pass whole except for command filters that preserve failure details. The generic cut keeps the first 30 and last 50 lines and up to 40 error or warning lines from the middle.
+
+When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
 
 ## Prune
 
@@ -182,6 +215,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
+- `<claude config dir>/contextmon/shorten/<session id>/<tool call id>.txt`: full text behind a shortened result. The first finished turn of a process sweeps other sessions’ shorten folders older than 30 days.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
 - `<claude config dir>/contextmon/saved-<day>-<session id>.json`: daily saving counts for one session; removed after 30 days.
@@ -196,8 +230,9 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartSections`, `showAdvanced`.
+- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartSections`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGainPercent`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
+- Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
 - A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request.
 - Prune events and reasons (`prune-read` and `prune-rerun` cover identified subagent requests too and carry the subagent ID in `agent`):

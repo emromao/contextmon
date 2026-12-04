@@ -2,7 +2,7 @@
 // to 1 file per day, so the pane can sum the last 7 days. The file of a day and a session has 1 writer.
 import type { EngineInterface } from 'claude-code'
 
-import type { Saved, SavedFile, SavedSpan } from '../types'
+import type { Saved, SavedFile, SavedSpan, ShortenTally } from '../types'
 import { estimateChars } from './body'
 import { claudeDir, RUN } from './config'
 import { logError } from './events'
@@ -30,14 +30,27 @@ export function bodyTokens(text: string): number {
   return estimateChars(rest.length) + IMAGE_TOKENS * images
 }
 
+const KIND = /^(?:[a-z-]{1,20}|cmd:[a-z-]{1,20})$/
+const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
+const emptyTally = (): ShortenTally => ({ count: 0, before: 0, after: 0, tokens: 0, recovered: 0 })
+function tally(map: Record<string, ShortenTally>, kind: string, add: Record<string, unknown>) {
+  const sum = Object.hasOwn(map, kind) ? map[kind]! : (map[kind] = emptyTally())
+  for (const k of ['count', 'before', 'after', 'tokens', 'recovered'] as const) sum[k] += n(add[k])
+}
+
 /** A saved file's numbers; a torn or foreign file counts 0. `sub`: the subagents' part, absent in a file written before the split. */
 export function parseSaved(text: string): SavedFile {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
-  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
   const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), agent: n(p.agent), rewrite: n(p.rewrite), rerun: n(p.rerun) })
-  return { ...part(o), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
+  const shorten: Record<string, ShortenTally> = {}
+  if (o.shorten && typeof o.shorten === 'object') {
+    for (const [kind, value] of Object.entries(o.shorten)) {
+      if (KIND.test(kind) && value && typeof value === 'object') tally(shorten, kind, value)
+    }
+  }
+  return { ...part(o), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
 const zero = (): Saved => ({ sent: 0, removed: 0, agent: 0, rewrite: 0, rerun: 0 })
@@ -51,6 +64,20 @@ let chain: Promise<void> = Promise.resolve()
 
 /** Adds to this session's file of today, after the calls before it; never rejects. `sub`: a subagent's request, added to the subagents' part too. */
 export function addSaved($: EngineInterface, add: Partial<Saved>, sub = false): Promise<void> {
+  return updateSaved($, totals => {
+    addTo(totals, add)
+    // shortcut: a file written before the split counts its earlier requests as main, the day of the update only.
+    totals.sub ??= zero()
+    if (sub) addTo(totals.sub, add)
+  })
+}
+
+export function addShortened($: EngineInterface, kind: string, add: Partial<ShortenTally>): Promise<void> {
+  if (!KIND.test(kind)) return Promise.resolve()
+  return updateSaved($, totals => tally(totals.shorten ??= {}, kind, add))
+}
+
+function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): Promise<void> {
   // The day is read at the call: a later clock read would date the count by when the chain reached it.
   let at: Promise<number>
   try { at = $.clock.now() } catch (err) { at = Promise.reject(err) }
@@ -72,10 +99,7 @@ export function addSaved($: EngineInterface, add: Partial<Saved>, sub = false): 
         if (held.size >= 50) held.clear()
         held.set(path, totals)
       }
-      addTo(totals, add)
-      // shortcut: a file written before the split counts its earlier requests as main, the day of the update only.
-      totals.sub ??= zero()
-      if (sub) addTo(totals.sub, add)
+      update(totals)
       // shortcut: a crash mid-write loses this session's day, write to a temp file and rename when that matters.
       await $.fs.write(path, JSON.stringify(totals))
     } catch (err) {
@@ -90,7 +114,7 @@ export function addSaved($: EngineInterface, add: Partial<Saved>, sub = false): 
 export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undefined> {
   try {
     const dir = `${await claudeDir($)}/contextmon`
-    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, total: zero(), split: 0, main: zero(), sub: zero() }))
+    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, shorten: {}, total: zero(), split: 0, main: zero(), sub: zero() }))
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
@@ -108,6 +132,9 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
           if (past.size >= 2000) past.clear()
           past.set(path, one)
         }
+      }
+      for (const [kind, add] of Object.entries(one.shorten ?? {})) {
+        spans.forEach((s, i) => { if (day >= firsts[i]!) tally(s.shorten, kind, add) })
       }
       const sum = daily.get(day) ?? { total: zero(), split: false, main: zero(), sub: zero() }
       addTo(sum.total, one)
@@ -156,6 +183,11 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       const old = (await $.fs.list(dir)).map(({ name }) => name).filter(name => { const day = NAME.exec(name)?.[1]; return day !== undefined && day < kept })
       if (old.length) await $.process.run(['rm', '-f', '--', ...old.map(name => `${dir}/${name}`)], RUN)
     }
+    const shorten = `${dir}/shorten`
+    if (shorten.startsWith('/') && ID.test(ownId) && await $.fs.exists(shorten)) {
+      const found = await $.process.run(['find', shorten, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${KEPT_DAYS}`, '!', '-name', ownId, '-exec', 'rm', '-rf', '--', '{}', '+'], RUN)
+      if (found.exitCode !== 0) throw new Error(`find exited ${found.exitCode}: ${found.stderr}`)
+    }
     const root = await pruneRoot($)
     if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return
     const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${KEPT_DAYS}`], RUN)
@@ -195,22 +227,24 @@ export function savedTable(spans: unknown): string[] {
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
   const pct = (t: Saved) => t.sent + t.removed > 0 ? `${Math.round((100 * t.removed) / (t.sent + t.removed))}%` : '0%'
+  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(24)).join('')).trimEnd()
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan) => number, agentRow = true) => {
     const all = (x: SavedSpan) => pick(x).sent + pick(x).removed
-    const cell = (x: SavedSpan, f: (x: SavedSpan) => string) => (days(x) === 0 ? '—' : f(x)).padEnd(24)
-    const row = (label: string, f: (x: SavedSpan) => string) => label.padEnd(22) + s.map(x => '│ ' + cell(x, f)).join('')
+    const row = (label: string, f: (x: SavedSpan) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(x))
     return [
-      title.padEnd(22) + s.map(x => '│ ' + `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`.padEnd(24)).join(''),
+      renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`),
       row('Tokens removed', x => withShare(`${short(pick(x).removed)} / ${short(all(x))}`, pct(pick(x)))),
       ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0))] : []),
       row('Cache rewrite cost', x => withShare(signed(-cost(x)), share(-cost(x), all(x)))),
       row('Net saved', x => withShare(signed(pick(x).removed - cost(x)), share(pick(x).removed - cost(x), all(x)))),
       row('Tokens fetched again', x => withShare(short(pick(x).rerun), share(pick(x).rerun, all(x)))),
-    ].map(l => l.trimEnd())
+    ]
   }
   // A span from an older version has no split until the pane reads the files again.
   const split = (x: SavedSpan) => x.split ?? 0
   const subCost = (x: SavedSpan) => SUB_REWRITE_READS * (split(x) ? x.sub.rewrite : 0)
+  const largest = s.at(-1)?.shorten ?? {}
+  const kinds = [...new Set(s.flatMap(x => Object.keys(x.shorten ?? {})))].sort((a, b) => (largest[b]?.tokens ?? 0) - (largest[a]?.tokens ?? 0))
   return [
     ...table('Saved', x => x.days, x => x.total, x => REWRITE_READS * (x.total.rewrite - (split(x) ? x.sub.rewrite : 0)) + subCost(x)),
     ' ',
@@ -218,5 +252,9 @@ export function savedTable(spans: unknown): string[] {
     ' ',
     // The result cut shows once, in the first table.
     ...table('Subagents', split, x => x.sub, subCost, false),
+    ...(kinds.length ? [' ', 'Shortened: tokens cuts reads', ...kinds.map(kind => renderRow(kind, x => {
+      const t = x.shorten?.[kind]
+      return `${short(t?.tokens ?? 0)} ${t?.count ?? 0} ${t?.recovered ?? 0}`
+    }))] : []),
   ]
 }

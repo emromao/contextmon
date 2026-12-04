@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { DEFAULTS } from '../hooks/config'
+import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
 import { GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
@@ -15,7 +15,7 @@ test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
 test('every setting has a control in the pane', () => {
-  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced').sort())
+  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'shortenLevel').sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
   expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
@@ -67,17 +67,17 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect(await ui.find({ type: 'Text', text: 'The idle jump runs' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const name of ['pruneThresholdTokens', 'enabled'.padEnd(20), 'Pruning'.padEnd(22), 'Show advanced'.padEnd(22)]) expect(texts).toContain(name)
+  for (const name of ['shortenMinGainPercent', 'enabled'.padEnd(21), 'Pruning'.padEnd(23), 'Show advanced'.padEnd(23)]) expect(texts).toContain(name)
 })
 
-test('pane shows and saves the two levels', async ($, on) => {
+test('pane shows and saves the three levels', async ($, on) => {
   const b = engine(on, { configText: '{"future":1}' })
   await bind($)
   const ui = await mount($)
   await settle()
   const text = (value: string) => ui.find({ type: 'Text', text: value })
   expect(await text('Levels')).toBeDefined()
-  for (const [which, current] of [['prune', 'medium'], ['compact', 'high']]) {
+  for (const [which, current] of [['prune', 'medium'], ['compact', 'high'], ['shorten', 'off']]) {
     for (const level of ['off', 'low', 'medium', 'high', 'max', 'custom']) {
       const button = await ui.find({ key: 'level-' + which + ':' + level })
       expect(button?.props.label).toBe(level)
@@ -101,6 +101,15 @@ test('pane shows and saves the two levels', async ($, on) => {
   await ui.press({ key: 'showAdvanced' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(true)
+  expect(await text('Shorten tool output')).toBeDefined()
+  for (const key of [...SHORTEN_SWITCHES, 'set-shortenMinChars', 'set-shortenMinLines', 'set-shortenMinGainPercent']) expect(await ui.find({ key })).toBeDefined()
+  await ui.press({ key: 'level-shorten:high' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!)).toMatchObject({ ...SHORTEN_LEVELS.high, shortenLevel: 'high', future: 1 })
+  expect((await ui.find({ key: 'level-shorten:high' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
+  await ui.press({ key: 'shortenGrep' })
+  await settle()
+  expect((await ui.find({ key: 'level-shorten:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
   await ui.press({ key: 'pruneImages' })
   await settle()
   expect((await ui.find({ key: 'level-prune:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
