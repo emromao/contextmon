@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # Audit local contextmon runs for pruning, recovery, cost and failures.
-# Version: 1
+# Version: 2
 # Last Changed: 2026-12-04 UTC
 
 import argparse
+import getpass
 import itertools
 import json
 import os
 import re
 import sys
+import tempfile
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
@@ -25,13 +27,31 @@ COMPLAINT = re.compile(
     re.IGNORECASE,
 )
 SKIP = ("<system-reminder>", "<command-", "<local-command", "<task-notification>")
-EVAL = re.compile(r'<event\b[^>]*\bkind="repl-eval"[^>]*\beval="(\d+)"[^>]*>(.*?)</event>', re.DOTALL)
+NONCES = re.compile(r"event nonces for this delivery: ([^\n—]*)")
+NONCE_TAG = re.compile(r'<event nonce="([^"]+)"[^>]*>')
+ANY_TAG = re.compile(r"<event\b[^>]*>")
+EVAL_ID = re.compile(r'\beval="(\d+)"')
+DISPATCHED = re.compile(r"^\(dispatched #(\d+)\)")
+PRUNE_REF = re.compile(r"contextmon/prune/([\w-]+)")
+LINE_PREFIX = re.compile(r"^\s*(?:\S*\.md[:-])?\d+[\t→:-]")
+CLASSES = ("after_compaction", "after_prune", "unmatched", "in_context")
+COUNTS = (
+    *(c + "_chars" for c in CLASSES),
+    "new_chars",
+    "own_calls",
+    "repeats",
+    "foreign_calls",
+    "no_output_calls",
+    "mostly_dup_calls",
+    *("mostly_dup_" + c for c in CLASSES),
+)
 BASH_READ = re.compile(r"(?:cd (\S+) && )?(?:cat|head(?: -n \d+)?|tail(?: -n \d+)?|sed -n \S+) (\S+)")
 
 
 def redact(text):
     home = str(Path.home())
-    return text.replace(home, "~").replace(home.replace("/", "-"), "~")
+    text = text.replace(home, "~").replace(home.replace("/", "-"), "~")
+    return re.sub(rf"\b{re.escape(getpass.getuser())}\b", "<user>", text)
 
 
 def timestamp(text):
@@ -47,6 +67,7 @@ def iso(ts):
 def records(path, since, stats):
     if not path.exists() or path.stat().st_mtime < since:
         return
+    last = None
     with path.open("rb") as stream:
         for line in stream:
             try:
@@ -56,7 +77,13 @@ def records(path, since, stats):
                     continue
                 text = record.get("timestamp") or record.get("ts")
                 if isinstance(text, str):
-                    yield timestamp(text), record
+                    last = timestamp(text)
+                elif last is None:
+                    stats["no_ts_skipped"] += 1
+                    continue
+                else:
+                    stats["ts_fallback"] += 1
+                yield last, record
             except (ValueError, OverflowError):
                 stats["parse_errors"] += 1
 
@@ -88,6 +115,95 @@ def parse_events(path, since, stats):
     return events
 
 
+def repl_events(text):
+    """Yield (eval id, body) of each accepted repl-eval event; a body runs to the next accepted tag."""
+    nonces = NONCES.search(text)
+    if nonces:
+        good = set(re.findall(r"[\w-]+", nonces[1]))
+        tags = [m for m in NONCE_TAG.finditer(text) if m[1] in good]
+    else:
+        tags = list(ANY_TAG.finditer(text))
+    for m, after in itertools.zip_longest(tags, tags[1:]):
+        ident = EVAL_ID.search(m[0])
+        if 'kind="repl-eval"' in m[0] and ident:
+            body = text[m.end() : after.start() if after else len(text)]
+            end = body.rfind("</event>")
+            yield ident[1], body[:end] if end >= 0 else body
+
+
+def norm(text):
+    return re.sub(r"[\\\"'\s]", "", text)
+
+
+def line_key(line):
+    line = LINE_PREFIX.sub("", LINE_PREFIX.sub("", line)).strip()
+    return line[:160] if len(line) >= 30 else None
+
+
+def parse_archive(folder):
+    """Return (input -> write times, line keys, write times) of a session's prune files."""
+    inputs, keys, written = defaultdict(list), set(), []
+    for path in folder.glob("p*.md") if folder.is_dir() else ():
+        if not re.fullmatch(r"p\d+\.md", path.name):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        first = text.split("\n", 1)[0]
+        try:
+            at = timestamp(first.rsplit(" · ", 1)[1].strip()) if " · " in first else None
+        except ValueError:
+            at = None
+        if at is not None:
+            written.append(at)
+        for line in text.split("\n"):
+            if at is not None and line.startswith("input: "):
+                inputs[norm(line[7:])].append(at)
+            key = line_key(line)
+            if key:
+                keys.add(key)
+    return inputs, keys, written
+
+
+def readback_stats(readbacks, compacts, archive):
+    inputs, keys, written = archive
+    counts, by_day, seen, first = Counter(), Counter(), {}, None
+    for rb in sorted(readbacks, key=lambda c: c["ts"]):
+        if not rb["own"]:
+            counts["foreign_calls"] += 1
+            continue
+        counts["own_calls"] += 1
+        if rb["out"] is None:
+            counts["no_output_calls"] += 1
+            continue
+        found = [k for k in map(line_key, rb["out"].split("\n")) if k in keys]
+        dup = Counter()
+        for k in found:
+            r1 = seen.get(k)
+            if r1 is None:
+                counts["new_chars"] += len(k)
+                continue
+            a, b = r1["ts"], rb["ts"]
+            if any(a < x <= b for x in compacts):
+                cls = "after_compaction"
+            elif any(a < x <= b for x in inputs.get(r1["input"], ())):
+                cls = "after_prune"
+            elif r1["input"] not in inputs and any(a < x <= b for x in written):
+                cls = "unmatched"
+            else:
+                cls = "in_context"
+                by_day[datetime.fromtimestamp(b).date().isoformat()] += len(k)
+            dup[cls] += len(k)
+            first = first or (b, k)
+        for k in found:
+            seen[k] = rb
+        counts.update({c + "_chars": n for c, n in dup.items()})
+        if dup:
+            counts["repeats"] += 1
+            if sum(dup.values()) >= sum(map(len, found)) / 2:
+                counts["mostly_dup_calls"] += 1
+                counts["mostly_dup_" + dup.most_common(1)[0][0]] += 1
+    return {"counts": counts, "by_day": by_day, "first": first}
+
+
 def read_path(name, args):
     if name == "Read":
         path = args.get("file_path")
@@ -98,9 +214,9 @@ def read_path(name, args):
             return os.path.join(m[1] or "", m[2])
 
 
-def parse_run(path, session, agent, kind, since, events, stats, saved_dir):
-    requests, api, calls, quotes = {}, {}, {}, {}
-    turns, complaints, api_jumps = [], [], []
+def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archive):
+    requests, api, calls, quotes, by_id, pending = {}, {}, {}, {}, {}, {}
+    turns, complaints, api_jumps, compacts, readbacks = [], [], [], [], []
     sizes = Counter()
     generation = 0
     latest_eval = None
@@ -119,6 +235,7 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir):
             api[rec["id"]] = (keep + len(rec.get("tail", [])), generation)
         if role == "system" and rec.get("subtype") == "compact_boundary":
             generation += 1
+            compacts.append(ts)
         if role not in ("user", "assistant"):
             continue
         msg = rec.get("message") or {}
@@ -163,9 +280,15 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir):
                     continue
                 raw = json.dumps(args, ensure_ascii=False)
                 path_read = read_path(b.get("name"), args)
-                prune = f"/contextmon/prune/{session}/" in raw
+                prune = f"/contextmon/prune/{session}" in raw
                 shorten = f"/contextmon/shorten/{session}/" in raw
                 ident = b.get("id", "")
+                visible = not (synthetic and rec.get("isVirtual"))
+                sessions = set(PRUNE_REF.findall(raw))
+                if visible and sessions:
+                    own = sessions == {session}
+                    by_id[ident] = {"ts": ts, "name": b.get("name"), "input": norm(raw), "own": own, "out": None}
+                    readbacks.append(by_id[ident])
                 if (
                     ident.startswith("repl_")
                     and re.fullmatch(r"[\w-]{1,128}", ident)
@@ -182,6 +305,7 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir):
                         "shorten": shorten,
                         "eval": ev,
                         "chars": 0,
+                        "visible": visible,
                     }
             if role == "user" and typ == "tool_result":
                 meta = rec.get("toolUseResult") or {}
@@ -198,9 +322,18 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir):
                         call["eval"] = latest_eval
                 elif call:
                     call["chars"] = max(len(output), meta.get("persistedOutputSize") or 0)
+                rb = by_id.get(b.get("tool_use_id"))
+                if rb:
+                    receipt = DISPATCHED.match(output.strip()) if rb["name"] == "REPL" else None
+                    if receipt:
+                        pending[receipt[1]] = rb
+                    else:
+                        rb["out"] = output
                 if 'kind="repl-eval"' in output:
-                    for match in EVAL.finditer(output):
-                        sizes[match[1]] += match.end(2) - match.start(2)
+                    for ident, body in repl_events(output):
+                        sizes[ident] += len(body)
+                        if ident in pending:
+                            pending.pop(ident)["out"] = body
     reqs = sorted(requests.values())
     event_jumps = [e["time"] for e in events if e["event"] == "prune"]
     if api:
@@ -225,11 +358,12 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir):
         "turns": sorted(turns),
         "complaints": complaints,
         "script_cuts": len(script_cuts),
+        "readbacks": readback_stats(readbacks, compacts, archive),
     }
 
 
 def load(cfg, since):
-    stats = {"parse_errors": 0}
+    stats = {"parse_errors": 0, "no_ts_skipped": 0, "ts_fallback": 0}
     root = cfg / "contextmon"
     config = parse_config(root / "config.json", stats)
     stats["config"] = {k: v for k, v in config.items() if k.startswith(("prune", "shorten"))}
@@ -237,10 +371,12 @@ def load(cfg, since):
     grouped = defaultdict(list)
     for e in events:
         grouped[e["session"], e["agent"]].append(e)
-    runs = []
+    runs, archives = [], {}
 
     def add(path, session, agent):
         if path.stat().st_mtime >= since:
+            if session not in archives:
+                archives[session] = parse_archive(root / "prune" / session)
             kind = (
                 "main"
                 if agent == "main"
@@ -256,6 +392,7 @@ def load(cfg, since):
                     grouped[session, agent],
                     stats,
                     root / "shorten" / session,
+                    archives[session],
                 )
             )
 
@@ -288,23 +425,47 @@ def tokens(r, calls):
     )
 
 
+def file_reads(r):
+    """Return (file reads, re-reads) of a run; with no jump, every repeat of a key is a re-read."""
+    jumps, seen, reads, repeats = r["jumps"], {}, 0, []
+    for call in sorted(r["calls"], key=lambda c: c["ts"]):
+        if not call["path"]:
+            continue
+        reads += 1
+        ts = call["ts"]
+        key = (bisect_right(r["turns"], ts) if r["agent"] == "main" else 0, call["path"])
+        count = bisect_right(jumps, ts)
+        if key in seen and (count > seen[key] or not jumps):
+            repeats.append(call)
+        seen[key] = count
+    return reads, repeats
+
+
+def c1_baseline(runs):
+    """Median re-read share of 0-jump runs per agentType, else per kind; returns {agentType: (base, runs)}."""
+    shares = defaultdict(list)
+    for r in runs:
+        reads, repeats = file_reads(r) if not r["jumps"] else (0, [])
+        if reads:
+            shares[r["agentType"], reads >= 10].append(len(repeats) / reads)
+            shares[r["agent"] == "main"].append(len(repeats) / reads)
+    base = {}
+    for r in runs:
+        pool = shares[r["agentType"], True]
+        pool = pool if len(pool) >= 5 else shares[r["agent"] == "main"]
+        base[r["agentType"]] = (round(median(pool), 2) if pool else None, len(pool))
+    return base
+
+
 def c1(runs, events):
     rows = []
+    base = c1_baseline(runs)
     for r in runs:
         jumps = r["jumps"]
         if not jumps:
             continue
         turn_jumps = Counter(bisect_right(r["turns"], j) for j in jumps)
-        seen, repeats = {}, []
-        for call in sorted(r["calls"], key=lambda c: c["ts"]):
-            if not call["path"]:
-                continue
-            ts = call["ts"]
-            key = (bisect_right(r["turns"], ts) if r["agent"] == "main" else 0, call["path"])
-            count = bisect_right(jumps, ts)
-            if key in seen and count > seen[key]:
-                repeats.append(call)
-            seen[key] = count
+        reads, repeats = file_reads(r)
         if len(repeats) >= 5 or (len(repeats) >= 3 and max(turn_jumps.values()) >= 2):
             paths = Counter(c["path"] for c in repeats)
             name, n = paths.most_common(1)[0]
@@ -320,6 +481,9 @@ def c1(runs, events):
                     loss_quotes=len(r["quotes"]),
                     requests=len(r["requests"]),
                     tokens=tokens(r, repeats),
+                    share=round(len(repeats) / reads, 2),
+                    base=base[r["agentType"]][0],
+                    base_runs=base[r["agentType"]][1],
                 )
             )
     return rows
@@ -343,7 +507,7 @@ def c2(runs, events):
 def c3(runs, events):
     rows = []
     for r in runs:
-        reads = [c for c in r["calls"] if c["prune"]]
+        reads = [c for c in r["calls"] if c["prune"] and c["visible"]]
         if reads:
             rows.append(
                 row(
@@ -499,8 +663,79 @@ def c8(runs, events):
     return rows
 
 
-CHECKS = (c1, c2, c3, c4, c5, c6, c7, c8)
-HITS = ("re_reads", "hits", "read_backs", "jumps", "jumps", "recoveries", "count", "hits")
+def c9(runs, events):
+    rows = []
+    for r in runs:
+        stats = r["readbacks"]
+        n = stats["counts"]
+        if stats["first"]:
+            chars = {c + "_chars": n[c + "_chars"] for c in CLASSES}
+            rows.append(
+                row(
+                    "C9",
+                    r,
+                    stats["first"][0],
+                    stats["first"][1][:70],
+                    repeats=n["repeats"],
+                    **chars,
+                    new_chars=n["new_chars"],
+                    foreign_calls=n["foreign_calls"],
+                    no_output_calls=n["no_output_calls"],
+                    mostly_dup_calls=n["mostly_dup_calls"],
+                    tokens=round(sum(chars.values()) / 2.6, 1),
+                )
+            )
+    return rows
+
+
+def readback_totals(runs):
+    totals = {}
+    for kind in ("main", "subagent"):
+        counts, days = Counter(dict.fromkeys(COUNTS, 0)), Counter()
+        for r in runs:
+            if (r["agent"] == "main") == (kind == "main"):
+                counts.update(r["readbacks"]["counts"])
+                days.update(r["readbacks"]["by_day"])
+        totals[kind] = dict(counts, in_context_by_day=dict(sorted(days.items())))
+    return totals
+
+
+def save(path, entry, summary):
+    """Print the change against the last good line, then append entry to path crash-safe."""
+    old = path.read_bytes() if path.exists() else b""
+    last = None
+    for line in old.splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("summary"), list):
+            last = obj
+    if last is None:
+        print("first saved run")
+    else:
+        before = {s.get("check"): s for s in last["summary"] if isinstance(s, dict)}
+        for s in summary:
+            b = before.get(s["check"], {})
+            changes = (f"{k} {b.get(k, '-')} -> {s[k]}" for k in ("runs", "hits", "tokens"))
+            print(redact(f"{s['check']} " + ", ".join(changes)))
+    if old and not old.endswith(b"\n"):
+        old += b"\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(old + (json.dumps(entry, ensure_ascii=False) + "\n").encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+CHECKS = (c1, c2, c3, c4, c5, c6, c7, c8, c9)
+HITS = ("re_reads", "hits", "read_backs", "jumps", "jumps", "recoveries", "count", "hits", "repeats")
 
 
 class Parser(argparse.ArgumentParser):
@@ -515,13 +750,15 @@ def main():
     now = datetime.now().astimezone()
     p.add_argument("--since", type=timestamp, default=(now - timedelta(days=7)).timestamp())
     p.add_argument("--session", default="")
-    p.add_argument("--check", choices=[f"C{i}" for i in range(1, 9)])
+    p.add_argument("--check", choices=[f"C{i}" for i in range(1, 10)])
     p.add_argument("--top", type=int, default=10)
     p.add_argument("--json", action="store_true")
+    p.add_argument("--save", action="store_true", help="append the summary to contextmon/audit-history.jsonl")
     args = p.parse_args()
     if args.top < 1:
         p.error("--top must be positive")
-    runs, events, header = load(Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), args.since)
+    cfg = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    runs, events, header = load(cfg, args.since)
     header.update(
         since=iso(args.since),
         now=now.isoformat(),
@@ -533,6 +770,7 @@ def main():
         },
         reasons=Counter(e.get("reason", "") for e in events if e["event"] == "prune"),
         sub_limit=sum(e["event"] == "prune-skip" and e.get("reason") == "sub-limit" for e in events),
+        readbacks=readback_totals(runs),
     )
     selected = [r for r in runs if r["session"].startswith(args.session)]
     selected_paths = {r["path"] for r in selected}
@@ -541,8 +779,8 @@ def main():
     for check, metric in zip(CHECKS, HITS):
         name = check.__name__.upper()
         result = (
-            [row for row in c4(runs, events) if row["path"] in selected_paths]
-            if check == c4
+            [row for row in check(runs, events) if row["path"] in selected_paths]
+            if check in (c1, c4)
             else check(selected, selected_events)
         )
         rows[name] = sorted(result, key=lambda r: (-r[metric], r["first"]))
@@ -564,7 +802,14 @@ def main():
     if args.json:
         print(redact(json.dumps({"header": header, "summary": summary, "rows": rows}, ensure_ascii=False)))
     else:
+        readbacks = header.pop("readbacks")
         print(redact(json.dumps(header, ensure_ascii=False)))
+        if args.check == "C9":
+            main_days, sub_days = (readbacks[k].pop("in_context_by_day") for k in ("main", "subagent"))
+            print(redact(json.dumps(readbacks, ensure_ascii=False)))
+            print(f"in_context chars by day: {'day':10} {'main':>10} {'subagent':>10}")
+            for d in sorted({*main_days, *sub_days}):
+                print(f"{'':25}{d:10} {main_days.get(d, 0):10} {sub_days.get(d, 0):10}")
         if args.check:
             for r in rows[args.check][: args.top]:
                 print(redact(json.dumps(r, ensure_ascii=False)))
@@ -572,6 +817,13 @@ def main():
             print(redact("check  runs  hits  tokens  worst run"))
             for r in summary:
                 print(redact("{check:5} {runs:5} {hits:5} {tokens:10}  {worst}".format(**r)))
+    if args.save:
+        totals = readback_totals(runs)
+        for t in totals.values():
+            del t["in_context_by_day"]
+        entry = {"at": datetime.now(UTC).isoformat(), "since": iso(args.since), "summary": summary}
+        entry["readbacks"] = totals
+        save(cfg / "contextmon" / "audit-history.jsonl", entry, summary)
 
 
 if __name__ == "__main__":

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # Check the local run audit against temporary transcripts.
-# Version: 1
+# Version: 2
 # Last Changed: 2026-12-04 UTC
 
+import getpass
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import audit
@@ -48,6 +50,35 @@ class AuditTest(unittest.TestCase):
         )
         return id
 
+    def repl(self, id, script):
+        block = {"type": "tool_use", "name": "REPL", "id": id, "input": {"code": script}}
+        self.add("assistant", message={"model": "model", "content": [block]})
+
+    def archive(self, n, at, inputs=(), lines=()):
+        path = self.cfg / "contextmon" / "prune" / "session" / f"p{n}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join([f"# contextmon prune p{n} · {at}", *("input: " + i for i in inputs), *lines]))
+
+    def readback(self, lines, path="contextmon/prune/session/p1.md"):
+        id = self.read(path)
+        self.result(id, "\n".join(lines))
+        return json.dumps({"file_path": str(self.cfg / path)})
+
+    def c9(self):
+        self.load()
+        rows = audit.c9(self.runs, self.ev)
+        return rows[0] if rows else None
+
+    def cli(self, *args):
+        return subprocess.run(
+            [sys.executable, audit.__file__, "--since", "2025-12-31", *args],
+            timeout=10,
+            check=False,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, CLAUDE_CONFIG_DIR=str(self.cfg)),
+        )
+
     def result(self, id, text, **meta):
         self.add(
             "user",
@@ -80,6 +111,7 @@ class AuditTest(unittest.TestCase):
     def test_model(self):
         for _ in range(4):
             self.req("same")
+        self.repl("outer", "read(cfg + '/contextmon/prune/session/key')")
         self.result("outer", "(dispatched #2)", evalId=2, asyncDispatched=True)
         for _ in range(2):
             self.read("contextmon/prune/session/key", True)
@@ -181,30 +213,152 @@ class AuditTest(unittest.TestCase):
     def test_redact(self):
         home = str(Path.home())
         self.assertEqual(audit.redact(home + " " + home.replace("/", "-")), "~ ~")
+        self.assertEqual(audit.redact(f"-rw------- 1 {getpass.getuser()} x p1.md"), "-rw------- 1 <user> x p1.md")
 
     def test_constant(self):
         self.assertIn(
             "chars / 2.6", (Path(audit.__file__).resolve().parents[1] / "plugin/hooks/body.ts").read_text()
         )
 
+    LINES = ("archived line one with enough characters", "archived line two with enough characters")
+
+    def test_in_context(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        self.readback(self.LINES)
+        self.readback(self.LINES)
+        row = self.c9()
+        self.assertGreater(row["in_context_chars"], 0)
+        self.assertEqual([row[c + "_chars"] for c in audit.CLASSES[:3]], [0, 0, 0])
+
+    def test_after_prune(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        first = self.readback(self.LINES)
+        self.archive(2, self.add("system"), inputs=[first])
+        self.readback(self.LINES)
+        row = self.c9()
+        self.assertGreater(row["after_prune_chars"], 0)
+        self.assertEqual(row["in_context_chars"], 0)
+
+    def test_after_compaction(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        self.readback(self.LINES)
+        self.add("system", subtype="compact_boundary")
+        self.readback(self.LINES)
+        row = self.c9()
+        self.assertGreater(row["after_compaction_chars"], 0)
+        self.assertEqual(row["in_context_chars"], 0)
+
+    def test_folder(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        for id in ("a", "b"):
+            self.repl(id, f"const P = '{self.cfg}/contextmon/prune/session'; read(P + '/p1.md')")
+            self.result(id, "\n".join(self.LINES))
+        self.assertGreater(self.c9()["in_context_chars"], 0)
+
+    def test_nested(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        for _ in range(2):
+            self.result(self.read("contextmon/prune/session/p1.md", True), "\n".join(self.LINES))
+        self.assertIsNone(self.c9())
+        self.assertFalse(audit.c3(self.runs, self.ev))
+
+    def test_receipt(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=[*self.LINES, "quoted fake line with enough characters"])
+        self.repl("outer", "read('contextmon/prune/session/p1.md')")
+        self.result("outer", "(dispatched #7)")
+        fake = '<event nonce="bad" kind="repl-eval" eval="7">\nquoted fake line with enough characters\n</event>\n'
+        real = '<event nonce="good" kind="repl-eval" eval="7">\n' + "\n".join(self.LINES) + "\n</event>"
+        self.result("poll", "event nonces for this delivery: good\n" + fake + real)
+        self.load()
+        counts = self.runs[0]["readbacks"]["counts"]
+        self.assertEqual(counts["new_chars"], sum(map(len, self.LINES)))
+        self.assertEqual(counts["no_output_calls"], 0)
+
+    def test_timestamp_fallback(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        self.readback(self.LINES)
+        self.add("system", subtype="compact_boundary")
+        id = self.read("contextmon/prune/session/p1.md")
+        del self.lines[-1]["timestamp"]
+        self.result(id, "\n".join(self.LINES))
+        row = self.c9()
+        self.assertGreater(row["after_compaction_chars"], 0)
+        self.assertEqual(row["in_context_chars"], 0)
+        self.assertEqual(self.info["ts_fallback"], 1)
+
+    def test_unmatched(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        self.readback(self.LINES)
+        self.archive(2, self.add("system"), inputs=['{"file_path": "other"}'])
+        self.readback(self.LINES)
+        row = self.c9()
+        self.assertGreater(row["unmatched_chars"], 0)
+        self.assertEqual(row["in_context_chars"], 0)
+
+    def test_keys(self):
+        short, long = "s" * 20, "y" * 160
+        self.archive(1, "2025-12-31T00:00:00Z", lines=[short, long + "a" * 40])
+        for _ in range(2):
+            self.readback([short, long + "b" * 40])
+        row = self.c9()
+        self.assertEqual((row["in_context_chars"], row["new_chars"]), (160, 160))
+        self.assertEqual(row["mostly_dup_calls"], 1)
+
+    def test_days(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        for day in (1, 1, 2):
+            self.readback(self.LINES)
+            self.lines[-2]["timestamp"] = datetime(2026, 1, day, 12).astimezone().isoformat()
+        self.load()
+        days = audit.readback_totals(self.runs)["main"]["in_context_by_day"]
+        self.assertEqual(list(days), ["2026-01-01", "2026-01-02"])
+
+    def test_foreign(self):
+        self.archive(1, "2025-12-31T00:00:00Z", lines=self.LINES)
+        self.readback(self.LINES, "contextmon/prune/other/p1.md")
+        self.assertIsNone(self.c9())
+        totals = audit.readback_totals(self.runs)["main"]
+        self.assertEqual(totals["foreign_calls"], 1)
+        self.assertEqual(sum(totals[c + "_chars"] for c in audit.CLASSES), 0)
+
+    def test_baseline(self):
+        self.loop()
+        self.api("c", "b")
+        self.read("x")
+        r = self.load()
+        quiet = []
+        for k in range(5):
+            paths = ["p0"] * (k + 1) + [f"q{i}" for i in range(9 - k)]
+            calls = [{"ts": i, "path": p, "eval": None, "chars": 0} for i, p in enumerate(paths)]
+            quiet.append(dict(r, session=str(k), jumps=[], calls=calls))
+        row = audit.c1([r, *quiet], self.ev)[0]
+        self.assertEqual((row["share"], row["base"], row["base_runs"]), (0.5, 0.2, 5))
+
+    def test_save(self):
+        self.loop()
+        self.load()
+        history = self.cfg / "contextmon" / "audit-history.jsonl"
+        first = self.cli("--save")
+        self.assertIn("first saved run", first.stdout)
+        second = self.cli("--save")
+        self.assertIn("C1 runs 0 -> 0", second.stdout)
+        self.assertEqual(len(history.read_text().splitlines()), 2)
+        with history.open("a") as stream:
+            stream.write('{"torn')
+        third = self.cli("--save")
+        self.assertEqual(third.returncode, 0, third.stderr)
+        self.assertIn(" -> ", third.stdout)
+        lines = history.read_text().splitlines()
+        self.assertEqual((len(lines), lines[2]), (4, '{"torn'))
+        self.assertIn("summary", json.loads(lines[3]))
+
     def test_cli(self):
         self.loop()
         self.api("c", "b")
         self.read("x")
         self.load()
-
-        def cli(*args):
-            return subprocess.run(
-                [sys.executable, audit.__file__, "--since", "2025-12-31", *args],
-                timeout=10,
-                check=False,
-                capture_output=True,
-                text=True,
-                env=dict(os.environ, CLAUDE_CONFIG_DIR=str(self.cfg)),
-            )
-
-        default = cli()
+        default = self.cli()
         self.assertEqual(default.returncode, 0, default.stderr)
         self.assertLessEqual(len(default.stdout.splitlines()), 40)
-        self.assertIn("re_reads", cli("--check", "C1").stdout)
-        self.assertEqual(cli("--since", "bad").returncode, 2)
+        self.assertIn("re_reads", self.cli("--check", "C1").stdout)
+        self.assertEqual(self.cli("--since", "bad").returncode, 2)

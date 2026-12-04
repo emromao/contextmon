@@ -229,7 +229,10 @@ Run `bash tools/test.sh` to rerun `plugin/tests/bench.test.ts` with the suite.
 
 From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
 It reads local transcripts and the events log without changing them, and prints paths with the home folder as `~`.
-Use `--since ISO`, `--session ID`, `--check C1` through `C8`, `--top N`, or `--json`.
+Use `--since ISO`, `--session ID`, `--check C1` through `C9`, `--top N`, `--json`, or `--save`.
+C1 rows carry `share` (re-reads per file read), `base` (the median share of runs of the same agent type with no jump and at least 10 file reads, or of all such runs of that kind when fewer than 5) and `base_runs`.
+C9 counts repeat read-backs of a session's own prune files and classes each repeated line as `after_compaction`, `after_prune`, `unmatched` (an archive was written between, but not for that read) or `in_context`; `--check C9` prints the totals, and the in-context chars per local day; the days before 0.4.17 are the baseline.
+`--save` appends the summary to `<claude config dir>/contextmon/audit-history.jsonl` and first prints each check's change against the last saved run.
 The events log keeps about 1 MiB, so event-based numbers cover a short window.
 
 ## Entry rules
