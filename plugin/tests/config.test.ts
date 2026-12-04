@@ -24,6 +24,8 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
 })
 
 test('experimental settings are off by default', () => {
+  expect(EXPERIMENTAL).toContain('pruneSubagents')
+  for (const level of ['medium', 'high', 'max'] as const) expect(PRUNE_LEVELS[level].pruneSubagents).toBe(false)
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 

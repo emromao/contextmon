@@ -41,7 +41,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
-| `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
+| `pruneSubagents` | bool | false | Experimental. on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneImages` | bool | false | Experimental. on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
 | `pruneAgentOutput` | bool | false | Experimental. on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | Experimental. on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
@@ -196,7 +196,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - With `pruneRestored` on, a file attached to the first prompt after a compaction is cut with the restored files.
 - `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
 - `pruneRepeatParts` found no repeated section in 12 measured sessions.
-- The prune file holds text, not image or document blocks from tool results or thinking blocks from removed steps.
+- The prune file holds text, including `## thinking` sections for unredacted thinking from removed assistant steps. Image and document blocks from tool results are not stored as text.
 - The first assistant message of the conversation can stay in context with its tool calls and their input (see above); only the results are replaced.
 - On a route without the engine's request line, only manual jumps work.
 - The engine counts the pruned size while the stored conversation grows. After release, a full conversation that exceeds the context window can still fail.
@@ -209,7 +209,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
 - A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
-- With `pruneSubagents` on, a subagent request follows the automatic rules above, without the idle jump, and with at most 1 jump inside each turn of the subagent. A later request of that turn logs a `prune-skip` event with reason `sub-limit` once. A subagent of 1 turn that lost its research to each jump gathered it again before it could reply: 1 plan job took 613 requests with the old rule and 32 with no subagent prune. Its runs stay in memory: a new process sends a pruned subagent's full conversation as a cold request, and the rules then apply to it again. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests get no new jump for the rest of the session. Release covers subagent requests too.
+- With `pruneSubagents` on, a subagent can jump at turn end but never on an idle gap. Inside a turn, it first gets a checkpoint request beside its last tool result, once the body has at least 20 assistant messages, 92,000 estimated tokens and 2,000 removable tokens. The next 3 assistant messages have a chance to supply at least 200 characters of plain text. A jump keeps that checkpoint and the warned result; without a checkpoint, the turn stays whole and logs `sub-nocheck` once. At most 1 inside jump runs per turn; a later request logs `sub-limit` once. Its runs stay in memory: a new process sends a pruned subagent's full conversation as a cold request, and the rules then apply to it again. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests get no new jump for the rest of the session. Release covers subagent requests too.
 - Replay measurements do not account for answer quality, subagents, or cache misses caused by pruning after the change request.
 - Most savings are in long sessions: 10% of sessions accounted for 86% to 89% of savings in replay.
 
@@ -298,10 +298,11 @@ For tests and diagnosis only.
 
 | Event | Reason | What to do |
 | --- | --- | --- |
+| `prune-warn` | `sub-check` | The subagent was asked to write a checkpoint before the jump. |
 | `prune` | `manual`, `turn-end`, `idle`, `inside`, `sub-inside` or `sub-turn-end` | Normal: no action. |
 | `prune-cut`, `prune-adopt` | A cut kind and count, or an adopted run count | Normal: no action. |
 | `prune-read`, `prune-rerun`, `prune-cache` | Tool name or cache write count | Normal: no action. |
-| `prune-skip` | `nothing`, `run`, `marks`, `sub-limit` | Normal: no action. |
+| `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
 | `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
@@ -322,9 +323,10 @@ For tests and diagnosis only.
 - A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request. When the engine names causes for its latest miss, the row and the toast carry them. That miss can come from another request.
 - Prune events and reasons (`prune-read` and `prune-rerun` cover identified subagent requests too and carry the subagent ID in `agent`):
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside` or `sub-turn-end`.
+  - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
   - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed.
-  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `shape`, `write`, or `error`.
+  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>`, the tokens it wrote, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.

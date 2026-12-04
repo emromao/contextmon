@@ -6,7 +6,7 @@ export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'prun
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
 const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
 
-export const EXPERIMENTAL = [...CUT_KEYS, 'entryRepeats', 'entrySkills', 'shareStartCache', 'shareStartParts', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
+export const EXPERIMENTAL = ['pruneSubagents', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'shareStartCache', 'shareStartParts', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]

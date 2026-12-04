@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 
-export type EventName = 'arm' | 'ask' | 'yes' | 'other' | 'next' | 'off' | 'esc' | 'timeout' | 'refused' | 'compact' | 'compact-failed' | 'dropped' | 'prune' | 'prune-dry' | 'prune-status' | 'prune-cache' | 'prune-skip' | 'prune-off' | 'prune-read' | 'prune-rerun' | 'prune-release' | 'prune-adopt' | 'prune-cut' | 'entry-cut' | 'shorten' | 'shorten-read' | 'cache-alarm'
+export type EventName = 'arm' | 'ask' | 'yes' | 'other' | 'next' | 'off' | 'esc' | 'timeout' | 'refused' | 'compact' | 'compact-failed' | 'dropped' | 'prune' | 'prune-warn' | 'prune-dry' | 'prune-status' | 'prune-cache' | 'prune-skip' | 'prune-off' | 'prune-read' | 'prune-rerun' | 'prune-release' | 'prune-adopt' | 'prune-cut' | 'entry-cut' | 'shorten' | 'shorten-read' | 'cache-alarm'
 
 // Past 1 MiB, keep the newest half starting at a whole line: sed 1d drops the cut line. $$: 2 sessions that cut at once never share a temp file.
 // shortcut: a line another session appends during the cut can be lost, lock the file when that matters.
