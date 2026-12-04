@@ -24,8 +24,8 @@ export function parseArgs(args: string): 'panel' | 'on' | 'off' | 'help' | 'rele
 }
 
 export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
-  const wait = cfg.workflowWaitPts === 0 ? 'off' : `${cfg.workflowWaitPts} points`
-  return `${cfg.enabled ? 'on' : 'off'}. Threshold ${cfg.thresholdPct}%; dialog timeout ${cfg.answerTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.onTimeout}; remind every ${cfg.remindEveryPts} points; urgency step ${cfg.urgencyStepPts} points; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThresholdTokens} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Cache: shared start ${cfg.shareStartCache ? 'on' : 'off'}; start sections ${cfg.shareStartSections ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}; shorten tool output ${levelOf(cfg, SHORTEN_LEVELS)}.`
+  const wait = cfg.cpcWorkflowPts === 0 ? 'off' : `${cfg.cpcWorkflowPts} points`
+  return `${cfg.cpcEnabled ? 'on' : 'off'}. Threshold ${cfg.cpcThresholdPct}%; dialog timeout ${cfg.cpcTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.cpcOnTimeout}; remind every ${cfg.cpcRemindPts} points; urgency step ${cfg.cpcUrgencyPts} points; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${Math.round(pct)}%; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThreshold} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Cache: shared start ${cfg.shareStartCache ? 'on' : 'off'}; start sections ${cfg.shareStartParts ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}; shorten tool output ${levelOf(cfg, SHORTEN_LEVELS)}.`
 }
 
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'
@@ -71,7 +71,7 @@ export function registerCommand(on: On): void {
     if (typeof action === 'object') return { text: pruneAnswer(await requestPrune($, action.prune), requestsSeen(await $.session.id())) }
     if (action === 'release') return { text: await requestRelease($) }
     try {
-      await writeKey($, 'enabled', action === 'on')
+      await writeKey($, 'cpcEnabled', action === 'on')
       dropSettings()
     } catch (err) {
       return { text: `could not save: ${message(err)}` }

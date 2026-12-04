@@ -18,13 +18,13 @@ test('parseArgs', () => {
   expect(parseArgs('prune release')).toBe('release')
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
-  const text = statusText({ ...DEFAULTS, answerTimeoutMin: 10, onTimeout: 'nothing', urgencyStepPts: 20, pruneEnabled: false, pruneThresholdTokens: 10000, pruneKeepTurns: 1, pruneSubagents: false }, 33.6, '1h')
+  const text = statusText({ ...DEFAULTS, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcUrgencyPts: 20, pruneEnabled: false, pruneThreshold: 10000, pruneKeepTurns: 1, pruneSubagents: false }, 33.6, '1h')
   expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off. Cache: shared start off; start sections off. Levels: pruning custom; compact suggestion custom; shorten tool output off.')).toBe(true)
   expect(statusText({ ...DEFAULTS, shareStartCache: true }, 1, '1h')).toContain(' Cache: shared start on; start sections off. Levels:')
   expect(statusText(DEFAULTS, 1, '1h').endsWith('Levels: pruning medium; compact suggestion high; shorten tool output off.')).toBe(true)
   expect(text.startsWith('on. Threshold 20%')).toBe(true)
   for (const part of ['20%', '34%', '10 min', '1h', 'nothing', '10 points', '20 points', '5 points']) expect(text).toContain(part)
-  expect(statusText({ ...DEFAULTS, enabled: false, workflowWaitPts: 0 }, 1, '5m')).toContain('Workflow wait off')
+  expect(statusText({ ...DEFAULTS, cpcEnabled: false, cpcWorkflowPts: 0 }, 1, '5m')).toContain('Workflow wait off')
 })
 const noRequests = { all: 0, checked: 0, main: 0 }
 const emptyState = { runs: [], fails: 0 }
@@ -59,7 +59,7 @@ test('on_and_off_write_enabled', async ($, on) => {
   await bind($)
   expect(await run($, 'off')).toEqual({ text: 'off.' })
   expect(await run($, 'on')).toEqual({ text: 'on.' })
-  expect(b.writes.map(text => JSON.parse(text))).toEqual([{ enabled: false }, { enabled: true }])
+  expect(b.writes.map(text => JSON.parse(text))).toEqual([{ cpcEnabled: false }, { cpcEnabled: true }])
 })
 test('on_clears_this_sessions_off_state', async ($, on) => {
   const b = engine(on, { marks: new Map([['ca-1', 'off'], ['ca-2', 'off']]) })
@@ -88,11 +88,11 @@ test('unknown_argument_prints_the_help', async ($, on) => {
 test('status_reads_live_context_config_and_cache', async ($, on) => {
   resetFetch()
   dropMemory()
-  const config = { enabled: false }
+  const config = { cpcEnabled: false }
   const b = engine(on, { config, cacheLines: '{"ephemeral_1h_input_tokens":10}' })
   await bind($)
   b.s.pct = 33.6
-  expect(await run($)).toEqual({ text: statusText({ ...DEFAULTS, enabled: false }, 33.6, '1h') + sessionText(noRequests, emptyState) })
+  expect(await run($)).toEqual({ text: statusText({ ...DEFAULTS, cpcEnabled: false }, 33.6, '1h') + sessionText(noRequests, emptyState) })
 })
 
 test('off and a pane change make the next rewrite reread settings', async () => {
@@ -125,7 +125,7 @@ test('off and a pane change make the next rewrite reread settings', async () => 
   await expectReread()
   expect(await command(f.$, { args: 'off' })).toEqual({ text: 'off.' })
   await expectReread()
-  await save(f.$, 'thresholdPct', 30)
+  await save(f.$, 'cpcThresholdPct', 30)
   await expectReread()
 })
 

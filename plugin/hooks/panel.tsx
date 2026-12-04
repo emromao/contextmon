@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { PanelView } from '../types'
+import type { PanelView, SavedSpan } from '../types'
 import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, requestsSeen } from './fetchflow'
@@ -33,29 +33,29 @@ type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel'>
 /** What each setting does, in 1 line beside its control: ABOUT_MAX characters at most, so it fits a narrow pane. */
 export const ABOUT_MAX = 55
 export const ABOUT: Record<SettingKey, string> = {
-  enabled: 'Enable the compact suggestion monitor',
-  thresholdPct: 'Context percent where the reminders start',
-  answerTimeoutMin: 'Minutes the dialog waits for an answer; 0: no limit',
-  onTimeout: 'What an unanswered dialog does',
-  remindEveryPts: 'Context growth, in points, that sends the next reminder',
-  urgencyStepPts: 'Points of growth after which the wording steps up',
-  workflowWaitPts: 'Points below the threshold where a new Workflow waits',
+  cpcEnabled: 'Enable the compact suggestion monitor',
+  cpcThresholdPct: 'Context percent where the reminders start',
+  cpcTimeoutMin: 'Minutes the dialog waits for an answer; 0: no limit',
+  cpcOnTimeout: 'What an unanswered dialog does',
+  cpcRemindPts: 'Context growth, in points, that sends the next reminder',
+  cpcUrgencyPts: 'Points of growth after which the wording steps up',
+  cpcWorkflowPts: 'Points below the threshold where a new Workflow waits',
   pruneEnabled: 'Enable the prune mechanism',
-  pruneThresholdTokens: 'Amount of accumulated tokens that triggers a prune',
+  pruneThreshold: 'Amount of accumulated tokens that triggers a prune',
   pruneKeepTurns: 'Keep the last N finished turns untouched',
   pruneIdle: 'Prune when a turn starts after the cache expired',
   pruneInsideTurn: 'Prune also inside a running turn',
   pruneSubagents: 'Prune also subagent requests',
   pruneImages: 'A prune stores an old image as a file and leaves a note',
-  pruneAgentResults: 'A prune moves an old subagent result to the prune file',
+  pruneAgentOutput: 'A prune moves an old subagent result to the prune file',
   pruneSkills: 'A prune moves an old skill body to the prune file',
   pruneRepeats: 'A prune removes the older copies of a repeated reminder',
-  pruneRestoredFiles: 'After a compaction, a note replaces restored file text',
-  pruneRepeatSections: 'A section repeated in 1 system message is sent once',
+  pruneRestored: 'After a compaction, a note replaces restored file text',
+  pruneRepeatParts: 'A section repeated in 1 system message is sent once',
   entryRepeats: 'Keep 1 out of every 10 output style reminders',
   entrySkills: 'Prune loaded skills after a compaction',
   shareStartCache: 'Cache the instruction files between sessions',
-  shareStartSections: 'Also cache the style, agent and skill lists',
+  shareStartParts: 'Also cache the style, agent and skill lists',
   shortenJson: 'Remove JSON whitespace and keep every value',
   shortenJsonTable: 'A JSON array of like objects becomes a table',
   shortenPaths: 'A long path list keeps a count per folder',
@@ -67,34 +67,34 @@ export const ABOUT: Record<SettingKey, string> = {
   shortenCommands: 'Known commands, such as pytest, get their own filter',
   shortenMinChars: 'Characters an output needs before it is shortened',
   shortenMinLines: 'Lines an output needs before it is shortened',
-  shortenMinGainPercent: 'Percent an output must shrink, or it stays whole',
+  shortenMinGain: 'Percent an output must shrink, or it stays whole',
 }
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
-  { title: 'Compact suggestion', keys: ['enabled', 'thresholdPct', 'answerTimeoutMin', 'onTimeout', 'remindEveryPts', 'urgencyStepPts', 'workflowWaitPts'] },
-  { title: 'Prune', keys: ['pruneEnabled', 'pruneThresholdTokens', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'] },
+  { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdPct', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] },
+  { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
-  { title: 'Cache', keys: ['shareStartCache', 'shareStartSections'] },
-  { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGainPercent'] },
+  { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },
+  { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
-  thresholdPct: [20, 30, 40],
-  answerTimeoutMin: [0, 5, 10, 20],
-  remindEveryPts: [5, 10, 20],
-  urgencyStepPts: [10, 20, 30],
-  workflowWaitPts: [0, 5, 10],
-  pruneThresholdTokens: [5000, 10000, 20000],
+  cpcThresholdPct: [20, 30, 40],
+  cpcTimeoutMin: [0, 5, 10, 20],
+  cpcRemindPts: [5, 10, 20],
+  cpcUrgencyPts: [10, 20, 30],
+  cpcWorkflowPts: [0, 5, 10],
+  pruneThreshold: [5000, 10000, 20000],
   pruneKeepTurns: [0, 1, 2],
   shortenMinChars: [2000, 4000, 6000, 10000, 20000],
   shortenMinLines: [40, 80, 120, 200, 500],
-  shortenMinGainPercent: [0, 10, 20, 30, 50],
+  shortenMinGain: [0, 10, 20, 30, 50],
 }
 // A whole-number key whose 0 turns its feature off shows a word for 0.
-const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { workflowWaitPts: 'disabled' }
+const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { cpcWorkflowPts: 'disabled' }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
-  onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
+  cpcOnTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
 }
 
 /** The buttons of a whole-number key: its presets and the current value, ascending. */
@@ -107,10 +107,33 @@ export function typedValue(key: keyof typeof RANGES, text: string): number | und
   return /^\s*\d+\s*$/.test(text) ? checked(key, Number(text)) : undefined
 }
 
+const SHORTEN_KIND = {
+  shortenJson: 'json-min', shortenJsonTable: 'json-table', shortenPaths: 'paths', shortenLogs: 'log', shortenDiffs: 'diff',
+  shortenGrep: 'grep', shortenOutline: 'structured-outline', shortenGeneric: 'generic', shortenCommands: 'cmd:',
+} as const
+
+export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
+  const kinds = Object.entries(week?.shorten ?? {})
+  const base = week ? week.total.sent + week.total.removed : 0
+  const share = (on: boolean, tokens: number) => {
+    if (!week?.days || !on) return '—'
+    const pct = base ? 100 * tokens / base : 0
+    return pct > 0 && pct < 0.5 ? '<1%' : Math.round(pct) + '%'
+  }
+  const shares: Partial<Record<keyof Config, string>> = {}
+  for (const key of SHORTEN_SWITCHES) {
+    const tokens = key === 'shortenCommands'
+      ? kinds.reduce((sum, [kind, t]) => sum + (kind.startsWith(SHORTEN_KIND[key]) ? t.tokens : 0), 0)
+      : week?.shorten?.[SHORTEN_KIND[key]]?.tokens ?? 0
+    shares[key] = share(cfg[key] === true, tokens)
+  }
+  shares.shortenLevel = share(SHORTEN_SWITCHES.some(key => cfg[key] === true), kinds.reduce((sum, [, t]) => sum + t.tokens, 0))
+  return shares
+}
+
 // Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
 let inField = false
-
-const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-2' })
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-3' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
@@ -135,7 +158,7 @@ export async function save($: EngineInterface, key: keyof Config, value: unknown
     await writeKey($, key, value)
     dropSettings()
     // The same as /contextmon on: turning suggestions on clears this session's "Not this session" choice.
-    if (key === 'enabled' && value === true) await clearOff($)
+    if (key === 'cpcEnabled' && value === true) await clearOff($)
   } catch (err) {
     $.ui.toast(`contextmon: could not save ${key}: ${message(err)}`)
   }
@@ -153,7 +176,7 @@ export async function saveLevel($: EngineInterface, which: keyof typeof levelGro
   try {
     await writeKeys($, which === 'shorten' ? { ...table[level], shortenLevel: level } : table[level])
     dropSettings()
-    if (which === 'compact' && table[level].enabled) await clearOff($)
+    if (which === 'compact' && table[level].cpcEnabled) await clearOff($)
   } catch (err) {
     $.ui.toast(`contextmon: could not save the ${name} level: ${message(err)}`)
   }
@@ -205,6 +228,7 @@ export function registerPanel(on: On): void {
       fire(refresh($))
       return <Text dimColor>Loading.</Text>
     }
+    const shares = shortenShares(v.cfg, v.saved?.find(span => span.span === 7))
     const cell = (text: string, bg: string) => <Text color="white" backgroundColor={bg}>{text}</Text>
     // A control draws its own brackets around a plain Button: the engine's "[ label ]" leaves the cell beside each bracket unpainted.
     const framed = (button: ReturnType<typeof cell>) => <Box flexDirection="row"><Text>[</Text>{button}<Text>]</Text></Box>
@@ -240,7 +264,7 @@ export function registerPanel(on: On): void {
     const optionRows = (key: keyof Config) => {
       if (v.open !== key) return []
       const current = String(v.cfg[key])
-      const toValue = (picked: string): unknown => key === 'onTimeout' ? picked : Number(picked)
+      const toValue = (picked: string): unknown => key === 'cpcOnTimeout' ? picked : Number(picked)
       const rows = choicesOf(key).map(o => (
         <Box flexDirection="row" gap={1} marginLeft={NAME_WIDTH + 3}>
           <Button key={`pick-${key}:${o.value}`} label={`${o.value === current ? '●' : ' '} ${o.label}`}
@@ -275,6 +299,7 @@ export function registerPanel(on: On): void {
               {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
             </Button>,
           )))}
+          {which === 'shorten' ? <Text>{shares.shortenLevel}</Text> : null}
         </Box>
       )
     }
@@ -328,6 +353,7 @@ export function registerPanel(on: On): void {
                   <Box flexShrink={0}><Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text></Box>
                   <Box flexShrink={0}><Text>{key.padEnd(NAME_WIDTH)}</Text></Box>
                   <Box width={CONTROL_WIDTH} flexShrink={0}>{control(key)}</Box>
+                  {shares[key] !== undefined ? <Text>{shares[key]}</Text> : null}
                   <Text dimColor>{ABOUT[key]}</Text>
                 </Box>
                 {optionRows(key)}

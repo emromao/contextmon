@@ -1,7 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
-import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
+import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, shortenShares, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
 
@@ -9,27 +9,37 @@ const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isI
 
 const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
 
+test('seven-day shorten shares use all input and group command kinds', () => {
+  const total = { sent: 800, removed: 200, agent: 0, rerun: 0, rewrite: 0 }
+  const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
+  const week = { span: 7, days: 1, total, main: total, sub: total, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }
+  expect(shortenShares(cfg, week)).toMatchObject({ shortenCommands: '12%', shortenPaths: '0%', shortenGrep: '—', shortenJson: '<1%', shortenLevel: '13%' })
+  expect(shortenShares(cfg, { ...week, days: 0 }).shortenLevel).toBe('—')
+  expect(shortenShares(DEFAULTS, week).shortenLevel).toBe('—')
+})
+
 test('each description fits 1 line of a narrow pane', () => {
   for (const [key, about] of Object.entries(ABOUT)) expect([key, about.length <= ABOUT_MAX]).toEqual([key, true])
 })
 
-test('numberOptions: 0 of workflowWaitPts reads disabled', () => {
-  expect(numberOptions('workflowWaitPts', 5).map(o => o.label)).toEqual(['disabled', '5', '10'])
-  expect(numberOptions('answerTimeoutMin', 5)[0]).toEqual({ value: '0', label: '0' })
+test('numberOptions: 0 of cpcWorkflowPts reads disabled', () => {
+  expect(numberOptions('cpcWorkflowPts', 5).map(o => o.label)).toEqual(['disabled', '5', '10'])
+  expect(numberOptions('cpcTimeoutMin', 5)[0]).toEqual({ value: '0', label: '0' })
 })
 
 test('numberOptions: the presets and the current value, ascending', () => {
-  expect(numberOptions('thresholdPct', 20).map(o => o.value)).toEqual(['20', '30', '40'])
-  expect(numberOptions('thresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
-  expect(numberOptions('pruneThresholdTokens', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
+  expect(numberOptions('cpcThresholdPct', 20).map(o => o.value)).toEqual(['20', '30', '40'])
+  expect(numberOptions('cpcThresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
+  expect(numberOptions('pruneThreshold', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
 test('every setting has a control in the pane', () => {
   expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'shortenLevel').sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
-  expect(typedValue('thresholdPct', ' 35 ')).toBe(35)
-  expect(typedValue('answerTimeoutMin', '0')).toBe(0)
-  for (const bad of ['abc', '-5', '1e9', '20.5', '0', '', '999']) expect(typedValue('thresholdPct', bad)).toBeUndefined()
+  expect(typedValue('cpcThresholdPct', ' 35 ')).toBe(35)
+  expect(typedValue('cpcTimeoutMin', '0')).toBe(0)
+  for (const bad of ['abc', '-5', '1e9', '20.5', '0', '', '999']) expect(typedValue('cpcThresholdPct', bad)).toBeUndefined()
 })
 test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) => {
   const b = engine(on, { config: { showAdvanced: true } })
@@ -40,23 +50,23 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true })
   expect(await ui.find({ key: 'reset-pruneSkills' })).toBeUndefined()
-  expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
-  await ui.press({ key: 'set-thresholdPct' })
+  expect(await ui.find({ key: 'pick-cpcThresholdPct:30' })).toBeUndefined()
+  await ui.press({ key: 'set-cpcThresholdPct' })
   await settle()
-  expect((await ui.find({ key: 'pick-thresholdPct:20' }))?.props.label).toBe('● 20')
-  await ui.press({ key: 'pick-thresholdPct:30' })
+  expect((await ui.find({ key: 'pick-cpcThresholdPct:20' }))?.props.label).toBe('● 20')
+  await ui.press({ key: 'pick-cpcThresholdPct:30' })
   await settle()
-  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true, thresholdPct: 30 })
-  expect(await ui.find({ key: 'pick-thresholdPct:30' })).toBeUndefined()
-  await ui.press({ key: 'set-thresholdPct' })
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true, cpcThresholdPct: 30 })
+  expect(await ui.find({ key: 'pick-cpcThresholdPct:30' })).toBeUndefined()
+  await ui.press({ key: 'set-cpcThresholdPct' })
   await settle()
-  expect((await ui.find({ key: 'pick-thresholdPct:30' }))?.props.label).toBe('● 30')
-  expect((await ui.find({ key: 'pick-thresholdPct:20' }))?.props.label).toBe('  20')
-  await ui.input({ key: 'thresholdPct-other', text: '500' })
+  expect((await ui.find({ key: 'pick-cpcThresholdPct:30' }))?.props.label).toBe('● 30')
+  expect((await ui.find({ key: 'pick-cpcThresholdPct:20' }))?.props.label).toBe('  20')
+  await ui.input({ key: 'cpcThresholdPct-other', text: '500' })
   await settle()
   expect(b.writes.length).toBe(2)
   expect(b.toasts.length).toBe(1)
-  expect(b.toasts[0]!.startsWith('contextmon: thresholdPct stays 30: "500"')).toBe(true)
+  expect(b.toasts[0]!.startsWith('contextmon: cpcThresholdPct stays 30: "500"')).toBe(true)
 })
 
 test('pane paints the whole toggle and pick, and describes each setting', async ($, on) => {
@@ -70,13 +80,13 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect(await sides('pruneEnabled')).toEqual(['#1f7a1f', '#000000', '#000000'])
   expect(await sides('pruneImages')).toEqual(['#000000', '#000000', '#b3261e'])
   // A pick is as wide as a toggle; a value that does not fit widens it.
-  expect((await ui.find({ key: 'set-workflowWaitPts' }))?.props.label).toBe(' 5      ▾ ')
-  expect((await ui.find({ key: 'set-onTimeout' }))?.props.label).toBe(' compact ▾ ')
+  expect((await ui.find({ key: 'set-cpcWorkflowPts' }))?.props.label).toBe(' 5      ▾ ')
+  expect((await ui.find({ key: 'set-cpcOnTimeout' }))?.props.label).toBe(' compact ▾ ')
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
   expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const name of ['shortenMinGainPercent', 'enabled'.padEnd(21), 'Pruning'.padEnd(23), 'Show advanced'.padEnd(23)]) expect(texts).toContain(name)
+  for (const name of ['shortenJsonTable', 'cpcEnabled'.padEnd(16), 'Pruning'.padEnd(18), 'Show advanced'.padEnd(18)]) expect(texts).toContain(name)
 })
 
 test('pane shows and saves the three levels', async ($, on) => {
@@ -102,16 +112,16 @@ test('pane shows and saves the three levels', async ($, on) => {
   await settle()
   expect(await text(inactive)).toBeUndefined()
   expect(b.writes).toHaveLength(1)
-  expect(JSON.parse(b.writes[0]!)).toMatchObject({ pruneRepeats: true, pruneRepeatSections: true, pruneThresholdTokens: 2500, future: 1 })
+  expect(JSON.parse(b.writes[0]!)).toMatchObject({ pruneRepeats: true, pruneRepeatParts: true, pruneThreshold: 2500, future: 1 })
   await ui.press({ key: 'level-compact:off' })
   await settle()
-  expect(JSON.parse(b.writes[1]!).enabled).toBe(false)
+  expect(JSON.parse(b.writes[1]!).cpcEnabled).toBe(false)
   expect(await ui.find({ key: 'pruneImages' })).toBeUndefined()
   await ui.press({ key: 'showAdvanced' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(true)
   expect(await text('Shorten tool output (full text kept in a file)')).toBeDefined()
-  for (const key of [...SHORTEN_SWITCHES, 'set-shortenMinChars', 'set-shortenMinLines', 'set-shortenMinGainPercent']) expect(await ui.find({ key })).toBeDefined()
+  for (const key of [...SHORTEN_SWITCHES, 'set-shortenMinChars', 'set-shortenMinLines', 'set-shortenMinGain']) expect(await ui.find({ key })).toBeDefined()
   await ui.press({ key: 'level-shorten:high' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toMatchObject({ ...SHORTEN_LEVELS.high, shortenLevel: 'high', future: 1 })

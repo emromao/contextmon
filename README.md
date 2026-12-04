@@ -24,33 +24,33 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 ## Settings
 
-From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, pruneKeepTurns 0 and pruneThresholdTokens 5000; a config file that sets a key keeps its value.
+From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, pruneKeepTurns 0 and pruneThreshold 5000; a config file that sets a key keeps its value.
 
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
 | `enabled` | bool | true | off: no reminder, no dialog, no gate |
-| `thresholdPct` | int | 20 | 1-100: context percent where reminders start |
-| `answerTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
-| `onTimeout` | string | `compact` | `nothing` or `compact` |
-| `remindEveryPts` | int | 10 | 5-50: growth that sends the next reminder |
-| `urgencyStepPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
-| `workflowWaitPts` | int | 5 | 0 to 10; 0: a new Workflow never waits |
+| `cpcThresholdPct` | int | 20 | 1-100: context percent where reminders start |
+| `cpcTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
+| `cpcOnTimeout` | string | `compact` | `nothing` or `compact` |
+| `cpcRemindPts` | int | 10 | 5-50: growth that sends the next reminder |
+| `cpcUrgencyPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
+| `cpcWorkflowPts` | int | 5 | 0 to 10; 0: a new Workflow never waits |
 | `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |
-| `pruneThresholdTokens` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
+| `pruneThreshold` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 | `pruneSubagents` | bool | true | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
-| `pruneAgentResults` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
+| `pruneAgentOutput` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
 | `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
-| `pruneRestoredFiles` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
-| `pruneRepeatSections` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
+| `pruneRestored` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
+| `pruneRepeatParts` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
 | `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
 | `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
 | `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
-| `shareStartSections` | bool | false | on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; needs `shareStartCache` |
+| `shareStartParts` | bool | false | on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; needs `shareStartCache` |
 | `shortenJson` | bool | false | Remove JSON whitespace; keep every value |
 | `shortenJsonTable` | bool | false | Show an array of similar JSON objects as a table |
 | `shortenPaths` | bool | false | Count paths per folder |
@@ -62,7 +62,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `shortenCommands` | bool | false | Use command-specific filters |
 | `shortenMinChars` | int | 6000 | 2000–100000: consider results longer than this many characters or over the line limit |
 | `shortenMinLines` | int | 120 | 40–2000: consider results longer than this many lines or over the character limit |
-| `shortenMinGainPercent` | int | 10 | 0–90: minimum percent reduction including the note |
+| `shortenMinGain` | int | 10 | 0–90: minimum percent reduction including the note |
 | `shortenLevel` | string | `off` | base preset for shorten settings not set explicitly |
 | `showAdvanced` | bool | false | the state of the settings pane: on shows the settings below the levels; no level sets it |
 
@@ -108,7 +108,7 @@ Unlike pruning, shortening changes what enters the transcript, including subagen
 
 Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole except for recognizable logs when log shortening is on. Failed calls pass whole except for command filters that preserve failure details. The generic cut keeps the first 30 and last 50 lines and up to 40 error or warning lines from the middle.
 
-When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
+When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. The shorten switches show their share of 7-day input (sent plus removed); the level row sums all kinds. A dash means the switch is off or there are no data for the week. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
 
 ## Prune
 
@@ -116,7 +116,7 @@ A prune replaces older runs of tool calls and results with short notes. Prompts 
 
 With `pruneEnabled` on:
 
-- A **turn-end jump** runs when a new turn opens and the estimated tokens of tool messages eligible for pruning reach `pruneThresholdTokens`.
+- A **turn-end jump** runs when a new turn opens and the estimated tokens of tool messages eligible for pruning reach `pruneThreshold`.
 - An **idle jump** runs when a new turn opens after more than the cache lifetime plus 60 seconds, with at least 1,000 estimated tokens eligible for pruning.
 - An **inside-turn jump** keeps the newest 4 tool messages whole in a running turn with at least 6 tool messages, when the eligible messages are at least 2,000 estimated tokens and at least 8 times the size of the part of the turn that stays.
 
@@ -162,8 +162,8 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 
 ### Known limits
 
-- `thresholdPct` is a percent of the model's context window: 20 is 40,000 tokens on a 200,000-token window and 200,000 tokens on a 1,000,000-token window. Raise it for a small window.
-- With `onTimeout` `compact`, a dialog nobody answers compacts the session at the end of the turn, and contextmon then submits 1 continue prompt, also in an unattended session.
+- `cpcThresholdPct` is a percent of the model's context window: 20 is 40,000 tokens on a 200,000-token window and 200,000 tokens on a 1,000,000-token window. Raise it for a small window.
+- With `cpcOnTimeout` `compact`, a dialog nobody answers compacts the session at the end of the turn, and contextmon then submits 1 continue prompt, also in an unattended session.
 - A note sends the model to a prune file under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add a Read allow rule for `<claude config dir>/contextmon/prune/`.
 - The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
 - 2 processes that run the same session ID share 1 state file: the last writer wins.
@@ -172,9 +172,9 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
 - A cut image whose file is deleted cannot come back.
 - An image in the first prompt of a session, or in the first prompt after a compaction, is not cut: the session's start context follows that prompt, and a cut there writes all of it to the cache again.
-- With `pruneRestoredFiles` on, a file attached to the first prompt after a compaction is cut with the restored files.
+- With `pruneRestored` on, a file attached to the first prompt after a compaction is cut with the restored files.
 - `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
-- `pruneRepeatSections` found no repeated section in 12 measured sessions.
+- `pruneRepeatParts` found no repeated section in 12 measured sessions.
 - The prune file holds text, not image or document blocks from tool results or thinking blocks from removed steps.
 - The first assistant message of the conversation can stay in context with its tool calls and their input (see above); only the results are replaced.
 - On a route without the engine's request line, only manual jumps work.
@@ -201,7 +201,7 @@ The entry rules change a row the engine adds before it is stored, so the row sta
 ## Cache rules
 
 - `shareStartCache` moves 1 cache mark and no text. Measured at the first request of a new session with a new prompt: 22,450 tokens read and 16,010 written, against 13,387 and 25,074 with the mark in its old place. Limit, not measured: the system block before the instruction block loses its mark, so a new session with other instruction files can read less than before.
-- `shareStartSections` moves text and no mark: 4 sections of the first system message go to the end of the system array. Measured on 3 sessions of 1 account with a new prompt each: the 2 starts that hit read 32,123 tokens and wrote 7,521 and 3,485, against 10,941 and 28,692 at the start that missed; the last start had no MCP server connected. The MCP instructions stay, because they differ between starts. The first request after a compaction stays as it is. Limits: the sections lose their place inside the conversation, and how well the model then follows the output style is checked on short test sessions only; a cut that removes the skill list from that message ends the move of the sections, and the next request then writes again every token after the system blocks that stayed.
+- `shareStartParts` moves text and no mark: 4 sections of the first system message go to the end of the system array. Measured on 3 sessions of 1 account with a new prompt each: the 2 starts that hit read 32,123 tokens and wrote 7,521 and 3,485, against 10,941 and 28,692 at the start that missed; the last start had no MCP server connected. The MCP instructions stay, because they differ between starts. The first request after a compaction stays as it is. Limits: the sections lose their place inside the conversation, and how well the model then follows the output style is checked on short test sessions only; a cut that removes the skill list from that message ends the move of the sections, and the next request then writes again every token after the system blocks that stayed.
 
 ## Data and privacy
 
@@ -211,7 +211,7 @@ Everything contextmon stores stays on the machine; contextmon sends nothing itse
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
 
-- `<claude config dir>/contextmon/config.json`: settings. A missing or invalid value uses its default; changes take effect without a reload.
+- `<claude config dir>/contextmon/config.json`: settings. Old setting names still work; the next settings write replaces them, keeping the new value if both names exist. A missing or invalid value uses its default; changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
@@ -230,7 +230,7 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `thresholdPct`, `answerTimeoutMin`, `onTimeout`, `remindEveryPts`, `urgencyStepPts`, `workflowWaitPts`, `pruneEnabled`, `pruneThresholdTokens`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentResults`, `pruneSkills`, `pruneRepeats`, `pruneRestoredFiles`, `pruneRepeatSections`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartSections`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGainPercent`, `showAdvanced`.
+- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartParts`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.

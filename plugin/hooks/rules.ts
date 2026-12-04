@@ -29,13 +29,13 @@ export function isArmed(state: unknown): state is { armed: number } {
   return typeof armed === 'number' && Number.isFinite(armed)
 }
 
-export function lineDue(state: AskState, thresholdPct: number, pct: number, remindEveryPts: number): boolean {
-  return thresholdPct > 0 && pct > thresholdPct && (state === 'idle' || (isArmed(state) && pct >= state.armed + remindEveryPts))
+export function lineDue(state: AskState, cpcThresholdPct: number, pct: number, cpcRemindPts: number): boolean {
+  return cpcThresholdPct > 0 && pct > cpcThresholdPct && (state === 'idle' || (isArmed(state) && pct >= state.armed + cpcRemindPts))
 }
 
 /** At or under the threshold, an armed state turns idle; off stays off. */
-export function rearm(state: AskState, thresholdPct: number, pct: number): AskState {
-  return isArmed(state) && pct <= thresholdPct ? 'idle' : state
+export function rearm(state: AskState, cpcThresholdPct: number, pct: number): AskState {
+  return isArmed(state) && pct <= cpcThresholdPct ? 'idle' : state
 }
 
 const SHAPE_TAIL = 'call AskUserQuestion: header "Compact", question "<boundary, few words>. Compact now?", options exactly "Yes, compact" (description: the compact instructions, what to keep for the next step and what to drop), "Next boundary", "Not this session". Never in a reply that asks the user something.'
@@ -45,21 +45,21 @@ const SHAPE_TAIL = 'call AskUserQuestion: header "Compact", question "<boundary,
 const WHEN =
   "when the user's whole task is done and this session has a next step (a later task of a plan, a step the user named), in place of your final reply, or right before you start a Workflow; never between the steps of a task, and never when the work is complete with no next step: then give your final reply with no Compact dialog"
 
-export function reminderLine(pct: number, thresholdPct: number, urgencyStepPts: number): string {
+export function reminderLine(pct: number, cpcThresholdPct: number, cpcUrgencyPts: number): string {
   const p = Math.round(pct)
-  const r = Math.round(thresholdPct)
+  const r = Math.round(cpcThresholdPct)
   const d = p - r
-  if (d <= urgencyStepPts) return `contextmon: context at ${p}%, past your compact threshold of ${r}%. Open the Compact dialog ${WHEN}. To open it, ${SHAPE_TAIL}`
-  if (d <= 2 * urgencyStepPts) return `contextmon: context at ${p}%, ${d} points past your compact threshold of ${r}%. Open the Compact dialog ${WHEN}: an approval or an open window is no reason to skip it there. To open it, ${SHAPE_TAIL}`
+  if (d <= cpcUrgencyPts) return `contextmon: context at ${p}%, past your compact threshold of ${r}%. Open the Compact dialog ${WHEN}. To open it, ${SHAPE_TAIL}`
+  if (d <= 2 * cpcUrgencyPts) return `contextmon: context at ${p}%, ${d} points past your compact threshold of ${r}%. Open the Compact dialog ${WHEN}: an approval or an open window is no reason to skip it there. To open it, ${SHAPE_TAIL}`
   return `contextmon: context at ${p}%, ${d} points past your compact threshold of ${r}%. Open the Compact dialog at the first point ${WHEN}; wait only for background work to end. To open it, ${SHAPE_TAIL}`
 }
 
-export function gateDue(state: AskState, thresholdPct: number, pct: number, gatedAt: number | undefined, workflowWaitPts: number, remindEveryPts: number): boolean {
-  return thresholdPct > 0 && workflowWaitPts > 0 && state !== 'off' && pct >= thresholdPct - workflowWaitPts && (gatedAt === undefined || pct >= gatedAt + remindEveryPts)
+export function gateDue(state: AskState, cpcThresholdPct: number, pct: number, gatedAt: number | undefined, cpcWorkflowPts: number, cpcRemindPts: number): boolean {
+  return cpcThresholdPct > 0 && cpcWorkflowPts > 0 && state !== 'off' && pct >= cpcThresholdPct - cpcWorkflowPts && (gatedAt === undefined || pct >= gatedAt + cpcRemindPts)
 }
 
-export function gateText(pct: number, thresholdPct: number): string {
-  return `contextmon: context at ${Math.round(pct)}%, near your compact threshold of ${Math.round(thresholdPct)}%. Before this Workflow starts, ${SHAPE_TAIL} Keep the exact Workflow call in the compact instructions. After the answer, make the same Workflow call again.`
+export function gateText(pct: number, cpcThresholdPct: number): string {
+  return `contextmon: context at ${Math.round(pct)}%, near your compact threshold of ${Math.round(cpcThresholdPct)}%. Before this Workflow starts, ${SHAPE_TAIL} Keep the exact Workflow call in the compact instructions. After the answer, make the same Workflow call again.`
 }
 
 function rec(v: unknown): Record<string, unknown> | undefined {

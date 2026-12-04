@@ -91,19 +91,19 @@ fetchTest('shareStartCache on: a main request leaves with the mark on the instru
   expect(sent[0]!.init.headers).toEqual({ a: 'b' })
   expect(sent.length).toBe(1)
 }, on)
-fetchTest('shareStartSections on with shareStartCache: a main request leaves with the sections in the system array', async f => {
+fetchTest('shareStartParts on with shareStartCache: a main request leaves with the sections in the system array', async f => {
   await send(f, [u(RULES), sys(NOTE), u('p1')])
   const body = sentBody(0)
   expect(body.system).toEqual([block('x; cc_turn_origin=human;'), block(SECTIONS + '\n\n' + SKILLS)])
   expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
   expect(body.messages[1]).toEqual({ role: 'system', content: NOTE_LEFT })
   expect(sent.length).toBe(1)
-}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true, shareStartSections: true }) } })
-fetchTest('shareStartSections on without shareStartCache: the request leaves as the same object', async f => {
+}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true, shareStartParts: true }) } })
+fetchTest('shareStartParts on without shareStartCache: the request leaves as the same object', async f => {
   await send(f, [u(RULES), sys(NOTE), u('p1')])
   expect(sent.length).toBe(1)
   expect(sent[0]).toBe(given[0])
-}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartSections: true }) } })
+}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartParts: true }) } })
 fetchTest('shareStartCache off: the request leaves as the same object', async f => {
   await send(f, START)
   expect(sent.length).toBe(1)

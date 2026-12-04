@@ -12,7 +12,7 @@ export type ShortenOptions = {
 
 export function optionsOf(cfg: Config): ShortenOptions {
   return {
-    minGain: cfg.shortenMinGainPercent, skipFailed: true, skipFileViews: true, keepErrors: true, lineClip: 400,
+    minGain: cfg.shortenMinGain, skipFailed: true, skipFileViews: true, keepErrors: true, lineClip: 400,
     jsonMinify: cfg.shortenJson, jsonTable: cfg.shortenJsonTable, outline: cfg.shortenOutline,
     structured: cfg.shortenJson || cfg.shortenJsonTable || cfg.shortenOutline,
     paths: cfg.shortenPaths, logs: cfg.shortenLogs, diffs: cfg.shortenDiffs, grep: cfg.shortenGrep, generic: cfg.shortenGeneric,

@@ -150,7 +150,7 @@ test('refuses_off', async ($, on) => {
 
 test('refuses_disabled', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]), config: { enabled: false }, pct: 90 })
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]), config: { cpcEnabled: false }, pct: 90 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
   expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
@@ -285,11 +285,11 @@ test('esc_passes_through', async ($, on) => {
 
 test('afk_is_timeout', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { config: { onTimeout: 'nothing' } })
+  const b = engine(on, { config: { cpcOnTimeout: 'nothing' } })
   await start($, clock)
   const call = $.tool.call(compactCall())
   await clock.settle()
-  // The engine closed the dialog for an away user: never a yes, the onTimeout setting (nothing) decides.
+  // The engine closed the dialog for an away user: never a yes, the cpcOnTimeout setting (nothing) decides.
   b.open[0]!.answer('Yes, compact', { afkTimeoutMs: 60_000 })
   expect((await call).context).toEqual(['contextmon: no answer in time, no compact. Go on with the next step.'])
   await $.turn.complete(turnEnd())

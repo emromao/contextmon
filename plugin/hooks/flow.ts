@@ -72,7 +72,7 @@ let taken: { typed: boolean } | undefined
 
 /** The threshold's percent, 0 when the suggestion is disabled. */
 function thresholdOf(cfg: Config): number {
-  return cfg.enabled ? cfg.thresholdPct : 0
+  return cfg.cpcEnabled ? cfg.cpcThresholdPct : 0
 }
 
 function asState(v: unknown): AskState {
@@ -97,11 +97,11 @@ async function armLine($: EngineInterface): Promise<string | undefined> {
     await $.state.set({ ...STATE, id }, next, { ifVersion: held.version })
     return undefined
   }
-  if (!lineDue(state, threshold, ctx.pct, cfg.remindEveryPts)) return undefined
+  if (!lineDue(state, threshold, ctx.pct, cfg.cpcRemindPts)) return undefined
   // The one write that arms sends the line: a reload or a racing prompt never sends it twice.
   if (!(await $.state.set({ ...STATE, id }, { armed: Math.round(ctx.pct) }, { ifVersion: held.version })).isSet) return undefined
   void logEvent($, 'arm', ctx.tokens)
-  return reminderLine(ctx.pct, threshold, cfg.urgencyStepPts)
+  return reminderLine(ctx.pct, threshold, cfg.cpcUrgencyPts)
 }
 
 /** Waits on the open dialog until its deadline: `late` past it. Fails open: no deadline on a clock or file error. */
@@ -110,7 +110,7 @@ async function untilDeadline($: EngineInterface, id: string, cfg: Config, dialog
   let ms: number
   try {
     const [openedAtMs, ttl] = await Promise.all([$.clock.now(), sessionTtl($, id)])
-    const due = deadlineMs({ openedAtMs, lastRequestMs: lastRequestMs(), timeoutMin: cfg.answerTimeoutMin, ttlMs: TTL_MS[ttl], leadMs: LEAD_MS[ttl] })
+    const due = deadlineMs({ openedAtMs, lastRequestMs: lastRequestMs(), timeoutMin: cfg.cpcTimeoutMin, ttlMs: TTL_MS[ttl], leadMs: LEAD_MS[ttl] })
     // The transcript read took time: the timer counts from now, so the deadline stays where it is.
     ms = Math.max(0, due - (await $.clock.now()))
   } catch (err) {
@@ -150,7 +150,7 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   // After `next` resolved, contextmon's text rides on the result: a deny then reads as a withheld result.
   const say = (text: string): ToolCallResult => (r === 'late' ? { deny: text } : ({ ...r, context: [...(r.context ?? []), text] } as ToolCallResult))
   if (o.kind === 'timeout') {
-    if (cfg.onTimeout !== 'compact') return say(TIMEOUT_TEXT)
+    if (cfg.cpcOnTimeout !== 'compact') return say(TIMEOUT_TEXT)
     await setPending($, id, { instructions: yesInstructions(e), tokens: ctx.tokens, atMs: await $.clock.now() })
     return say(END_TURN_TEXT)
   }
@@ -172,7 +172,7 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
   const threshold = thresholdOf(cfg)
   const state = asState(held.value)
   const gatedAt = typeof gated.value === 'number' ? gated.value : undefined
-  if (!gateDue(state, threshold, ctx.pct, gatedAt, cfg.workflowWaitPts, cfg.remindEveryPts)) return undefined
+  if (!gateDue(state, threshold, ctx.pct, gatedAt, cfg.cpcWorkflowPts, cfg.cpcRemindPts)) return undefined
   // Under the threshold the state is idle, and the dialog refuses an idle state: the gate arms it.
   if (state === 'idle') await $.state.set({ ...STATE, id }, { armed: Math.round(ctx.pct) }, { ifVersion: held.version })
   await $.state.set({ ...GATE, id }, Math.round(ctx.pct))
