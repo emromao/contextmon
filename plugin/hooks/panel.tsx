@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView, SavedSpan } from '../types'
-import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
+import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestsSeen } from './fetchflow'
 import { readSaved, savedTable } from './saved'
@@ -46,29 +46,31 @@ export const ABOUT: Record<SettingKey, string> = {
   pruneIdle: 'Prune when a turn starts after the cache expired',
   pruneInsideTurn: 'Prune also inside a running turn',
   pruneSubagents: 'Prune also subagent requests',
-  pruneImages: 'A prune stores an old image as a file and leaves a note',
-  pruneAgentOutput: 'A prune moves an old subagent result to the prune file',
-  pruneSkills: 'A prune moves an old skill body to the prune file',
-  pruneRepeats: 'A prune removes the older copies of a repeated reminder',
-  pruneRestored: 'After a compaction, a note replaces restored file text',
-  pruneRepeatParts: 'A section repeated in 1 system message is sent once',
-  entryRepeats: 'Keep 1 out of every 10 output style reminders',
+  pruneImages: 'Store old images in files and leave notes',
+  pruneAgentOutput: 'File old subagent results when pruning',
+  pruneSkills: 'File old skill bodies when pruning',
+  pruneRepeats: 'Remove older copies of repeated reminders',
+  pruneRestored: 'Replace restored file text with a note',
+  pruneRepeatParts: 'Send repeated system sections only once',
+  entryRepeats: 'Keep 1 in 10 output style reminders',
   entrySkills: 'Prune loaded skills after a compaction',
-  shareStartCache: 'Cache the instruction files between sessions',
-  shareStartParts: 'Also cache the style, agent and skill lists',
-  shortenJson: 'Remove JSON whitespace and keep every value',
-  shortenJsonTable: 'A JSON array of like objects becomes a table',
+  shareStartCache: 'Cache instructions across sessions',
+  shareStartParts: 'Also cache style, agent and skill lists',
+  shortenJson: 'Minify JSON without losing values',
+  shortenJsonTable: 'Show similar JSON objects as a table',
   shortenPaths: 'A long path list keeps a count per folder',
-  shortenLogs: 'A long log keeps its errors and folds repeated lines',
-  shortenDiffs: 'A long diff keeps the changed lines and some context',
-  shortenGrep: 'Long search results keep the first hits per file',
-  shortenOutline: 'Outline JSON, YAML and other data; Read stays whole',
+  shortenLogs: 'Keep errors and fold repeated log lines',
+  shortenDiffs: 'Keep changed lines and nearby context',
+  shortenGrep: 'Keep the first search hits per file',
+  shortenOutline: 'Outline data; Read stays whole',
   shortenGeneric: 'Other long output keeps its head and tail',
-  shortenCommands: 'Known commands, such as pytest, get their own filter',
+  shortenCommands: 'Use filters specific to known commands',
   shortenMinChars: 'Characters an output needs before it is shortened',
   shortenMinLines: 'Lines an output needs before it is shortened',
   shortenMinGain: 'Percent an output must shrink, or it stays whole',
 }
+
+for (const key of EXPERIMENTAL) ABOUT[key] += ' Experimental.'
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
   { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdPct', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] },
