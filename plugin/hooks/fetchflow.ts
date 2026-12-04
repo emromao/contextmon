@@ -188,7 +188,7 @@ function stopSub($: EngineInterface, id: string, reason: string): void {
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
 async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, chars: number, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; sub: true } | 'off' | undefined> {
   if (agent !== undefined) {
-    const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {})
+    const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {}, agent)
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
     if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
