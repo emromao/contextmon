@@ -25,7 +25,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 ## Settings
 
-The prune is on by default (`pruneEnabled`), with `pruneSubagents` off, pruneKeepTurns 0 and pruneThreshold 5000; a config file that sets a key keeps its value.
+From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; from 0.4.20 pruneSubagents is off by default and off in every level. A config file that sets a key keeps its value.
 
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |

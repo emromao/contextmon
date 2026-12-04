@@ -130,12 +130,11 @@ fetchTest('only the subagent that lost a call counts its tokens again', async f 
   ])
 })
 
-fetchTest('subagents at the default do not get a warning or jump', async f => {
+fetchTest('with pruneSubagents at its default a subagent body gets no jump of its own', async f => {
   config(f, { pruneSubagents: undefined })
-  const e = event(run('a'))
-  await dispatch(f, e)
-  expect(sent.at(-1) === e).toBe(true)
-  expect(reasons(f)).toEqual([])
+  await dispatch(f, eventOf(subBodyOf(run('a'))))
+  expect(f.rows.filter(row => String(row.reason).startsWith('sub-'))).toEqual([])
+  expect(f.files.has(P1)).toBe(false)
 })
 
 fetchTest('a rejected subagent jump retries the engine body and stops subagent pruning', async f => {

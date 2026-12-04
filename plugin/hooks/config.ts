@@ -43,7 +43,7 @@ const pruneOff = {
   shareStartCache: false, shareStartParts: false,
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
-const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true, pruneSubagents: false }
+const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
 const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRestored: true, entryRepeats: true, entrySkills: true, shareStartCache: true, shareStartParts: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
