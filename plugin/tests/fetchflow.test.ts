@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
-import { FETCH_TEXT, requestPrune, resetFetch } from '../hooks/fetchflow'
+import { FETCH_TEXT, requestDry, requestPrune, resetFetch } from '../hooks/fetchflow'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
 import { fake, settle } from './fake'
 import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
@@ -33,6 +33,25 @@ fetchTest('with_no_run_and_no_flag_the_body_is_not_parsed', async f => {
   expect(sent[0]).toBe(given[0])              // the same object, so byte for byte
   expect(Object.fromEntries(f.files)).toEqual(pruneOff)
 }, { files: pruneOff })
+fetchTest('dry_reports_once_without_pruning_when_automatic_pruning_is_off', async f => {
+  const input = [...AFTER_ANSWER, ...T2, u('p3')]
+  expect(await requestDry(f.$)).toBe(FETCH_TEXT.dry)
+  await send(f, input)
+  await send(f, input)
+  await settle()
+  expect(f.events).toEqual(['prune-dry'])
+  expect(f.rows[0]).toMatchObject({ reason: '2 runs' })
+  expect(f.rows[0]!.tokens as number).toBeGreaterThan(0)
+  expect(sent[0]).toBe(given[0])
+  expect(f.files.has(P1)).toBe(false)
+  expect(f.files.has(STATE)).toBe(false)
+  expect((await loadState(f.$)).flag).toBeUndefined()
+}, { files: pruneOff })
+fetchTest('dry_refuses_a_pending_manual_prune', async f => {
+  await requestPrune(f.$, { keep: 0 })
+  expect(await requestDry(f.$)).toBe('a prune is already requested; the dry run waits for none.')
+  expect((await loadState(f.$)).flag).toEqual({ keep: 0 })
+})
 fetchTest('the_flag_makes_one_jump_at_a_turn_start', async f => {
   expect(await requestPrune(f.$, { keep: 0 })).toBe(FETCH_TEXT.flagged({ keep: 0 }))
   await send(f, [...AFTER_ANSWER, ...T2, u('p3')])
