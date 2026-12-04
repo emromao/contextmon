@@ -11,7 +11,7 @@ export type ShortenTally = { count: number; before: number; after: number; token
 export type SavedFile = Saved & { sub?: Saved; shorten?: Record<string, ShortenTally> }
 // main and sub sum only the files with the split; split counts their days.
 export type SavedSpan = { span: number; days: number; total: Saved; split: number; main: Saved; sub: Saved; shorten: Record<string, ShortenTally> }
-export type PanelView = { cfg: Record<string, boolean | number | string>; seen: number; open?: string; saved?: SavedSpan[] }
+export type PanelView = { cfg: Record<string, boolean | number | string>; seen: number; time: { count: number; p95Ms: number }; open?: string; saved?: SavedSpan[] }
 export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; restored?: string; calls?: Record<string, number> }
 
 declare module 'claude-code' {
