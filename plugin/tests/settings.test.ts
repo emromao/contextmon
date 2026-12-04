@@ -7,7 +7,7 @@ import { compactCall, engine, start, turnEnd, typed, workflow, WORKFLOW_OK } fro
 
 test('disabled_sends_no_reminder_and_refuses_the_dialog', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { config: { enabled: false }, pct: 30 })
+  const b = engine(on, { config: { cpcEnabled: false }, pct: 30 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
   expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
@@ -22,18 +22,18 @@ test('bad_config_file_reads_as_defaults', async ($, on) => {
 
 test('config_change_applies_at_the_next_prompt', async ($, on) => {
   const clock = mock.clock(on)
-  const config: Partial<Config> = { thresholdPct: 50 }
+  const config: Partial<Config> = { cpcThresholdPct: 50 }
   const b = engine(on, { config, pct: 30 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
-  config.thresholdPct = 20
+  config.cpcThresholdPct = 20
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(1)
 })
 
 test('remind_every_5_repeats_at_plus_5', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { config: { remindEveryPts: 5 }, pct: 30 })
+  const b = engine(on, { config: { cpcRemindPts: 5 }, pct: 30 })
   await start($, clock)
   expect(b.reminders()).toBe(1)
   b.s.pct = 34
@@ -45,18 +45,18 @@ test('remind_every_5_repeats_at_plus_5', async ($, on) => {
 })
 
 test('workflow_wait_0_lets_the_workflow_start', async ($, on) => {
-  engine(on, { config: { workflowWaitPts: 0 }, pct: 30 })
+  engine(on, { config: { cpcWorkflowPts: 0 }, pct: 30 })
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
 })
 
 test('workflow_wait_10_gates_10_points_under', async ($, on) => {
-  const config: Partial<Config> = { workflowWaitPts: 10 }
+  const config: Partial<Config> = { cpcWorkflowPts: 10 }
   engine(on, { config, pct: 11 })
   expect(await $.tool.call(workflow())).toEqual({ deny: gateText(11, 20) })
 })
 
 test('workflow_wait_5_lets_a_workflow_9_points_under_start', async ($, on) => {
-  engine(on, { config: { workflowWaitPts: 5 }, pct: 11 })
+  engine(on, { config: { cpcWorkflowPts: 5 }, pct: 11 })
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
 })
 

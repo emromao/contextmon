@@ -80,16 +80,16 @@ test('deadlineMs: the earlier of the timeout minutes and the cache lifetime less
   expect(deadlineMs({ ...p, lastRequestMs: undefined, timeoutMin: 0 })).toBe(280_000)
 })
 
-test('lineDue: the repeat follows remindEveryPts', () => {
+test('lineDue: the repeat follows cpcRemindPts', () => {
   expect(lineDue({ armed: 23 }, 20, 27, 5)).toBe(false)
   expect(lineDue({ armed: 23 }, 20, 28, 5)).toBe(true)
 })
-test('reminderLine: the wording steps up at 1x and 2x urgencyStepPts', () => {
+test('reminderLine: the wording steps up at 1x and 2x cpcUrgencyPts', () => {
   expect(reminderLine(35, 20, 20)).not.toContain('no reason to skip')
   expect(reminderLine(35, 20, 10)).toContain('no reason to skip')
   expect(reminderLine(45, 20, 10)).toContain('wait only for background work')
 })
-test('gateDue: the margin is workflowWaitPts, 0 never gates', () => {
+test('gateDue: the margin is cpcWorkflowPts, 0 never gates', () => {
   expect(gateDue('idle', 20, 15, undefined, 5, 10)).toBe(true)
   expect(gateDue('idle', 20, 14, undefined, 5, 10)).toBe(false)
   expect(gateDue('idle', 20, 10, undefined, 10, 10)).toBe(true)

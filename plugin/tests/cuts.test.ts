@@ -14,7 +14,7 @@ const agent = '<task-notification><summary>done</summary><result>' + 'r'.repeat(
 const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGk=' } }
 const restored = '<system-reminder>\nResult of calling the Read tool:\nfile contents'
 const section = '## heading\n' + 't'.repeat(200) + '\n'
-const examples = [ ['image', 'pruneImages', image], ['agent', 'pruneAgentResults', agent], ['skill', 'pruneSkills', skill], ['repeat', 'pruneRepeats', reminder], ['file', 'pruneRestoredFiles', restored] ] as const
+const examples = [ ['image', 'pruneImages', image], ['agent', 'pruneAgentOutput', agent], ['skill', 'pruneSkills', skill], ['repeat', 'pruneRepeats', reminder], ['file', 'pruneRestored', restored] ] as const
 for (const [kind, key, value] of examples) {
   const block = typeof value === 'string' ? { type: 'text', text: value } : value
   test(kind + ': numbered candidates, marks and later copies', () => {
@@ -96,8 +96,8 @@ test('sections: exact duplicates only, within a system message', () => {
   expect(dedupeSections([{ role: 'system', content: [block, marked] }])[0]?.content).toEqual([block, { ...marked, text: '' }])
   expect(dedupeSections([sys(section + section), u(section + section)])).toEqual([sys(section), u(section + section)])
 })
-fetchTest('pruneRepeatSections: a system message changes without a jump', async f => {
-  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRepeatSections: true }))
+fetchTest('pruneRepeatParts: a system message changes without a jump', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRepeatParts: true }))
   await send(f, [sys(section + section), u('open')])
   expect(out().messages[0]).toEqual(sys(section))
   f.files.set(config, JSON.stringify({ pruneEnabled: true }))
@@ -158,7 +158,7 @@ test('a summary that quotes the result tag keeps the text after it', () => {
 fetchTest('a prune after a compaction does not cut restored files a second time', async f => {
   const file = (text: string) => ({ role: 'user', content: [{ type: 'text', text }, { type: 'text', text: 'prompt' }] })
   const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, file(restored), call('a'), res('a'), a('done'), u('open')]
-  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRestoredFiles: true }))
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRestored: true }))
   await send(f, messages)
   await requestPrune(f.$, { keep: 0 })
   await send(f, messages)

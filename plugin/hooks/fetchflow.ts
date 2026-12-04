@@ -78,7 +78,7 @@ function firstWaiting(messages: readonly BodyMessage[], isNote: (m: BodyMessage)
 }
 
 function jumpRules(config: Config): JumpRules {
-  return { thresholdTokens: config.pruneThresholdTokens, keepTurns: config.pruneKeepTurns, idle: config.pruneIdle, insideTurn: config.pruneInsideTurn }
+  return { thresholdTokens: config.pruneThreshold, keepTurns: config.pruneKeepTurns, idle: config.pruneIdle, insideTurn: config.pruneInsideTurn }
 }
 
 function queue<T>(work: () => Promise<T>): Promise<T> {
@@ -149,7 +149,7 @@ async function saveJump($: EngineInterface, state: PruneState, messages: BodyMes
     const plan = planJump(messages, runs, { ...next, images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
     const archive = { file, fileText: plan.fileText, image }
-    const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentResults || config.pruneRepeats)
+    const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentOutput || config.pruneRepeats)
       ? await planCuts(done.messages, config, state.cuts ?? [], { start: cutStart, end: done.messages.indexOf(cutEnd) }, archive) : undefined
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
     await $.fs.write(file, archive.fileText)
@@ -249,7 +249,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     }
     mark = setMark(messages, markAt, stamp)
   }
-  const sections = config.pruneRepeatSections ? dedupeSections(messages) : messages
+  const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
   const rewritten = sections !== messages || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
   return rewritten === undefined ? undefined : { body: rewritten, pruned: stored.notes.size > 0 || jump > 0, sub: true }
@@ -448,7 +448,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       const summary = opener?.type === 'text' && typeof opener.text === 'string' && opener.text.startsWith('This session is being continued from a previous conversation') ? opener.text : undefined
       // Each compaction writes a new summary, so the first request that shows an unseen summary is the first after it.
       const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
-      if (config.pruneRestoredFiles && seen !== undefined && state.restored !== seen) {
+      if (config.pruneRestored && seen !== undefined && state.restored !== seen) {
         // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
         const added = await planCuts(messages, config, cuts, { start: 0, end: messages.length })
         cuts = [...cuts, ...added.cuts]
@@ -460,7 +460,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         agentTokens = estimateChars(agentCutChars(messages, enabled))
         messages = applyCuts(messages, enabled)
       }
-      if (config.pruneRepeatSections) messages = dedupeSections(messages)
+      if (config.pruneRepeatParts) messages = dedupeSections(messages)
     }
     const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
     logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
@@ -500,7 +500,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   // A failed config read must not fail a model request.
   const share = await (async () => {
     const config = settings?.config ?? await readSettings($, await $.clock.now())
-    return config.shareStartCache ? { sections: config.shareStartSections } : undefined
+    return config.shareStartCache ? { sections: config.shareStartParts } : undefined
   })().catch(() => undefined)
   const send = async (outgoing?: string): Promise<R> => {
     const moved = share ? moveStartMark(outgoing ?? text, share.sections) : undefined
@@ -648,7 +648,7 @@ export async function requestRelease($: EngineInterface): Promise<string> {
     const id = await sessionId($)
     if (!state.runs.length && !state.cuts?.length && tagged(names, id) === false && !(sub?.session === id && sub.runs.length)) {
       const config = await readConfig($)
-      if (!config.pruneEnabled || !config.pruneRepeatSections) return FETCH_TEXT.nothing
+      if (!config.pruneEnabled || !config.pruneRepeatParts) return FETCH_TEXT.nothing
     }
     const ok = await releaseNow($)
     return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)

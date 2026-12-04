@@ -1,20 +1,20 @@
 // contextmon's settings: one JSON file under the Claude config dir, read on every use.
 import type { EngineInterface } from 'claude-code'
 
-export const CUT_KEYS = ['pruneImages', 'pruneAgentResults', 'pruneSkills', 'pruneRepeats', 'pruneRestoredFiles', 'pruneRepeatSections'] as const
+export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored', 'pruneRepeatParts'] as const
 
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
-const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGainPercent'] as const
+const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
 
 export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[number], boolean> & {
-  enabled: boolean; thresholdPct: number; answerTimeoutMin: number; onTimeout: 'nothing' | 'compact'; remindEveryPts: number; urgencyStepPts: number; workflowWaitPts: number
-  pruneEnabled: boolean; pruneThresholdTokens: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
+  cpcEnabled: boolean; cpcThresholdPct: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindPts: number; cpcUrgencyPts: number; cpcWorkflowPts: number
+  pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean
   entryRepeats: boolean; entrySkills: boolean
-  shareStartCache: boolean; shareStartSections: boolean
-  shortenMinChars: number; shortenMinLines: number; shortenMinGainPercent: number
+  shareStartCache: boolean; shareStartParts: boolean
+  shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
   // The base level: fills the shorten keys the file lacks.
   shortenLevel: Level
   // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
@@ -22,13 +22,13 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
 }
 
 export const DEFAULTS: Config = {
-  pruneImages: false, pruneAgentResults: false, pruneSkills: false, pruneRepeats: false, pruneRestoredFiles: false, pruneRepeatSections: false,
-  enabled: true, thresholdPct: 20, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 18, workflowWaitPts: 5,
-  pruneEnabled: true, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true,
+  pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
+  cpcEnabled: true, cpcThresholdPct: 20, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5,
+  pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true,
   entryRepeats: false, entrySkills: false,
-  shareStartCache: false, shareStartSections: false,
+  shareStartCache: false, shareStartParts: false,
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
-  shortenMinChars: 6000, shortenMinLines: 120, shortenMinGainPercent: 10, shortenLevel: 'off',
+  shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, shortenLevel: 'off',
   showAdvanced: false,
 }
 
@@ -36,30 +36,30 @@ export type LevelTable = Record<Level, Partial<Config>>
 
 const pruneOff = {
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneSubagents: false,
-  pruneImages: false, pruneAgentResults: false, pruneSkills: false, pruneRepeats: false,
-  pruneRestoredFiles: false, pruneRepeatSections: false, entryRepeats: false, entrySkills: false,
-  shareStartCache: false, shareStartSections: false,
+  pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
+  pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
+  shareStartCache: false, shareStartParts: false,
 }
-const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThresholdTokens: 20000, pruneKeepTurns: 2, pruneIdle: true }
-const pruneMedium = { ...pruneLow, pruneThresholdTokens: 5000, pruneKeepTurns: 0, pruneInsideTurn: true, pruneSubagents: true }
-const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentResults: true, pruneSkills: true, pruneRestoredFiles: true, entryRepeats: true, entrySkills: true, shareStartCache: true, shareStartSections: true }
+const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
+const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true, pruneSubagents: true }
+const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRestored: true, entryRepeats: true, entrySkills: true, shareStartCache: true, shareStartParts: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
-  max: { ...pruneHigh, pruneThresholdTokens: 2500, pruneRepeats: true, pruneRepeatSections: true },
+  max: { ...pruneHigh, pruneThreshold: 2500, pruneRepeats: true, pruneRepeatParts: true },
 }
 export const COMPACT_LEVELS: LevelTable = {
-  off: { enabled: false, onTimeout: 'nothing', workflowWaitPts: 0 },
-  low: { enabled: true, thresholdPct: 30, answerTimeoutMin: 10, onTimeout: 'nothing', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 3 },
-  medium: { enabled: true, thresholdPct: 25, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 20, workflowWaitPts: 3 },
-  high: { enabled: true, thresholdPct: 20, answerTimeoutMin: 5, onTimeout: 'compact', remindEveryPts: 10, urgencyStepPts: 18, workflowWaitPts: 5 },
-  max: { enabled: true, thresholdPct: 15, answerTimeoutMin: 2, onTimeout: 'compact', remindEveryPts: 5, urgencyStepPts: 10, workflowWaitPts: 10 },
+  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowPts: 0 },
+  low: { cpcEnabled: true, cpcThresholdPct: 30, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3 },
+  medium: { cpcEnabled: true, cpcThresholdPct: 25, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3 },
+  high: { cpcEnabled: true, cpcThresholdPct: 20, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5 },
+  max: { cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 10, cpcWorkflowPts: 10 },
 }
 
 const shortenOff = {
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false,
   shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
 }
-const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenPaths: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGainPercent: 10 }
+const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenPaths: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 }
 const shortenMedium = { ...shortenLow, shortenLogs: true, shortenDiffs: true, shortenGrep: true, shortenOutline: true }
 const shortenHigh = { ...shortenMedium, shortenGeneric: true, shortenCommands: true }
 export const SHORTEN_LEVELS: LevelTable = {
@@ -72,7 +72,7 @@ export function levelOf(cfg: Config, table: LevelTable): Level | 'custom' {
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { thresholdPct: [1, 100], answerTimeoutMin: [0, 50], remindEveryPts: [5, 50], urgencyStepPts: [5, 50], workflowWaitPts: [0, 10], pruneThresholdTokens: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGainPercent: [0, 90] } as const
+export const RANGES = { cpcThresholdPct: [1, 100], cpcTimeoutMin: [0, 50], cpcRemindPts: [5, 50], cpcUrgencyPts: [5, 50], cpcWorkflowPts: [0, 10], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -81,7 +81,7 @@ export const RUN = { cwd: '/', timeoutMs: 5000 }
 export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K] | undefined {
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
-    if (key === 'onTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
+    if (key === 'cpcOnTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
     if (key === 'shortenLevel') return LEVELS.find(level => level === raw)
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]
@@ -91,12 +91,35 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   return value as Config[K] | undefined
 }
 
-/** The text's JSON object; undefined for no text, bad JSON or a non-object. */
+export const RENAMED = {
+  enabled: 'cpcEnabled',
+  thresholdPct: 'cpcThresholdPct',
+  answerTimeoutMin: 'cpcTimeoutMin',
+  onTimeout: 'cpcOnTimeout',
+  remindEveryPts: 'cpcRemindPts',
+  urgencyStepPts: 'cpcUrgencyPts',
+  workflowWaitPts: 'cpcWorkflowPts',
+  pruneAgentResults: 'pruneAgentOutput',
+  pruneThresholdTokens: 'pruneThreshold',
+  pruneRepeatSections: 'pruneRepeatParts',
+  pruneRestoredFiles: 'pruneRestored',
+  shareStartSections: 'shareStartParts',
+  shortenMinGainPercent: 'shortenMinGain',
+} as const satisfies Record<string, keyof Config>
+
+/** The text's JSON object with legacy names migrated; undefined for no text, bad JSON or a non-object. */
 function objectOf(text: string | undefined): Record<string, unknown> | undefined {
   if (text === undefined) return undefined
   try {
     const value: unknown = JSON.parse(text)
-    return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+    const raw = value as Record<string, unknown>
+    for (const [old, key] of Object.entries(RENAMED)) {
+      if (!Object.hasOwn(raw, old)) continue
+      if (!Object.hasOwn(raw, key)) raw[key] = raw[old]
+      delete raw[old]
+    }
+    return raw
   } catch {
     return undefined
   }

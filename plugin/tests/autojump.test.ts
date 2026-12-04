@@ -10,7 +10,7 @@ import { settle, type Fake } from './fake'
 import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, subBodyOf, sys, u } from './fetchhelp'
 
 const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
-const on = { pruneEnabled: true, pruneThresholdTokens: 1000, pruneKeepTurns: 0 }
+const on = { pruneEnabled: true, pruneThreshold: 1000, pruneKeepTurns: 0 }
 const config = (f: Fake, keys = {}) => f.files.set(CONFIG, JSON.stringify({ ...on, ...keys }))
 const tool = (id: string, command = id) => ({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] })
 const big = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(3200) }] })
@@ -67,7 +67,7 @@ fetchTest('J1 jumps at a turn end', async f => {
 })
 
 fetchTest('under the threshold nothing changes but the mark', async f => {
-  config(f, { pruneThresholdTokens: 500000 })
+  config(f, { pruneThreshold: 500000 })
   const text = bodyOf(fresh)
   await send(f, text)
   const want = JSON.parse(text)
@@ -90,7 +90,7 @@ for (const [gap, mark, jumps] of [
   [360_001, { type: 'ephemeral' }, true],
 ] as const) {
   fetchTest('J2 uses the mark lifetime at gap ' + gap, async f => {
-    config(f, { pruneThresholdTokens: 500000 })
+    config(f, { pruneThreshold: 500000 })
     await send(f, bodyOf([u('start')], mark))
     f.clock.ms += gap
     await send(f, bodyOf(fresh, mark))
@@ -147,7 +147,7 @@ fetchTest('an automatic jump keeps a waiting flag', async f => {
 fetchTest('a raised threshold in the file stops the next jump at once', async f => {
   config(f)
   await send(f, bodyOf([u('start')]))
-  config(f, { pruneThresholdTokens: 500000 })
+  config(f, { pruneThreshold: 500000 })
   f.clock.ms += 1
   await send(f)
   expect(f.files.has(P1)).toBe(false)
@@ -201,7 +201,7 @@ fetchTest('off in the file stops the next jump at once', async f => {
 })
 
 fetchTest('dropSettings reads the file again', async f => {
-  config(f, { pruneThresholdTokens: 500000 })
+  config(f, { pruneThreshold: 500000 })
   const reads = settingsReads(f)
   await send(f)
   f.clock.ms += 1000
@@ -235,7 +235,7 @@ fetchTest("requestsSeen counts the session's requests", async f => {
   const zero = { all: 0, checked: 0, main: 0 }
   const counts = () => flow.requestsSeen(f.s.id)
   expect(counts()).toEqual(zero)
-  config(f, { pruneThresholdTokens: 500000 })
+  config(f, { pruneThreshold: 500000 })
   await send(f)
   await send(f, subBodyOf(fresh))
   expect(counts()).toEqual({ all: 2, checked: 2, main: 1 })
@@ -274,7 +274,7 @@ for (const [turns, engineMarks, ahead, end] of [
 }
 
 fetchTest('the mark stands off a system message, except before the first call of the session', async f => {
-  config(f, { pruneThresholdTokens: 500000 })
+  config(f, { pruneThreshold: 500000 })
   const marked = () => (out().messages as BodyMessage[]).flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
   const run = [sys(), tool('t1'), big('t1'), a('done'), u('next')]
   await send(f, bodyOf([u('p'), ...run]))
