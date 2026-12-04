@@ -225,6 +225,13 @@ These synthetic sessions measure only the medium prune planner, not cache use or
 
 Run `bash tools/test.sh` to rerun `plugin/tests/bench.test.ts` with the suite.
 
+### Audit
+
+From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
+It reads local transcripts and the events log without changing them, and prints paths with the home folder as `~`.
+Use `--since ISO`, `--session ID`, `--check C1` through `C8`, `--top N`, or `--json`.
+The events log keeps about 1 MiB, so event-based numbers cover a short window.
+
 ## Entry rules
 
 The entry rules change a row the engine adds before it is stored, so the row stays changed in later requests. They apply to subagent rows too and log an `entry-cut` event per change.
