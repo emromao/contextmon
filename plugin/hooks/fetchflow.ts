@@ -143,8 +143,8 @@ async function fail($: EngineInterface, state: PruneState, kind: 'shape' | 'writ
   }
 }
 
-function sumCopies(runs: readonly StoredRun[], present?: ReadonlySet<string>): number {
-  return runs.reduce((sum, { first, copies: c }) => sum + ((!present || present.has(first)) && typeof c === 'number' && Number.isFinite(c) && c > 0 ? c : 0), 0)
+function sumCopies(runs: readonly StoredRun[]): number {
+  return runs.reduce((sum, { copies: c }) => sum + (typeof c === 'number' && Number.isFinite(c) && c > 0 ? c : 0), 0)
 }
 
 async function saveJump($: EngineInterface, state: PruneState, original: readonly BodyMessage[], messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, cutEnd?: BodyMessage) {
@@ -222,7 +222,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   }
   const earlier = [...state.runs, ...pool.runs]
   const stored = replaceStored(body.messages, earlier)
-  let copies = sumCopies(earlier, new Set(stored.notes.values()))
+  let copies = sumCopies(stored.replaced)
   let messages = stored.messages
   let warnedAt = -1
   const warnAt = (i: number) => {
@@ -418,7 +418,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         }
       }
       const stored = replaceStored(body.messages, state.runs)
-      let copies = sumCopies(state.runs, new Set(stored.notes.values()))
+      let copies = sumCopies(stored.replaced)
       if (stored.missed > 0 && skipped !== id) {
         skipped = id
         void logEvent($, 'prune-skip', 0, 'run')
