@@ -260,6 +260,12 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     limitLogged.add(limitBy[0]!)
     void logEvent($, 'prune-skip', 0, 'sub-limit', agent)
   }
+  const noCheck = () => {
+    const id = resultId(messages[warnedAt]!)!
+    if (pool.noCheck.has(id)) return
+    pool.noCheck.add(id)
+    void logEvent($, 'prune-skip', 0, 'sub-nocheck', agent)
+  }
   let picked: AutoPick | 'nomark' | 'stopped' | 'limit' | 'check'
   if (!canMark) picked = 'nomark'
   else if (state.stopped !== undefined) picked = 'stopped'
@@ -275,11 +281,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     const silent = warned && !checkpoint
     if (silent && !(config.pruneSubSilent && replies.length >= CHECK_WAIT)) {
       picked = 'check'
-      const id = resultId(messages[warnedAt]!)!
-      if (replies.length >= CHECK_WAIT && !pool.noCheck.has(id)) {
-        pool.noCheck.add(id)
-        void logEvent($, 'prune-skip', 0, 'sub-nocheck', agent)
-      }
+      if (replies.length >= CHECK_WAIT) noCheck()
     } else {
       // Keep the warned call/result pair too when the checkpoint arrives after another call.
       const runs = insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, warned ? warnedAt : Infinity)
@@ -309,7 +311,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
         void logEvent($, 'prune-warn', 0, 'sub-check', agent)
       }
       picked = 'check'
-    } else if (picked.reason === 'silent' && !fresh.pruneSubSilent) picked = 'check'
+    } else if (picked.reason === 'silent' && !fresh.pruneSubSilent) {
+      picked = 'check'
+      noCheck()
+    }
   }
   let jump = 0
   let aheadAt: number | undefined

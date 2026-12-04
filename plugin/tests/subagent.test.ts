@@ -161,6 +161,7 @@ fetchTest('turning pruneSubSilent off after the warning leaves the turn whole', 
   config(f)
   messages.push(call('wait3', 'short'), res('wait3'))
   await send(f, messages)
+  expect(reasons(f)).toEqual([warn, ['prune-skip', 'sub-nocheck']])
   await send(f, [...messages, tool('next'), res('next')])
   expect(reasons(f)).toEqual([warn, ['prune-skip', 'sub-nocheck']])
   expect(f.files.has(P1)).toBe(false)
