@@ -47,7 +47,7 @@ function keptStart(messages: readonly BodyMessage[], last: Span, latest = Infini
 }
 
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
-export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
+export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' | 'silent' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
 
 export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean): AutoPick {
   const last = turns.at(-1)
