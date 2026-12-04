@@ -30,40 +30,41 @@ const VALUE_WIDTH = 6
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
 type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel'>
 
-/** What each setting does, in 1 line beside its control. */
-const ABOUT: Record<SettingKey, string> = {
-  enabled: 'The compact reminders, the dialog and the Workflow gate',
+/** What each setting does, in 1 line beside its control: ABOUT_MAX characters at most, so it fits a narrow pane. */
+export const ABOUT_MAX = 55
+export const ABOUT: Record<SettingKey, string> = {
+  enabled: 'Enable the compact suggestion monitor',
   thresholdPct: 'Context percent where the reminders start',
   answerTimeoutMin: 'Minutes the dialog waits for an answer; 0: no limit',
   onTimeout: 'What an unanswered dialog does',
   remindEveryPts: 'Context growth, in points, that sends the next reminder',
   urgencyStepPts: 'Points of growth after which the wording steps up',
-  workflowWaitPts: 'Points below the threshold where a new Workflow waits; 0: never',
-  pruneEnabled: 'The prune runs',
-  pruneThresholdTokens: 'Tokens of waiting tool messages that start a turn-end jump',
-  pruneKeepTurns: 'Newest finished turns that a jump leaves whole',
-  pruneIdle: 'The idle jump runs',
-  pruneInsideTurn: 'The jump inside a running turn runs',
-  pruneSubagents: 'The prune also runs on subagent requests',
-  pruneImages: 'A jump stores an old image as a file and leaves a note',
-  pruneAgentResults: 'A jump moves an old subagent result to the prune file',
-  pruneSkills: 'A jump moves an old skill body to the prune file',
-  pruneRepeats: 'A jump removes the older copies of a repeated reminder',
-  pruneRestoredFiles: 'After a compaction, a note replaces the restored file text',
-  pruneRepeatSections: 'A section that repeats in 1 system message is sent once',
-  entryRepeats: '1 of 10 output style reminders enters the context',
-  entrySkills: 'After a compaction, the skills block keeps names and paths only',
-  shareStartCache: 'A new session reads the instruction files from the cache',
-  shareStartSections: 'Also the style, agent and skill lists; needs shareStartCache',
-  shortenJson: 'Remove JSON whitespace and keep every value; the full text goes to a file',
-  shortenJsonTable: 'A JSON array of like objects becomes a table; the full text goes to a file',
-  shortenPaths: 'A long path list keeps a count per folder; the full text goes to a file',
-  shortenLogs: 'A long log keeps its errors and folds repeated lines; the full text goes to a file',
-  shortenDiffs: 'A long diff keeps the changed lines and some context; the full text goes to a file',
-  shortenGrep: 'Long search results keep the first hits per file; the full text goes to a file',
-  shortenOutline: 'Outline data such as JSON or YAML (Read results stay whole); the full text goes to a file',
-  shortenGeneric: 'Other long output keeps its head and tail; the full text goes to a file',
-  shortenCommands: 'Long command output is shortened too; the full text goes to a file',
+  workflowWaitPts: 'Points below the threshold where a new Workflow waits',
+  pruneEnabled: 'Enable the prune mechanism',
+  pruneThresholdTokens: 'Amount of accumulated tokens that triggers a prune',
+  pruneKeepTurns: 'Keep the last N finished turns untouched',
+  pruneIdle: 'Prune when a turn starts after the cache expired',
+  pruneInsideTurn: 'Prune also inside a running turn',
+  pruneSubagents: 'Prune also subagent requests',
+  pruneImages: 'A prune stores an old image as a file and leaves a note',
+  pruneAgentResults: 'A prune moves an old subagent result to the prune file',
+  pruneSkills: 'A prune moves an old skill body to the prune file',
+  pruneRepeats: 'A prune removes the older copies of a repeated reminder',
+  pruneRestoredFiles: 'After a compaction, a note replaces restored file text',
+  pruneRepeatSections: 'A section repeated in 1 system message is sent once',
+  entryRepeats: 'Keep 1 out of every 10 output style reminders',
+  entrySkills: 'Prune loaded skills after a compaction',
+  shareStartCache: 'Cache the instruction files between sessions',
+  shareStartSections: 'Also cache the style, agent and skill lists',
+  shortenJson: 'Remove JSON whitespace and keep every value',
+  shortenJsonTable: 'A JSON array of like objects becomes a table',
+  shortenPaths: 'A long path list keeps a count per folder',
+  shortenLogs: 'A long log keeps its errors and folds repeated lines',
+  shortenDiffs: 'A long diff keeps the changed lines and some context',
+  shortenGrep: 'Long search results keep the first hits per file',
+  shortenOutline: 'Outline JSON, YAML and other data; Read stays whole',
+  shortenGeneric: 'Other long output keeps its head and tail',
+  shortenCommands: 'Known commands, such as pytest, get their own filter',
   shortenMinChars: 'Characters an output needs before it is shortened',
   shortenMinLines: 'Lines an output needs before it is shortened',
   shortenMinGainPercent: 'Percent an output must shrink, or it stays whole',
@@ -75,7 +76,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartSections'] },
-  { title: 'Shorten tool output', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGainPercent'] },
+  { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGainPercent'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
@@ -90,13 +91,15 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   shortenMinLines: [40, 80, 120, 200, 500],
   shortenMinGainPercent: [0, 10, 20, 30, 50],
 }
+// A whole-number key whose 0 turns its feature off shows a word for 0.
+const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { workflowWaitPts: 'disabled' }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
   onTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
 }
 
 /** The buttons of a whole-number key: its presets and the current value, ascending. */
 export function numberOptions(key: keyof typeof RANGES, current: number): { value: string; label: string }[] {
-  return [...new Set([...PRESETS[key], current])].sort((a, b) => a - b).map(n => ({ value: String(n), label: String(n) }))
+  return [...new Set([...PRESETS[key], current])].sort((a, b) => a - b).map(n => ({ value: String(n), label: n === 0 ? ZERO_LABEL[key] ?? '0' : String(n) }))
 }
 
 /** The value typed for `key`, or undefined when it is no whole number in range. */
@@ -218,7 +221,7 @@ export function registerPanel(on: On): void {
       return listed.some(c => c.value === String(value)) ? listed : [...listed, { value: String(value), label: String(value) }]
     }
     const labelOf = (key: keyof Config, value: unknown): string =>
-      typeof value === 'boolean' ? (value ? 'On' : 'Off') : CHOICES[key]?.find(c => c.value === String(value))?.label ?? String(value)
+      typeof value === 'boolean' ? (value ? 'On' : 'Off') : CHOICES[key]?.find(c => c.value === String(value))?.label ?? (value === 0 ? ZERO_LABEL[key as keyof typeof RANGES] : undefined) ?? String(value)
     const changed = (key: keyof Config) => v.cfg[key] !== DEFAULTS[key]
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
@@ -309,7 +312,7 @@ export function registerPanel(on: On): void {
         {levelRow('prune')}
         {levelRow('compact')}
         {levelRow('shorten')}
-        <Box flexDirection="row" gap={1}>
+        <Box flexDirection="row" gap={1} marginTop={1}>
           <Text>{'Show advanced'.padEnd(NAME_WIDTH + 2)}</Text>
           {control('showAdvanced')}
         </Box>

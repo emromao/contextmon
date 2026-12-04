@@ -1,13 +1,22 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
-import { GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
+import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
 
 const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
 const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+
+test('each description fits 1 line of a narrow pane', () => {
+  for (const [key, about] of Object.entries(ABOUT)) expect([key, about.length <= ABOUT_MAX]).toEqual([key, true])
+})
+
+test('numberOptions: 0 of workflowWaitPts reads disabled', () => {
+  expect(numberOptions('workflowWaitPts', 5).map(o => o.label)).toEqual(['disabled', '5', '10'])
+  expect(numberOptions('answerTimeoutMin', 5)[0]).toEqual({ value: '0', label: '0' })
+})
 
 test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('thresholdPct', 20).map(o => o.value)).toEqual(['20', '30', '40'])
@@ -64,7 +73,7 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect((await ui.find({ key: 'set-workflowWaitPts' }))?.props.label).toBe(' 5      ▾ ')
   expect((await ui.find({ key: 'set-onTimeout' }))?.props.label).toBe(' compact ▾ ')
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
-  expect(await ui.find({ type: 'Text', text: 'The idle jump runs' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   for (const name of ['shortenMinGainPercent', 'enabled'.padEnd(21), 'Pruning'.padEnd(23), 'Show advanced'.padEnd(23)]) expect(texts).toContain(name)
@@ -101,7 +110,7 @@ test('pane shows and saves the three levels', async ($, on) => {
   await ui.press({ key: 'showAdvanced' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(true)
-  expect(await text('Shorten tool output')).toBeDefined()
+  expect(await text('Shorten tool output (full text kept in a file)')).toBeDefined()
   for (const key of [...SHORTEN_SWITCHES, 'set-shortenMinChars', 'set-shortenMinLines', 'set-shortenMinGainPercent']) expect(await ui.find({ key })).toBeDefined()
   await ui.press({ key: 'level-shorten:high' })
   await settle()
