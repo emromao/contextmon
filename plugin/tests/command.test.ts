@@ -32,8 +32,8 @@ const emptyState = { runs: [], fails: 0 }
 test('sessionText reports run and request counts and why prune stopped', () => {
   expect(sessionText(noRequests, emptyState)).toBe(' This session: 0 runs replaced; 0 model requests seen; 0 main-loop bodies of 0 checked.')
   const runs = [{ first: 'a', last: 'b', note: '1' }, { first: 'c', last: 'd', note: '2' }]
-  expect(sessionText({ all: 3, checked: 3, main: 2 }, { runs, fails: 0, off: 'status 400' }))
-    .toBe(' This session: 2 runs replaced; 3 model requests seen; 2 main-loop bodies of 3 checked; prune off: status 400.')
+  expect(sessionText({ all: 3, checked: 3, main: 2 }, { runs, fails: 0, off: 'status 400' }, { count: 3, p95Ms: 7 }))
+    .toBe(' This session: 2 runs replaced; 3 model requests seen; 2 main-loop bodies of 3 checked; prune off: status 400; hook time p95 7 ms.')
   expect(sessionText(noRequests, { ...emptyState, stopped: 'write' })).toContain('; prune off: write.')
   expect(sessionText(noRequests, { ...emptyState, off: 'state' })).toContain('; prune off: state.')
 })
@@ -151,7 +151,7 @@ test('the status answer reads the stored runs and the request counts', async () 
   await rewrite(f.$, body)
   await rewrite(f.$, body)
   const { text } = await command(f.$, { args: '' })
-  expect(text.endsWith(' This session: 1 runs replaced; 2 model requests seen; 2 main-loop bodies of 2 checked.')).toBe(true)
+  expect(text).toMatch(/ This session: 1 runs replaced; 2 model requests seen; 2 main-loop bodies of 2 checked; hook time p95 \d+ ms\.$/)
 })
 
 test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {

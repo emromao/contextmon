@@ -6,7 +6,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { PanelView, SavedSpan } from '../types'
 import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
-import { dropSettings, requestsSeen } from './fetchflow'
+import { dropSettings, hookTime, requestsSeen } from './fetchflow'
 import { readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
@@ -133,13 +133,13 @@ export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<
 
 // Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
 let inField = false
-const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-3' })
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-4' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
 export async function refresh($: EngineInterface, keepOpen = true): Promise<void> {
   const [cfg, saved] = await Promise.all([readConfig($), readSaved($)])
-  const next: PanelView = { cfg, seen: requestsSeen(await $.session.id()).all, ...(saved === undefined ? {} : { saved }) }
+  const next: PanelView = { cfg, seen: requestsSeen(await $.session.id()).all, time: hookTime(), ...(saved === undefined ? {} : { saved }) }
   await update($, view, prev => keepOpen && prev?.open !== undefined ? { ...next, open: prev.open } : next)
 }
 
@@ -368,6 +368,8 @@ export function registerPanel(on: On): void {
           <Box marginTop={1}>
             <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (README, Seat).</Text>
           </Box>
+        ) : v.time.count > 0 ? (
+          <Text>Hook time: p95 {v.time.p95Ms} ms over the last {v.time.count} requests</Text>
         ) : null}
       </Box>
     )

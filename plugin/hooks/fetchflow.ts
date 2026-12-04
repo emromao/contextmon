@@ -35,8 +35,17 @@ let lastMainAt: number | undefined
 let session: string | undefined
 const emptyCounts = () => ({ all: 0, checked: 0, main: 0 })
 let counts = emptyCounts()
+const durationsMs: number[] = []
 // The first finished main turn of the process ran the sweep and the seat check.
 let firstTurnDone = false
+
+export function p95Ms(samples: readonly number[]): number {
+  return [...samples].sort((a, b) => a - b)[Math.ceil(0.95 * samples.length) - 1] ?? 0
+}
+
+export function hookTime(): { count: number; p95Ms: number } {
+  return { count: durationsMs.length, p95Ms: p95Ms(durationsMs) }
+}
 
 export function requestsSeen(sessionId: string): { all: number; checked: number; main: number } {
   return session === sessionId ? { ...counts } : emptyCounts()
@@ -95,6 +104,7 @@ export function resetFetch(): void {
   dropSettings()
   lastMainAt = session = sub = undefined
   counts = emptyCounts()
+  durationsMs.length = 0
   firstTurnDone = false
   resetReads()
 }
@@ -282,206 +292,212 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
-    const id = await $.session.id()
-    if (session !== id) {
-      session = id
-      counts = emptyCounts()
-    }
-    counts.all++
-    const now = await $.clock.now()
-    const copy = settings
-    let config = copy?.config ?? await readSettings($, now)
-    if (copy && !copy.refreshing && now - copy.at > 30_000) {
-      copy.refreshing = true
-      void readSettings($, now)
-    }
-    let state = await loadState($)
-    const names = await tagsOf($)
-    const isTagged = tagged(names, id)
-    if (state.runs.length && state.off === undefined && isTagged === false) {
-      await writeTag($, state.runs[0]!.first).catch(() => undefined)
-    }
-    if (state.off !== undefined || !state.runs.length) {
-      const cause = engineBody(state, isTagged, text, 'error')
-      if (cause !== 'pass') return { deny: cause }
-    }
-    if (!state.runs.length && state.off === undefined && isTagged === false && names) {
-      const taken = await adopt($, text, names, id)
-      if (taken === 'failed') return undefined
-      if (taken) state = taken
-    }
-    if (state.off !== undefined || (!state.runs.length && !state.flag && !config.pruneEnabled)) return undefined
-    const body = parseBody(text)
-    if (!body) {
-      await fail($, state, 'shape')
-      const cause = engineBody(state, isTagged, text, 'shape')
-      return cause === 'pass' ? undefined : { deny: cause }
-    }
-
-    counts.checked++
-    const kind = bodyKind(body)
-    if (kind === 'main') counts.main++
-    if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
-      const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], calls: new Map() })
-      if (!pool.off) {
-        const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
-        if (done !== 'off') return done
-      }
-    }
-    const stored = replaceStored(body.messages, state.runs)
-    if (stored.missed > 0 && skipped !== id) {
-      skipped = id
-      void logEvent($, 'prune-skip', 0, 'run')
-    }
-    let messages = stored.messages
-    let cuts = state.cuts ?? []
-    const earlier = unsent
-    let unacknowledgedAt = Infinity
-    const main = mainStep()
-    const open = main.inFlight > 0 && kind !== 'other'
-    const activeMain = main.inFlight > 0 && kind === 'main'
-    let waiting = 0
-    let marks = 0
-    let why = '-'
-    let rule = '-'
-    let jump = 0
-    let mark: number | undefined
-    let aheadAt: number | undefined
-    let ahead: number | undefined
-    let newFirst: string | undefined
     try {
-      const notes = new Set<number>()
-      for (const [i, m] of messages.entries()) {
-        if (!stored.notes.has(m)) continue
-        notes.add(i)
-        if (earlier === stored.notes.get(m)) unacknowledgedAt = Math.min(unacknowledgedAt, i)
+      const id = await $.session.id()
+      if (session !== id) {
+        session = id
+        counts = emptyCounts()
+        durationsMs.length = 0
       }
-      const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
-      waiting = turns.reduce((n, turn) => n + turn.runs.length, 0)
-      const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
-      const firstChange = Math.min(waitingAt, unacknowledgedAt)
-      let markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
-      marks = countMarks(body)
-      const stamp = engineMark(body)
-      const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
-      const flag = state.flag
-      if (activeMain) {
-        const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
-        for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool)
-        for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
-        if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) })
+      counts.all++
+      const now = await $.clock.now()
+      const copy = settings
+      let config = copy?.config ?? await readSettings($, now)
+      if (copy && !copy.refreshing && now - copy.at > 30_000) {
+        copy.refreshing = true
+        void readSettings($, now)
       }
-      let runs: Span[] | undefined
-      if (flag) {
-        const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag)
-        if (typeof picked === 'string') {
-          why = picked
-          if (picked === 'nothing') {
-            state = { ...state, flag: undefined }
-            await remember($, state)
-            void logEvent($, 'prune-skip', 0, 'nothing')
-          }
-        } else {
-          runs = picked
-          rule = 'keep' in flag ? 'manual' : 'inside'
-        }
+      let state = await loadState($)
+      const names = await tagsOf($)
+      const isTagged = tagged(names, id)
+      if (state.runs.length && state.off === undefined && isTagged === false) {
+        await writeTag($, state.runs[0]!.first).catch(() => undefined)
       }
-      const automatic = !runs && activeMain && config.pruneEnabled && state.stopped === undefined
-      if (automatic) {
-        const ttl = stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
-        const idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
-        const rules = jumpRules(config)
-        let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap)
-        if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
-          config = await readSettings($, now)
-          const updated = jumpRules(config)
-          if (!config.pruneEnabled) picked = 'off'
-          else if (updated.thresholdTokens !== rules.thresholdTokens || updated.keepTurns !== rules.keepTurns
-            || updated.idle !== rules.idle || updated.insideTurn !== rules.insideTurn) {
-            picked = autoPick(messages, turns, notes, updated, idleGap)
-          }
-        }
-        if (typeof picked === 'string') why = picked
-        else {
-          why = '-'
-          runs = picked.runs
-          rule = picked.reason
-        }
+      if (state.off !== undefined || !state.runs.length) {
+        const cause = engineBody(state, isTagged, text, 'error')
+        if (cause !== 'pass') return { deny: cause }
       }
-      if (runs) {
-        if (!canMark) {
-          why = 'marks'
-          void logEvent($, 'prune-skip', 0, why)
-        } else {
-          const finished = turns.slice(0, -1).filter(t => t.finished)
-          const keep = !automatic && flag && 'keep' in flag ? flag.keep : config.pruneKeepTurns
-          const kept = finished[Math.max(0, finished.length - keep)] ?? turns.at(-1)!
-          const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
-          const cutStart = turns.find(t => t.end > runs[0]!.start)!.start
-          const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
-          if (plan) {
-            newFirst = plan.runs[0]!.first
-            const done = plan.done
-            cuts = plan.cuts
-            if (plan.firstCut < firstChange) markAt = settled(messages, plan.firstCut - 1)
-            messages = done.messages
-            const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
-            if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
-              const target = settled(messages, at)
-              if (target > markAt) aheadAt = target
-            }
-            if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
-            jump = plan.calls
-            void logEvent($, 'prune', plan.tokens, rule)
-            noteJump()
-          } else why = 'failed'
-        }
+      if (!state.runs.length && state.off === undefined && isTagged === false && names) {
+        const taken = await adopt($, text, names, id)
+        if (taken === 'failed') return undefined
+        if (taken) state = taken
       }
-      if (canMark && (stored.notes.size || jump || (flag && open) || (activeMain && config.pruneEnabled))) {
-        // The next jump needs a cache entry before the first run that stays. Past the look-back from this jump's mark,
-        // only a mark of this request writes it. A request holds 4 marks, so the engine's last mark gives way.
-        if (aheadAt !== undefined) {
-          if (marks >= 3) dropMark(messages)
-          ahead = setMark(messages, aheadAt, stamp)
-        }
-        mark = setMark(messages, markAt, stamp)
+      if (state.off !== undefined || (!state.runs.length && !state.flag && !config.pruneEnabled)) return undefined
+      const body = parseBody(text)
+      if (!body) {
+        await fail($, state, 'shape')
+        const cause = engineBody(state, isTagged, text, 'shape')
+        return cause === 'pass' ? undefined : { deny: cause }
       }
-    } catch {
-      if (newFirst !== undefined) return { deny: 'error' } as const
-      await fail($, await loadState($), 'error').catch(() => undefined)
-      messages = stored.messages
-      mark = ahead = undefined
-      why = 'failed'
-    }
 
-    if (activeMain) lastMainAt = now
-    let agentTokens = 0
-    const before = messages
-    if (kind === 'main' && config.pruneEnabled) {
-      const opener = blocksOf(body.messages.find(m => m.role === 'user') ?? { role: 'user', content: [] })[0]
-      const summary = opener?.type === 'text' && typeof opener.text === 'string' && opener.text.startsWith('This session is being continued from a previous conversation') ? opener.text : undefined
-      // Each compaction writes a new summary, so the first request that shows an unseen summary is the first after it.
-      const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
-      if (config.pruneRestored && seen !== undefined && state.restored !== seen) {
-        // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
-        const added = await planCuts(messages, config, cuts, { start: 0, end: messages.length })
-        cuts = [...cuts, ...added.cuts]
-        await saveState($, { ...await loadState($), ...(cuts.length ? { cuts } : {}), restored: seen })
-        cutEvents($, added.stats)
+      counts.checked++
+      const kind = bodyKind(body)
+      if (kind === 'main') counts.main++
+      if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
+        const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], calls: new Map() })
+        if (!pool.off) {
+          const done = await rewriteSub($, id, state, body, config, pool, text.length, now, agent)
+          if (done !== 'off') return done
+        }
       }
-      if (cuts.length) {
-        const enabled = cuts.filter(c => enabledCut(config, c))
-        agentTokens = estimateChars(agentCutChars(messages, enabled))
-        messages = applyCuts(messages, enabled)
+      const stored = replaceStored(body.messages, state.runs)
+      if (stored.missed > 0 && skipped !== id) {
+        skipped = id
+        void logEvent($, 'prune-skip', 0, 'run')
       }
-      if (config.pruneRepeatParts) messages = dedupeSections(messages)
+      let messages = stored.messages
+      let cuts = state.cuts ?? []
+      const earlier = unsent
+      let unacknowledgedAt = Infinity
+      const main = mainStep()
+      const open = main.inFlight > 0 && kind !== 'other'
+      const activeMain = main.inFlight > 0 && kind === 'main'
+      let waiting = 0
+      let marks = 0
+      let why = '-'
+      let rule = '-'
+      let jump = 0
+      let mark: number | undefined
+      let aheadAt: number | undefined
+      let ahead: number | undefined
+      let newFirst: string | undefined
+      try {
+        const notes = new Set<number>()
+        for (const [i, m] of messages.entries()) {
+          if (!stored.notes.has(m)) continue
+          notes.add(i)
+          if (earlier === stored.notes.get(m)) unacknowledgedAt = Math.min(unacknowledgedAt, i)
+        }
+        const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
+        waiting = turns.reduce((n, turn) => n + turn.runs.length, 0)
+        const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
+        const firstChange = Math.min(waitingAt, unacknowledgedAt)
+        let markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
+        marks = countMarks(body)
+        const stamp = engineMark(body)
+        const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
+        const flag = state.flag
+        if (activeMain) {
+          const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
+          for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool)
+          for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
+          if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) })
+        }
+        let runs: Span[] | undefined
+        if (flag) {
+          const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag)
+          if (typeof picked === 'string') {
+            why = picked
+            if (picked === 'nothing') {
+              state = { ...state, flag: undefined }
+              await remember($, state)
+              void logEvent($, 'prune-skip', 0, 'nothing')
+            }
+          } else {
+            runs = picked
+            rule = 'keep' in flag ? 'manual' : 'inside'
+          }
+        }
+        const automatic = !runs && activeMain && config.pruneEnabled && state.stopped === undefined
+        if (automatic) {
+          const ttl = stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
+          const idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
+          const rules = jumpRules(config)
+          let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap)
+          if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
+            config = await readSettings($, now)
+            const updated = jumpRules(config)
+            if (!config.pruneEnabled) picked = 'off'
+            else if (updated.thresholdTokens !== rules.thresholdTokens || updated.keepTurns !== rules.keepTurns
+              || updated.idle !== rules.idle || updated.insideTurn !== rules.insideTurn) {
+              picked = autoPick(messages, turns, notes, updated, idleGap)
+            }
+          }
+          if (typeof picked === 'string') why = picked
+          else {
+            why = '-'
+            runs = picked.runs
+            rule = picked.reason
+          }
+        }
+        if (runs) {
+          if (!canMark) {
+            why = 'marks'
+            void logEvent($, 'prune-skip', 0, why)
+          } else {
+            const finished = turns.slice(0, -1).filter(t => t.finished)
+            const keep = !automatic && flag && 'keep' in flag ? flag.keep : config.pruneKeepTurns
+            const kept = finished[Math.max(0, finished.length - keep)] ?? turns.at(-1)!
+            const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
+            const cutStart = turns.find(t => t.end > runs[0]!.start)!.start
+            const plan = await saveJump($, state, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
+            if (plan) {
+              newFirst = plan.runs[0]!.first
+              const done = plan.done
+              cuts = plan.cuts
+              if (plan.firstCut < firstChange) markAt = settled(messages, plan.firstCut - 1)
+              messages = done.messages
+              const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
+              if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
+                const target = settled(messages, at)
+                if (target > markAt) aheadAt = target
+              }
+              if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
+              jump = plan.calls
+              void logEvent($, 'prune', plan.tokens, rule)
+              noteJump()
+            } else why = 'failed'
+          }
+        }
+        if (canMark && (stored.notes.size || jump || (flag && open) || (activeMain && config.pruneEnabled))) {
+          // The next jump needs a cache entry before the first run that stays. Past the look-back from this jump's mark,
+          // only a mark of this request writes it. A request holds 4 marks, so the engine's last mark gives way.
+          if (aheadAt !== undefined) {
+            if (marks >= 3) dropMark(messages)
+            ahead = setMark(messages, aheadAt, stamp)
+          }
+          mark = setMark(messages, markAt, stamp)
+        }
+      } catch {
+        if (newFirst !== undefined) return { deny: 'error' } as const
+        await fail($, await loadState($), 'error').catch(() => undefined)
+        messages = stored.messages
+        mark = ahead = undefined
+        why = 'failed'
+      }
+
+      if (activeMain) lastMainAt = now
+      let agentTokens = 0
+      const before = messages
+      if (kind === 'main' && config.pruneEnabled) {
+        const opener = blocksOf(body.messages.find(m => m.role === 'user') ?? { role: 'user', content: [] })[0]
+        const summary = opener?.type === 'text' && typeof opener.text === 'string' && opener.text.startsWith('This session is being continued from a previous conversation') ? opener.text : undefined
+        // Each compaction writes a new summary, so the first request that shows an unseen summary is the first after it.
+        const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
+        if (config.pruneRestored && seen !== undefined && state.restored !== seen) {
+          // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
+          const added = await planCuts(messages, config, cuts, { start: 0, end: messages.length })
+          cuts = [...cuts, ...added.cuts]
+          await saveState($, { ...await loadState($), ...(cuts.length ? { cuts } : {}), restored: seen })
+          cutEvents($, added.stats)
+        }
+        if (cuts.length) {
+          const enabled = cuts.filter(c => enabledCut(config, c))
+          agentTokens = estimateChars(agentCutChars(messages, enabled))
+          messages = applyCuts(messages, enabled)
+        }
+        if (config.pruneRepeatParts) messages = dedupeSections(messages)
+      }
+      const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
+      logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
+      if (rewritten === undefined) return undefined
+      const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
+      const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
+      return { body: rewritten, pruned, agent: agentTokens, ...(first === undefined ? {} : { first }) }
+    } finally {
+      durationsMs.push(Date.now() - started)
+      if (durationsMs.length > 200) durationsMs.shift()
     }
-    const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
-    logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
-    if (rewritten === undefined) return undefined
-    const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
-    const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
-    return { body: rewritten, pruned, agent: agentTokens, ...(first === undefined ? {} : { first }) }
   }).catch(async () => {
     const cause = await mayPass($, text, 'error')
     return cause === 'pass' ? undefined : { deny: cause }

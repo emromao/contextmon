@@ -231,6 +231,11 @@ fetchTest('a read and a rerun log 1 event each', async f => {
   expect(f.rows.at(-1)).toMatchObject({ event: 'prune-rerun', reason: 'Bash', tokens })
 })
 
+fetchTest('hook time uses the nearest-rank p95 in milliseconds', async () => {
+  expect(flow.p95Ms([])).toBe(0)
+  expect(flow.p95Ms(Array.from({ length: 20 }, (_, i) => 20 - i))).toBe(19)
+})
+
 fetchTest("requestsSeen counts the session's requests", async f => {
   const zero = { all: 0, checked: 0, main: 0 }
   const counts = () => flow.requestsSeen(f.s.id)
@@ -239,6 +244,7 @@ fetchTest("requestsSeen counts the session's requests", async f => {
   await send(f)
   await send(f, subBodyOf(fresh))
   expect(counts()).toEqual({ all: 2, checked: 2, main: 1 })
+  expect(flow.hookTime().count).toBe(2)
   await send(f, bodyOf(fresh), { plugin: 'other' })
   expect(counts()).toEqual({ all: 2, checked: 2, main: 1 })
   expect(flow.requestsSeen('another')).toEqual(zero)
@@ -246,6 +252,7 @@ fetchTest("requestsSeen counts the session's requests", async f => {
   f.s.id = 'another'
   await send(f)
   expect(counts()).toEqual({ all: 1, checked: 1, main: 1 })
+  expect(flow.hookTime().count).toBe(1)
   expect(flow.requestsSeen(previous)).toEqual(zero)
   flow.resetFetch()
   expect(counts()).toEqual(zero)

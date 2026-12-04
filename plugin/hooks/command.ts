@@ -6,7 +6,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { sessionTtl } from './cache'
 import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, levelOf, readConfig, writeKey } from './config'
 import { logError } from './events'
-import { dropSettings, requestPrune, requestRelease, requestsSeen } from './fetchflow'
+import { dropSettings, hookTime, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { clearOff, openPanel } from './panel'
 import { loadState, type Flag, type PruneState } from './prunestate'
 import type { Ttl } from './rules'
@@ -30,9 +30,9 @@ export function statusText(cfg: Config, pct: number, ttl: Ttl): string {
 
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'
 
-export function sessionText(seen: { all: number; checked: number; main: number }, state: PruneState): string {
+export function sessionText(seen: { all: number; checked: number; main: number }, state: PruneState, time = hookTime()): string {
   const off = state.off ?? state.stopped
-  return ` This session: ${state.runs.length} runs replaced; ${seen.all} model requests seen; ${seen.main} main-loop bodies of ${seen.checked} checked${off === undefined ? '' : `; prune off: ${off}`}.`
+  return ` This session: ${state.runs.length} runs replaced; ${seen.all} model requests seen; ${seen.main} main-loop bodies of ${seen.checked} checked${off === undefined ? '' : `; prune off: ${off}`}${seen.all && time.count ? `; hook time p95 ${time.p95Ms} ms` : ''}.`
 }
 
 export function pruneAnswer(text: string, seen: { all: number }): string {
