@@ -17,6 +17,8 @@ import { moveStartMark } from './startmark'
 import { fault, readSwitches, resetSwitches } from './switches'
 
 export const FETCH_TEXT = {
+  dry: 'the next main-loop request reports what /contextmon prune would cut; nothing changes.',
+  pending: 'a prune is already requested; the dry run waits for none.',
   flagged: (flag: Flag) => ('keep' in flag ? `the next request that opens a turn prunes (${flag.keep} newest finished turns stay whole).` : 'the next request inside a running turn prunes (the newest 4 tool messages stay whole).'),
   off: (why: string) => `no prune: the prune is off for this session (${why}).`,
   write: 'no prune: the state file could not be written.',
@@ -26,6 +28,7 @@ export const FETCH_TEXT = {
 } as const
 
 let tail: Promise<void> = Promise.resolve()
+let dry: string | undefined
 let unsent: string | undefined
 let skipped: string | undefined
 let told: string | undefined
@@ -98,7 +101,7 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
 
 export function resetFetch(): void {
   tail = Promise.resolve()
-  unsent = told = skipped = undefined
+  dry = unsent = told = skipped = undefined
   resetSwitches()
   resetGuard()
   dropSettings()
@@ -322,9 +325,11 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (taken === 'failed') return undefined
         if (taken) state = taken
       }
-      if (state.off !== undefined || (!state.runs.length && !state.flag && !config.pruneEnabled)) return undefined
+      const dryOnly = !state.runs.length && !state.flag && !config.pruneEnabled
+      if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       const body = parseBody(text)
       if (!body) {
+        if (dryOnly) return undefined
         await fail($, state, 'shape')
         const cause = engineBody(state, isTagged, text, 'shape')
         return cause === 'pass' ? undefined : { deny: cause }
@@ -332,6 +337,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
 
       counts.checked++
       const kind = bodyKind(body)
+      if (dryOnly && kind !== 'main') return undefined
       if (kind === 'main') counts.main++
       if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
         const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], calls: new Map() })
@@ -376,6 +382,24 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         marks = countMarks(body)
         const stamp = engineMark(body)
         const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
+        if (dry === id && kind === 'main') {
+          dry = undefined
+          try {
+            const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, { keep: 0 })
+            if (typeof picked === 'string' || !canMark) {
+              const reason = typeof picked === 'string' ? picked : 'marks'
+              void logEvent($, 'prune-dry', 0, reason)
+              $.ui.toast(`contextmon: dry run: a prune now cuts nothing (${reason}).`)
+            } else {
+              const plan = planJump(messages, picked, { file: '(dry run)', name: '(dry run)', images: new Map(), sessionId: id, iso: new Date(now).toISOString() })
+              void logEvent($, 'prune-dry', plan.tokens, `${picked.length} runs`)
+              $.ui.toast(`contextmon: dry run: a prune now replaces ${picked.length} runs, about ${plan.tokens} tokens. Nothing changed.`)
+            }
+          } catch (err) {
+            logError($, `contextmon: dry run failed: ${err}`)
+          }
+          if (dryOnly) return undefined
+        }
         const flag = state.flag
         if (activeMain) {
           const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
@@ -644,6 +668,17 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     }).catch(() => undefined) // Bookkeeping must not cause another send after the resend.
   }
   return again
+}
+
+export function requestDry($: EngineInterface): Promise<string> {
+  return queue(async () => {
+    const state = await loadState($)
+    const off = state.off ?? state.stopped
+    if (off !== undefined) return FETCH_TEXT.off(off)
+    if (state.flag) return FETCH_TEXT.pending
+    dry = await $.session.id()
+    return FETCH_TEXT.dry
+  })
 }
 
 export async function requestPrune($: EngineInterface, flag: Flag): Promise<string> {

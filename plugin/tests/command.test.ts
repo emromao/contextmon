@@ -15,6 +15,7 @@ const run = ($: Engine, args = '') => $.command.run({ command: 'contextmon', arg
 test('parseArgs', () => {
   expect([' ', 'on', ' OFF ', 'config', 'x', 'on off', ' Prune ', 'prune 3', 'prune INSIDE', 'prune 11', 'prune x', 'prune 1 2'].map(parseArgs))
     .toEqual(['panel', 'on', 'off', 'help', 'help', 'help', { prune: { keep: 0 } }, { prune: { keep: 3 } }, { prune: { inside: true } }, 'help', 'help', 'help'])
+  expect(parseArgs('prune dry')).toBe('dry')
   expect(parseArgs('prune release')).toBe('release')
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {

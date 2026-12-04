@@ -20,6 +20,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 - `/contextmon off`: disable suggestions without changing the threshold.
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
 - `/contextmon prune inside`: prune inside a running turn, at its next request that qualifies: the turn must hold 6 or more tool messages. The newest 4 tool messages stay whole.
+- `/contextmon prune dry`: report what a manual prune would cut on the next main-loop request. This does not request a prune or stop automatic pruning.
 - `/contextmon prune release`: stop pruning this session and send the full conversation from the next request on. The first full request is cold.
 
 ## Settings
@@ -299,6 +300,7 @@ For tests and diagnosis only.
 - A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request. When the engine names causes for its latest miss, the row and the toast carry them. That miss can come from another request.
 - Prune events and reasons (`prune-read` and `prune-rerun` cover identified subagent requests too and carry the subagent ID in `agent`):
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside` or `sub-turn-end`.
+  - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
