@@ -246,6 +246,44 @@ For tests and diagnosis only.
 - `CONTEXTMON_PRUNE_FAULT=1`: add extra cache marks to a rewritten request to test rejection.
 - `CONTEXTMON_PRUNE_NORESEND=1`: do not retry a rejected main-session request.
 
+## Troubleshooting
+
+| Symptom | Cause | What to do |
+| --- | --- | --- |
+| “contextmon: ... missed the prompt cache on 3 requests in a row.” | Three requests before cache expiry each read less than half the previous prefix of at least 20,000 tokens. | Look up the main session or subagent in the `cache-alarm` row in `events.jsonl` to see how much it read and wrote. |
+| “contextmon: the stored prune could not be applied (...)” | The hook could not safely replace stored runs. It released the session. | Check the `prune-release` reason against [Guard](#guard). Continue with the full conversation. |
+| “contextmon: the prune makes no new jump in this session: ...” | Two failures stopped new jumps. Earlier runs still apply. | Check the `prune-off` reason below. Start a new session if you need new jumps. |
+| “contextmon: subagent requests stay whole from now on in this session: ...” | A subagent prune write failed, or the API rejected the changed request and accepted the original. | Continue with whole subagent requests. If the toast ends in `write`, check the prune directory is writable. |
+| “contextmon: the API refused a jump (status ...).” | The API rejected a new jump with 400 or 422. The hook undid the jump. | Let the hook retry. If requests keep failing, run `/contextmon prune release`. |
+| “contextmon: the API answered status ... to a pruned request.” | The API returned 400, 413 or 422. The request stayed pruned. | If each request fails, run `/contextmon prune release`. |
+| “contextmon: the prune is off for this session: ...” | The API rejected the changed request but accepted the original. No runs were stored. | Continue with the full conversation. Pruning can run again in a new session. |
+| “contextmon: the prune saw no model request in this session” | No request reached the hook by the end of the first turn. The seat may be missing or the route unsupported. | Check [Seat](#seat). Turn off `pruneEnabled` if you do not want automatic pruning or this warning. |
+| “contextmon: could not save ...: ...” | Saving a setting or clearing the session’s opt-out failed. | Check the error shown and the value in `/contextmon`. For a write error, check the config directory is writable before retrying. |
+| “contextmon: could not save the ... level: ...” | Saving the level’s settings or clearing the session’s opt-out failed. | Check the error shown and the selected level in `/contextmon`. For a write error, check the config directory is writable before retrying. |
+| “contextmon: ... stays ...” | The typed value was not a whole number in the displayed range. | Enter a whole number between the two limits shown. |
+| `/contextmon prune` says the hook saw no model request. | The hook has not seen a request yet. | Send one prompt. If nothing changes, check the seat and route in [Seat](#seat). |
+| A request returns status 400 or is rejected after a prune. | The API refused the pruned request. The status alone does not say why. | If failures repeat, run `/contextmon prune release`. The next request is cold. If the full conversation exceeds the window, release alone will not fix it. |
+| The prune saved nothing. | Automatic pruning is off, eligible tool output is below `pruneThreshold`, or new jumps have stopped for this session. | Check `pruneEnabled` and `pruneThreshold` in `/contextmon`. Where no pane opens, its status text shows the session state. Check `events.jsonl` for skips, stops or release. |
+
+### Event reasons
+
+| Event | Reason | What to do |
+| --- | --- | --- |
+| `prune` | `manual`, `turn-end`, `idle`, `inside`, `sub-inside` or `sub-turn-end` | Normal: no action. |
+| `prune-cut`, `prune-adopt` | A cut kind and count, or an adopted run count | Normal: no action. |
+| `prune-read`, `prune-rerun`, `prune-cache` | Tool name or cache write count | Normal: no action. |
+| `prune-skip` | `nothing`, `run`, `marks`, `sub-limit` | Normal: no action. |
+| `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
+| `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
+| `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
+| `prune-status`, `prune-off` | `status <n>` | If pruned requests keep failing, run `/contextmon prune release`. |
+| `prune-off` | `sub status <n>` | Continue with whole subagent requests. |
+| `prune-release` | No reason (manual), or a cause in [Guard](#guard) | Continue with the full conversation. Start a new session to prune again. |
+| `refused` | `subagent`, `idle`, `busy` or `gate` | Normal: no action. |
+| `refused` | `off` | Run `/contextmon on` if you want suggestions. |
+| `refused` | `shape` | Follow the dialog instructions in the refusal. |
+| `compact-failed` | `veto` or `error` | The context stayed unchanged. Try `/compact` when you are ready. |
+
 ## Stable interface
 
 - Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneSubagents`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `shareStartCache`, `shareStartParts`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
