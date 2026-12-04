@@ -41,25 +41,25 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
 | `pruneSubagents` | bool | true | on: the prune also runs on subagent requests; needs `pruneEnabled` |
-| `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
-| `pruneAgentOutput` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
-| `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
-| `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
-| `pruneRestored` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
-| `pruneRepeatParts` | bool | false | on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
-| `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
-| `entrySkills` | bool | false | on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
-| `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
-| `shareStartParts` | bool | false | on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; needs `shareStartCache` |
-| `shortenJson` | bool | false | Remove JSON whitespace; keep every value |
-| `shortenJsonTable` | bool | false | Show an array of similar JSON objects as a table |
-| `shortenPaths` | bool | false | Count paths per folder |
-| `shortenLogs` | bool | false | Fold repetitive log lines |
-| `shortenDiffs` | bool | false | Keep changed lines with two lines of context |
-| `shortenGrep` | bool | false | Keep hits from every file |
-| `shortenOutline` | bool | false | Outline structured data such as JSON or YAML |
-| `shortenGeneric` | bool | false | Keep the head, tail and selected error or warning lines |
-| `shortenCommands` | bool | false | Use command-specific filters |
+| `pruneImages` | bool | false | Experimental. on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
+| `pruneAgentOutput` | bool | false | Experimental. on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
+| `pruneSkills` | bool | false | Experimental. on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
+| `pruneRepeats` | bool | false | Experimental. on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
+| `pruneRestored` | bool | false | Experimental. on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
+| `pruneRepeatParts` | bool | false | Experimental. on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
+| `entryRepeats` | bool | false | Experimental. on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
+| `entrySkills` | bool | false | Experimental. on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
+| `shareStartCache` | bool | false | Experimental. on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
+| `shareStartParts` | bool | false | Experimental. on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; needs `shareStartCache` |
+| `shortenJson` | bool | false | Experimental. Remove JSON whitespace; keep every value |
+| `shortenJsonTable` | bool | false | Experimental. Show an array of similar JSON objects as a table |
+| `shortenPaths` | bool | false | Experimental. Count paths per folder |
+| `shortenLogs` | bool | false | Experimental. Fold repetitive log lines |
+| `shortenDiffs` | bool | false | Experimental. Keep changed lines with two lines of context |
+| `shortenGrep` | bool | false | Experimental. Keep hits from every file |
+| `shortenOutline` | bool | false | Experimental. Outline structured data such as JSON or YAML |
+| `shortenGeneric` | bool | false | Experimental. Keep the head, tail and selected error or warning lines |
+| `shortenCommands` | bool | false | Experimental. Use command-specific filters |
 | `shortenMinChars` | int | 6000 | 2000–100000: consider results longer than this many characters or over the line limit |
 | `shortenMinLines` | int | 120 | 40–2000: consider results longer than this many lines or over the character limit |
 | `shortenMinGain` | int | 10 | 0–90: minimum percent reduction including the note |
@@ -67,6 +67,8 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneSubagents on, p
 | `showAdvanced` | bool | false | the state of the settings pane: on shows the settings below the levels; no level sets it |
 
 ### Levels
+
+High and max pruning levels and every shorten level above off turn on experimental features.
 
 The pane matches each row against its current settings. The defaults are Pruning medium, Compact suggestion high and Shorten tool output off. Choosing a shorten preset also saves `shortenLevel`; individual settings override that base. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0.
 

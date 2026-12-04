@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, type Level, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, claudeDir, DEFAULTS, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, type Level, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
@@ -21,6 +21,10 @@ test('claudeDir: resolves a relative dir against an absolute PWD', async () => {
 
 test('parseConfig: no text, bad JSON and a non-object give the defaults', () => {
   for (const t of [undefined, '', '{', '[]', '"x"', 'null']) expect(parseConfig(t)).toEqual(DEFAULTS)
+})
+
+test('experimental settings are off by default', () => {
+  for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
 const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: true, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
