@@ -19,5 +19,5 @@ The test runner uses its own temporary `CLAUDE_CONFIG_DIR`, not the user's confi
 
 1. Bump `version` in `plugin/.claude-plugin/plugin.json` and open a PR.
 2. Confirm both checks pass, then merge.
-3. Tag the merge commit `v<version>`, and move the branch `release` to that commit. A machine whose marketplace entry follows `release` takes the version at its next marketplace update.
+3. Tag the merge commit `v<version>`, and move the branch `release` to that commit. Then run `tools/release-check.sh`: it exits 0 when the tag, plugin.json, release and a local `origin/release`, if one exists, agree. A machine whose marketplace entry follows `release` takes the version at its next marketplace update.
 4. Push to the public copy only when the owner says so.
