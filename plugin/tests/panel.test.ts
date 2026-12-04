@@ -86,7 +86,7 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const name of ['shortenJsonTable', 'cpcEnabled'.padEnd(16), 'Pruning'.padEnd(18), 'Show advanced'.padEnd(18)]) expect(texts).toContain(name)
+  for (const name of ['shortenJsonTable', 'cpcEnabled'.padEnd(16), 'Pruning'.padEnd(19), 'Show advanced'.padEnd(19)]) expect(texts).toContain(name)
 })
 
 test('pane shows and saves the three levels', async ($, on) => {

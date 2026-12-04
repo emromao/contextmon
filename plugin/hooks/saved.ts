@@ -218,6 +218,8 @@ const share = (n: number, of: number): string => {
 }
 // The value pads to 12 columns, so the ( of each share lines up in a column.
 const withShare = (v: string, p: string): string => `${v.padEnd(12)}(${p})`
+const shortCells = (tokens: string, cuts: string, reads: string): string => tokens.padStart(6) + cuts.padStart(6) + reads.padStart(7)
+const SHORT_COLS = shortCells('tokens', 'cuts', 'reads')
 const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
 /** The pane's saving tables: all requests, the main session, the subagents; a span with no data shows —. */
@@ -252,9 +254,10 @@ export function savedTable(spans: unknown): string[] {
     ' ',
     // The result cut shows once, in the first table.
     ...table('Subagents', split, x => x.sub, subCost, false),
-    ...(kinds.length ? [' ', 'Shortened: tokens cuts reads', ...kinds.map(kind => renderRow(kind, x => {
+    // Each number right-aligned under its column name; the blank-label row names the columns.
+    ...(kinds.length ? [' ', renderRow('Shortened', x => `${x.span} day${x.span === 1 ? '' : 's'}`), renderRow('', () => SHORT_COLS), ...kinds.map(kind => renderRow(kind, x => {
       const t = x.shorten?.[kind]
-      return `${short(t?.tokens ?? 0)} ${t?.count ?? 0} ${t?.recovered ?? 0}`
+      return shortCells(short(t?.tokens ?? 0), String(t?.count ?? 0), String(t?.recovered ?? 0))
     }))] : []),
   ]
 }
