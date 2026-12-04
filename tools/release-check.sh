@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the release ref against its version tag and local tracking ref.
-# Version: 1
+# Version: 2
 # Last Changed: 2026-12-04 UTC
 set -Eeuo pipefail
 
@@ -12,6 +12,10 @@ function fail() {
 }
 command -v jq >/dev/null || fail 'jq is not on PATH'
 ref=${1:-release}
+# A checkout with no local release branch checks the fetched one.
+if [[ $# -eq 0 ]] && ! git show-ref --verify -q refs/heads/release; then
+  ref=origin/release
+fi
 manifest=plugin/.claude-plugin/plugin.json
 sha=$(git rev-parse --verify -q --end-of-options "$ref^{commit}") || fail "$ref does not name a commit"
 v=$(git show "$sha:$manifest" 2>/dev/null | jq -er '.version | strings | select(length > 0)' 2>/dev/null) || fail "$ref has no readable version in $manifest"
