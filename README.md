@@ -112,7 +112,7 @@ Each active preset requires a 10% reduction.
 
 Unlike pruning, shortening changes what enters the transcript, including subagent results. It can shorten text from Bash, Grep, Glob, WebFetch and MCP tools other than read/write operations. The note points to a local file with the full text, which can include secrets. If the full text cannot be saved, the result stays whole.
 
-Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole except for recognizable logs when log shortening is on. Failed calls pass whole except for command filters that preserve failure details. The generic cut keeps the first 30 and last 50 lines and up to 40 error or warning lines from the middle.
+Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole, a line of several file views with `cd`, `echo` or `printf` between them included, except for recognizable logs when log shortening is on. Failed calls pass whole except for command filters that preserve failure details. The generic cut keeps the first 30 and last 50 lines and up to 40 error or warning lines from the middle.
 
 When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. The shorten switches show their share of 7-day input (sent plus removed); the level row sums all kinds. A dash means the switch is off or there are no data for the week. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
 

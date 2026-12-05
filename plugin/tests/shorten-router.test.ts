@@ -151,6 +151,12 @@ describe('2. a file view passes whole, but a log-shaped one takes the log cut wi
     for (const command of ['cd /x && cat out.txt', 'LC_ALL=C sed -n 1,400p out.txt', 'sudo cat /etc/out.txt']) expect(route(view(F.ANSIBLE_RUN, command), ALL_ON)).toBeUndefined()
   })
 
+  test('a line of several file views passes whole too, with cd, echo or a pipe between them', () => {
+    for (const command of ['cd /x; sed -n 1,400p a.txt; echo ---; sed -n 1,400p b.txt', 'cat out.txt | head -400', 'cd /x && cat a.txt && nl -ba b.txt', '/bin/cat out.txt']) expect(route(view(F.ANSIBLE_RUN, command), ALL_ON)).toBeUndefined()
+    // A program beside the views prints its own output, and echo alone views no file.
+    for (const command of ['cd /x; cat a.txt; ./worker --run', 'echo ---; ./worker --run', 'cd /x; echo ---']) expect(route(view(F.ANSIBLE_RUN, command), ALL_ON)).toBeDefined()
+  })
+
   test('a log cut that declines on a file view passes whole; the same log out of a program gets the generic cut', () => {
     const big = rows({ logs: true, logLines: 1000 })
     expect(shapeOf(UNIQUE_LOG)).toBe('log')
