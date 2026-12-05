@@ -7,8 +7,8 @@ import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageW
 import { logError, logEvent } from './events'
 import { addSaved, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
-import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
-import { CHECK_TEXT, planJump, wrapNote } from './notes'
+import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
+import { CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
@@ -235,6 +235,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const stored = replaceStored(body.messages, earlier)
   let copies = sumCopies(stored.replaced)
   let messages = stored.messages
+  // The standing rule sits in the first prompt on every request, so the cache of the start holds it.
+  const ruled = config.pruneSubNotes && messages[0]?.role === 'user'
+  if (ruled) messages[0] = { ...messages[0]!, content: [...blocksOf(messages[0]!), { type: 'text', text: wrapNote(NOTES_TEXT) }] }
+  const textOf = (m: BodyMessage) => blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim()
   let warnedAt = -1
   const warnAt = (i: number) => {
     const m = messages[i]!
@@ -262,9 +266,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const from = last === undefined ? 0 : Math.max(0, body.messages.indexOf(messages[last.start]!))
   const enough = body.messages.slice(from).filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
     && bodyTokens(from > 0 ? JSON.stringify({ ...body, messages: body.messages.slice(from) }) : text) >= SUB_FLOOR_TOKENS
-  if (inside && !enough && !stored.notes.size && warnedAt < 0) return undefined
+  if (inside && !enough && !stored.notes.size && warnedAt < 0 && !ruled) return undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
-  const limited = limitBy.length >= SUB_INSIDE_LIMIT && inside
+  const limited = !config.pruneSubNotes && limitBy.length >= SUB_INSIDE_LIMIT && inside
   if (limited && !limitLogged.has(limitBy[0]!)) {
     if (limitLogged.size >= 1000) limitLogged.delete(limitLogged.values().next().value!)
     limitLogged.add(limitBy[0]!)
@@ -282,11 +286,21 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   else if (limited) picked = 'limit'
   else if (!inside) picked = autoPick(messages, turns, notes, jumpRules(config), false)
   else if (!config.pruneInsideTurn) picked = 'turn'
+  else if (config.pruneSubNotes) {
+    // A note written by the standing rule is the checkpoint: no request, no wait, and a jump after each note with enough behind it.
+    const noteAt = messages.findLastIndex((m, i) => i >= start && m.role === 'assistant' && textOf(m).length >= NOTE_MIN_CHARS)
+    const runs = noteAt < 0 ? 'under' : insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, noteAt)
+    if (typeof runs === 'string') picked = runs
+    else {
+      const removed = runs.flatMap(r => messages.slice(r.start, r.end).filter(m => !isRider(m)))
+      picked = estimate(removed, { start: 0, end: removed.length }) >= NOTE_MIN_TOKENS ? { runs, reason: 'notes' } : 'under'
+    }
+  }
   else if (warnedAt < start && !enough) picked = 'under'
   else {
     const warned = warnedAt >= start
     const replies = warned ? messages.slice(warnedAt + 1).filter(m => m.role === 'assistant') : []
-    const checkpoint = replies.slice(0, CHECK_WAIT).find(m => blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim().length >= CHECK_MIN_CHARS)
+    const checkpoint = replies.slice(0, CHECK_WAIT).find(m => textOf(m).length >= CHECK_MIN_CHARS)
     // With pruneSubSilent, an agent that wrote no checkpoint in the wait jumps too: its state is in the files it wrote.
     const silent = warned && !checkpoint
     if (silent && !(config.pruneSubSilent && replies.length >= CHECK_WAIT)) {
@@ -307,7 +321,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
     if (!inside) picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
     else if (!fresh.pruneInsideTurn) picked = 'turn'
-    else if (warnedAt < start) {
+    else if (picked.reason === 'notes') {
+      if (!fresh.pruneSubNotes) picked = 'under'
+    } else if (warnedAt < start) {
       const at = messages.findLastIndex(m => !isRider(m))
       const id = resultId(messages[at]!)
       if (id !== undefined) {
@@ -334,7 +350,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     try {
       const next = await claimNext($, await ensureDir($))
       file = next.file
-      const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString(), ...(config.pruneSubNotes ? { keepText: NOTE_MIN_CHARS } : {}) })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -375,7 +391,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     mark = setMark(messages, markAt, stamp)
   }
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
-  const rewritten = sections !== messages || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
+  const rewritten = sections !== messages || ruled || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
   return rewritten === undefined ? undefined : { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true }
 }

@@ -3,6 +3,7 @@ import { blocksOf, estimate, isRider, isToolMessage, keptBlocks, type Block, typ
 export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n</system-reminder>`
 
 export const CHECK_TEXT = '[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]'
+export const NOTES_TEXT = '[contextmon: this task runs many tool calls, and old tool output leaves the context while you work. After every 8 tool calls or so, and before you start a new part of the task, write a note as plain text in the same message as your next tool call: 3 to 6 lines with what you found or changed, the file paths with line numbers and the decisions that you still need, and what is next. The notes stay in the context; the tool output before a note moves to a file. Do not stop for a note: go on with the task in that same message.]'
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
 // shortcut: the refusal sentence puts the lead early; deeper matches are quoted output. Use structured refusal data when available.
@@ -60,7 +61,7 @@ function resultText(block: Block, placeholders = true, images?: ReadonlyMap<Bloc
     ? [part.text] : placeholders ? [typeof part?.type === 'string' ? (images?.has(part) ? `[image: ${images.get(part)}]` : `[${part.type}]`) : ''] : []).join('\n')
 }
 
-export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
+export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string>; keepText?: number }): JumpPlan {
   const lines = [`# contextmon prune ${o.name} · session ${o.sessionId} · ${o.iso}`, '']
   let calls = 0
   let tokens = 0
@@ -96,8 +97,14 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
 
     let first: string | undefined
     const notes: string[] = []
+    const said: string[] = []
     for (const m of core) {
       if (m.role !== 'assistant' && !isToolMessage(m)) continue
+      if (m.role === 'assistant' && o.keepText !== undefined) {
+        // Measured on the whole message, as the rule that finds a note measures it.
+        const text = blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim()
+        if (text.length >= o.keepText) said.push(text)
+      }
       for (const b of blocksOf(m)) {
         if (b?.type === 'text' && typeof b.text === 'string') {
           lines.push(m.role === 'user' ? '## user text' : '## text')
@@ -131,7 +138,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     const kept = run.start === firstAssistant && next?.role === 'user' && isToolMessage(next)
       && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r =>
         r?.type === 'tool_result' && r.tool_use_id === b.id))
-    return { first: first ?? '', last, note: wrapNote([heading, ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
+    return { first: first ?? '', last, note: wrapNote([heading, ...notes, ...(said.length ? ['Notes the model wrote in the removed part:', ...said] : [])].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
   })
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }

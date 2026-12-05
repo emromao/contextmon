@@ -5,6 +5,8 @@ export const SUB_MIN_REQUESTS = 20
 export const SUB_FLOOR_TOKENS = 92_000
 export const CHECK_MIN_CHARS = 200
 export const CHECK_WAIT = 3
+export const NOTE_MIN_CHARS = 150
+export const NOTE_MIN_TOKENS = 30_000
 
 export type Turn = Span & { finished: boolean; runs: Span[] }
 
@@ -47,7 +49,7 @@ function keptStart(messages: readonly BodyMessage[], last: Span, latest = Infini
 }
 
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
-export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' | 'silent' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
+export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' | 'silent' | 'notes' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
 
 export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean): AutoPick {
   const last = turns.at(-1)
