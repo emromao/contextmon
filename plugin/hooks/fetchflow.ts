@@ -201,6 +201,16 @@ const SUB_INSIDE_LIMIT = 1
 /** The first call id of each subagent run whose limit was logged, so the skip row is written once. */
 const limitLogged = new Set<string>()
 
+/** Asks the API to clear old tool results of a subagent; undefined when the engine sent no context editing or already asks for it. */
+export const SUB_CLEAR = { type: 'clear_tool_uses_20250919', trigger: { type: 'input_tokens', value: SUB_FLOOR_TOKENS }, keep: { type: 'tool_uses', value: 6 }, clear_at_least: { type: 'input_tokens', value: 30_000 } }
+function withClearing(body: Body): Body | undefined {
+  const editing = body.context_management
+  if (typeof editing !== 'object' || editing === null || Array.isArray(editing)) return undefined
+  const edits: unknown = (editing as { edits?: unknown }).edits
+  if (!Array.isArray(edits) || edits.some(e => e?.type === SUB_CLEAR.type)) return undefined
+  return { ...body, context_management: { ...editing, edits: [...edits, SUB_CLEAR] } }
+}
+
 function stopSub($: EngineInterface, id: string, reason: string): void {
   sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map(), off: true }
   void logEvent($, 'prune-off', 0, 'sub ' + reason)
@@ -379,7 +389,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; clear?: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -427,6 +437,12 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       const kind = bodyKind(body)
       if (dryOnly && kind !== 'main') return undefined
       if (kind === 'main') counts.main++
+      if (config.pruneEnabled && config.pruneSubClear && isSubagent(body)) {
+        // The API clears the results itself, so the thinking blocks stay valid; a jump on top would cut the same text twice.
+        const cleared = sub?.session === id && sub.off ? undefined : withClearing(body)
+        // shortcut: the Saved table counts nothing for it, because the body does not shrink; read applied_edits from the reply when the saving must show.
+        return cleared === undefined ? undefined : { body: JSON.stringify(cleared), pruned: false, sub: true as const, clear: true as const }
+      }
       if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
         const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map() })
         if (!pool.off) {
@@ -666,7 +682,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const body = faulty === '1' ? fault(r.body, text) : r.body
   const res = await send(body)
   const status = res.value?.status
-  if (status !== undefined && status < 400) {
+  if (status !== undefined && status < 400 && !r.clear) {
     const left = bodyTokens(body)
     // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
     void addSaved($, { sent: left, removed: Math.max(0, bodyTokens(text) - left - (r.copies ?? 0)), agent: r.agent ?? 0 }, r.sub === true)
@@ -804,7 +820,7 @@ export async function requestRelease($: EngineInterface): Promise<string> {
     const id = await sessionId($)
     if (!state.runs.length && !state.cuts?.length && tagged(names, id) === false && !(sub?.session === id && sub.runs.length)) {
       const config = await readConfig($)
-      if (!config.pruneEnabled || !config.pruneRepeatParts) return FETCH_TEXT.nothing
+      if (!config.pruneEnabled || !(config.pruneRepeatParts || config.pruneSubClear)) return FETCH_TEXT.nothing
     }
     const ok = await releaseNow($)
     return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
