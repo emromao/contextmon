@@ -128,7 +128,7 @@ const SHORTEN_KIND = {
 
 export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
   const kinds = Object.entries(week?.shorten ?? {})
-  const base = week ? week.total.sent + week.total.removed : 0
+  const base = week ? week.total.sent + week.total.removed - week.total.over : 0
   const share = (on: boolean, tokens: number) => {
     if (!week?.days || !on) return '—'
     const pct = base ? 100 * tokens / base : 0
@@ -147,7 +147,7 @@ export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<
 
 // Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
 let inField = false
-const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-4' })
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-5' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */

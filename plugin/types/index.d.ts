@@ -5,10 +5,10 @@ export type Flag = { keep: number } | { inside: true }
 /** stopped: no new jump (replacements go on). off: no replacement at all. */
 export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 'skill' | 'repeat' | 'file'; note?: string; run?: string }
 /** The settings pane's values: the config file and the session's status, as last read. */
-/** Tokens: sent in model requests, removed from them by the prune, written to the cache after a prune, fetched again after a prune. */
-export type Saved = { sent: number; removed: number; agent: number; rewrite: number; rerun: number }
+/** Tokens: sent in model requests, below or above their baseline, written to the cache after a prune, fetched again after a prune. */
+export type Saved = { sent: number; removed: number; over: number; agent: number; rewrite: number; rerun: number }
 export type ShortenTally = { count: number; before: number; after: number; tokens: number; recovered: number }
-export type SavedFile = Saved & { sub?: Saved; shorten?: Record<string, ShortenTally> }
+export type SavedFile = Saved & { v?: 2; sub?: Saved; shorten?: Record<string, ShortenTally> }
 // main and sub sum only the files with the split; split counts their days.
 export type SavedSpan = { span: number; days: number; total: Saved; split: number; main: Saved; sub: Saved; shorten: Record<string, ShortenTally> }
 export type PanelView = { cfg: Record<string, boolean | number | string>; seen: number; time: { count: number; p95Ms: number }; open?: string; saved?: SavedSpan[] }
