@@ -695,13 +695,21 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const late = await (async () => settings?.config ?? await readSettings($, await $.clock.now()))().catch(() => undefined)
   const share = late?.shareStartCache ? { sections: late.shareStartParts } : undefined
   const send = async (rewritten?: string): Promise<R> => {
-    const outgoing = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true) ?? rewritten
+    const ruled = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true)
+    const outgoing = ruled ?? rewritten
     const moved = share ? moveStartMark(outgoing ?? text, share.sections) : undefined
     const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
     const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
     const refused = first.value?.status
-    if (moved === undefined || (refused !== 400 && refused !== 413 && refused !== 422)) return first
+    if ((moved === undefined && ruled === undefined) || (refused !== 400 && refused !== 413 && refused !== 422)) return first
+    if (ruled !== undefined) {
+      // The batch rule must not fail a request: the body goes again 1 time without it, and the subagent goes on without the rule, so its later requests keep the start that passed.
+      batchRuled.delete(agent!)
+      logError($, `contextmon: batch rule: status ${refused}, sent again without the rule`)
+      checkAbort()
+      return next(rewritten === undefined ? e : { ...e, init: { ...e.init, body: rewritten } })
+    }
     // The moved mark must not fail a request: the body goes again 1 time with the mark in its old place, and the code below judges that answer.
     logError($, `contextmon: shared start: status ${refused}, sent again without the moved mark`)
     checkAbort()

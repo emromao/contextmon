@@ -249,19 +249,38 @@ fetchTest('with pruneSubNotes on, the first prompt carries the rule and each not
   expect(before).toContain(checkpoint)
 })
 
+const set = async (f: Fake, keys: object) => {
+  f.files.set(CONFIG, JSON.stringify(keys))
+  f.clock.ms += 31_000
+  // The request after the 30 s starts the settings read; the next request sees it.
+  await send(f, [u('other')], 'batch-other')
+}
+
+fetchTest('a refused request with the batch rule goes again without it, and the subagent goes on without the rule', async f => {
+  await set(f, {})
+  await set(f, { subBatchRule: true })
+  const messages = [u('prompt refused')]
+  await send(f, messages, 'batch-refused')
+  expect(JSON.stringify(out())).toContain('as tool calls in 1 message')
+  messages.push(call('r1'), res('r1'))
+  answers.push(413)
+  const e = event(messages, 'batch-refused')
+  await dispatch(f, e)
+  await settle()
+  expect(sent.at(-2)!.init.body).toContain('as tool calls in 1 message')
+  expect(sent.at(-1) === e).toBe(true)
+  messages.push(call('r2'), res('r2'))
+  await send(f, messages, 'batch-refused')
+  expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
+})
+
 fetchTest('with subBatchRule on, a subagent that starts carries the batch rule in its first prompt until it ends', async f => {
-  const set = async (keys: object) => {
-    f.files.set(CONFIG, JSON.stringify(keys))
-    f.clock.ms += 31_000
-    // The request after the 30 s starts the settings read; the next request sees it.
-    await send(f, [u('other')], 'batch-other')
-  }
   // A subagent that started with the switch off stays whole after the switch goes on.
-  await set({})
+  await set(f, {})
   const old = [u('prompt old')]
   await send(f, old, 'batch-old')
   expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
-  await set({ subBatchRule: true })
+  await set(f, { subBatchRule: true })
   old.push(call('o1'), res('o1'))
   await send(f, old, 'batch-old')
   expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
@@ -276,7 +295,7 @@ fetchTest('with subBatchRule on, a subagent that starts carries the batch rule i
   expect(out().messages[0]).toEqual(first)
   expect(out().messages.slice(1, 3)).toEqual(messages.slice(1))
   // The rule stays after the switch goes off, and a new subagent gets none.
-  await set({})
+  await set(f, {})
   messages.push(call('n2'), res('n2'))
   await send(f, messages, 'batch-new')
   expect(out().messages[0]).toEqual(first)
