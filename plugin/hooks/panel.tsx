@@ -54,6 +54,7 @@ export const ABOUT: Record<SettingKey, string> = {
   pruneInsideTurn: 'Prune also inside a running turn',
   pruneSubagents: 'Prune also subagent requests',
   pruneSubSilent: 'Subagent jump with no checkpoint',
+  pruneSubClear: 'API clears old subagent tool results',
   pruneImages: 'Store old images in files and leave notes',
   pruneAgentOutput: 'File old subagent results when pruning',
   pruneSkills: 'File old skill bodies when pruning',
@@ -82,7 +83,7 @@ const EXPERIMENTAL_FG = '#c678dd'
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
   { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdPct', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] },
-  { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents', 'pruneSubSilent'] },
+  { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents', 'pruneSubSilent', 'pruneSubClear'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },

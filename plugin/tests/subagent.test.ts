@@ -167,6 +167,42 @@ fetchTest('turning pruneSubSilent off after the warning leaves the turn whole', 
   expect(f.files.has(P1)).toBe(false)
 })
 
+const thinkingEdit = { type: 'clear_thinking_20251015', keep: 'all' }
+const clearEdit = { type: 'clear_tool_uses_20250919', trigger: { type: 'input_tokens', value: 92_000 }, keep: { type: 'tool_uses', value: 6 }, clear_at_least: { type: 'input_tokens', value: 30_000 } }
+const editing = (e: ReturnType<typeof event>, edits: unknown[] = [thinkingEdit]) => {
+  e.init.body = JSON.stringify({ ...JSON.parse(e.init.body as string), context_management: { edits } })
+  return e
+}
+
+fetchTest('with pruneSubClear on, a subagent request asks the API to clear old tool results and gets no jump', async f => {
+  config(f, { pruneSubClear: true })
+  const e = editing(event(run('a')))
+  await dispatch(f, e)
+  await settle()
+  expect(out().context_management).toEqual({ edits: [thinkingEdit, clearEdit] })
+  expect(out().messages).toEqual(JSON.parse(e.init.body as string).messages)
+  expect(reasons(f)).toEqual([])
+  // No field from the engine, or an edit of that type already there: the body goes as the engine wrote it.
+  for (const plain of [event(run('b')), editing(event(run('c')), [thinkingEdit, { ...clearEdit, keep: { type: 'tool_uses', value: 3 } }])]) {
+    await dispatch(f, plain)
+    expect(sent.at(-1) === plain).toBe(true)
+  }
+})
+
+fetchTest('a rejected clearing request retries the engine body and stops the clearing', async f => {
+  config(f, { pruneSubClear: true })
+  answers.push(400)
+  const e = editing(event(run('a')))
+  expect(await dispatch(f, e)).toEqual({ value: { status: 200 } })
+  expect(sent.length).toBe(2)
+  expect(sent[1] === e).toBe(true)
+  await settle()
+  expect(reasons(f)).toEqual([['prune-off', 'sub status 400']])
+  const next = editing(event(run('a')))
+  await dispatch(f, next)
+  expect(sent.at(-1) === next).toBe(true)
+})
+
 fetchTest('a delayed checkpoint keeps its warned pair and starts at a thinking-led call', async f => {
   config(f)
   const messages = run('a')
