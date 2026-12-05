@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 
-import { baseline, bodyTokens } from '../hooks/saved'
+import { bodyTokens } from '../hooks/saved'
 
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
@@ -17,7 +17,8 @@ const LONG = [u('p1'), call('t1'), res('t1'), call('t2'), res('t2'), call('t3'),
 
 for (const mode of ['main', 'over', 'sub', 'unavailable']) {
   fetchTest('the request baseline uses the window for ' + mode, async f => {
-    const window = mode === 'over' ? 100 : 20000
+    // The subagent body is larger than its whole window, so the test fails when that cap is gone.
+    const window = mode === 'over' ? 100 : mode === 'sub' ? 5000 : 20000
     Object.assign(f.$.session, { usage: async () => {
       if (mode === 'unavailable') throw Error('no usage')
       return { context: { window } }
@@ -31,7 +32,10 @@ for (const mode of ['main', 'over', 'sub', 'unavailable']) {
     }
     await settle()
     const full = bodyTokens(given[0]!.init.body as string), left = bodyTokens(sent[0]!.init.body as string)
-    const diff = baseline(full, mode === 'unavailable' ? 0 : mode === 'sub' ? window : window * 0.2) - left
+    const ceiling = mode === 'unavailable' ? 0 : mode === 'sub' ? window : window * 0.2
+    const base = ceiling === 0 || full <= ceiling ? full : 0.4 * ceiling + (full - ceiling) % (0.6 * ceiling)
+    if (mode === 'sub') expect(full).toBeGreaterThan(ceiling)
+    const diff = base - left
     expect(diff < 0).toBe(mode === 'over')
     const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
     expect(mode === 'sub' ? day.sub : day).toMatchObject({ sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })

@@ -147,7 +147,7 @@ export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<
 
 // Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
 let inField = false
-const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-4' })
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-5' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
