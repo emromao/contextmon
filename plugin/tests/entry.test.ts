@@ -1,4 +1,5 @@
 // The entry rules: the output style reminder's repeats and the skills block after a compaction.
+import { readSaved } from '../hooks/saved'
 import { expect, test } from 'claude-code/testing'
 import type { HookFor, On } from 'claude-code'
 
@@ -129,6 +130,7 @@ test('entryRepeats: a landed swap lets the next copy pass, a skipped swap keeps 
   const copy = async () => (await attach(f.$, style('Swap Mill output style is active.'), (async (e: { text: string }) => ({ text: e.text })) as never) as { text: string | null }).text
   const swap = (result: object) => load(f.$, { messages: [] } as never, (async () => result) as never)
   expect([await copy(), await copy()]).toEqual(['Swap Mill output style is active.', null])
+  expect((await readSaved(f.$))?.[0]?.by.entryRepeats).toBe(f.rows[0]!.tokens)
   await swap({ skip: 'veto' })
   expect(await copy()).toBe(null)
   await swap({ id: 'ca-2' })

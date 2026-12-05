@@ -1,7 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
-import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, shortenShares, typedValue } from '../hooks/panel'
+import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
 import { engine } from './engine'
 import { settle } from './fake'
 
@@ -12,11 +12,12 @@ const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'termin
 test('seven-day shorten shares use all input and group command kinds', () => {
   const total = { sent: 900, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
-  const week = { span: 7, days: 1, total, main: total, sub: total, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, removed: 150 }, sub: { ...total, removed: 150 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
   const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }
-  expect(shortenShares(cfg, week)).toMatchObject({ shortenCommands: '12%', shortenPaths: '0%', shortenGrep: '—', shortenJson: '<1%', shortenLevel: '13%' })
-  expect(shortenShares(cfg, { ...week, days: 0 }).shortenLevel).toBe('—')
-  expect(shortenShares(DEFAULTS, week).shortenLevel).toBe('—')
+  expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '5%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: '1%' })
+  expect(switchShares(cfg, week)).toMatchObject({ shortenCommands: '12%', shortenPaths: '0%', shortenGrep: '—', shortenJson: '<1%', shortenLevel: '13%' })
+  expect(switchShares(cfg, { ...week, days: 0 }).shortenLevel).toBe('—')
+  expect(switchShares(DEFAULTS, week).shortenLevel).toBe('—')
 })
 
 test('each description fits 1 line of a narrow pane', () => {
