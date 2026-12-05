@@ -12,9 +12,10 @@ const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'termin
 test('seven-day shorten shares use all input and group command kinds', () => {
   const total = { sent: 900, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
-  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, removed: 150 }, sub: { ...total, removed: 150 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, removed: 150 }, sub: { ...total, removed: 160 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
   const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }
-  expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '5%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: '1%' })
+  expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '6%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: '1%' })
+  expect(switchShares({ ...cfg, pruneImages: true }, { ...week, by: { pruneImages: 1 }, main: { ...total, removed: 1100 } }).pruneImages).toBe('~99%')
   expect(switchShares(cfg, week)).toMatchObject({ shortenCommands: '12%', shortenPaths: '0%', shortenGrep: '—', shortenJson: '<1%', shortenLevel: '13%' })
   expect(switchShares(cfg, { ...week, days: 0 }).shortenLevel).toBe('—')
   expect(switchShares(DEFAULTS, week).shortenLevel).toBe('—')

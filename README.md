@@ -25,7 +25,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 ## Settings
 
-Switch shares estimate input tokens over 7 days, not cost. `pruneEnabled` shows the share removed in the Saved table; `pruneSubagents` shows the subagents’ part. A `~` share splits the main session’s part according to how many tokens each jump kind or cut removed. The entry switches count each removed token once. Switches that remove no text show no share.
+Switch shares estimate input tokens over 7 days, not cost. `pruneEnabled` shows the share removed in the Saved table, and 0% for a net loss; `pruneSubagents` shows the subagents’ part. A `~` share splits the main session’s part according to how many tokens each jump kind or cut removed. The entry switches count each removed token once. Switches that remove no text show no share.
 
 From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; from 0.4.20 pruneSubagents is off by default and off in every level. A config file that sets a key keeps its value.
 

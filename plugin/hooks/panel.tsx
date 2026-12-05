@@ -131,7 +131,8 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
   const base = week ? week.total.sent + week.total.removed - week.total.over : 0
   const share = (on: boolean, tokens: number, prefix = '') => {
     if (!week?.days || !on) return '—'
-    const pct = base ? 100 * tokens / base : 0
+    // The field holds 4 characters, so a share with a prefix stops at 99.
+    const pct = Math.min(prefix ? 99 : 100, base ? 100 * tokens / base : 0)
     return prefix + (pct > 0 && pct < 0.5 ? '<1%' : Math.round(pct) + '%')
   }
   const shares: Partial<Record<keyof Config, string>> = {}
