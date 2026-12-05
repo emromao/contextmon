@@ -5,7 +5,7 @@ import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addSaved, bodyTokens, sweepOld } from './saved'
+import { addSaved, baseline, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
@@ -724,9 +724,17 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const res = await send(body)
   const status = res.value?.status
   if (status !== undefined && status < 400 && !r.clear) {
-    const left = bodyTokens(body)
-    // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
-    void addSaved($, { sent: left, removed: Math.max(0, bodyTokens(text) - left - (r.copies ?? 0)), agent: r.agent ?? 0 }, r.sub === true)
+    void (async () => {
+      // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
+      let window = 0
+      try { window = (await $.session.usage()).context.window } catch { /* no ceiling without a reading */ }
+      const ceiling = window * (r.sub !== true && late?.cpcEnabled === true ? late.cpcThresholdPct / 100 : 1)
+      // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
+      const full = Math.max(0, bodyTokens(text) - (r.copies ?? 0))
+      const left = bodyTokens(body)
+      const diff = baseline(full, ceiling) - left
+      await addSaved($, { sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff), agent: r.agent ?? 0 }, r.sub === true)
+    })().catch(() => undefined)
   }
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res

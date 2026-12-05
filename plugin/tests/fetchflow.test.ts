@@ -1,19 +1,42 @@
 import { expect } from 'claude-code/testing'
 
-import { bodyTokens } from '../hooks/saved'
+import { baseline, bodyTokens } from '../hooks/saved'
 
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { FETCH_TEXT, requestDry, requestPrune, resetFetch } from '../hooks/fetchflow'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
 import { fake, settle } from './fake'
-import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
+import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, subBodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
 
 const pruneOff = { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false }) }
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
 const AFTER_ANSWER = [u('p0'), sys(), a('a0'), ...T1]
 const T2 = [u('p2'), call('t3'), res('t3', 'also abc'), a('A2')]
 const LONG = [u('p1'), call('t1'), res('t1'), call('t2'), res('t2'), call('t3'), res('t3'), call('t4'), res('t4')]
+
+for (const mode of ['main', 'over', 'sub', 'unavailable']) {
+  fetchTest('the request baseline uses the window for ' + mode, async f => {
+    const window = mode === 'over' ? 100 : 20000
+    Object.assign(f.$.session, { usage: async () => {
+      if (mode === 'unavailable') throw Error('no usage')
+      return { context: { window } }
+    } })
+    const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(30000) }] }
+    const messages = [u('first'), call('big'), result, a('done'), u('next')]
+    if (mode === 'sub') await dispatch(f, eventOf(subBodyOf(messages)))
+    else {
+      await requestPrune(f.$, { keep: 0 })
+      await send(f, messages)
+    }
+    await settle()
+    const full = bodyTokens(given[0]!.init.body as string), left = bodyTokens(sent[0]!.init.body as string)
+    const diff = baseline(full, mode === 'unavailable' ? 0 : mode === 'sub' ? window : window * 0.2) - left
+    expect(diff < 0).toBe(mode === 'over')
+    const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
+    expect(mode === 'sub' ? day.sub : day).toMatchObject({ sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })
+  }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 20 }) } })
+}
 
 fetchTest('other_requests_pass_as_the_same_object', async f => {
   await requestPrune(f.$, { keep: 0 })

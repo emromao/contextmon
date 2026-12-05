@@ -128,7 +128,7 @@ const SHORTEN_KIND = {
 
 export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
   const kinds = Object.entries(week?.shorten ?? {})
-  const base = week ? week.total.sent + week.total.removed : 0
+  const base = week ? week.total.sent + week.total.removed - week.total.over : 0
   const share = (on: boolean, tokens: number) => {
     if (!week?.days || !on) return '—'
     const pct = base ? 100 * tokens / base : 0
