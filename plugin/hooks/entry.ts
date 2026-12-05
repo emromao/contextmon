@@ -2,6 +2,7 @@
 // dropped, and after a compaction the skills block keeps only each skill's name and path.
 import type { EngineInterface, On } from 'claude-code'
 
+import { addBy } from './saved'
 import { readConfig } from './config'
 import { estimateChars } from './body'
 import { logError, logEvent } from './events'
@@ -35,7 +36,9 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
     const text = skillStubs(e.text)
     if (text === e.text) return undefined
     const chars = e.text.length - text.length
-    await logEvent($, 'entry-cut', estimateChars(chars), `skills ${chars}`, e.agentId)
+    const tokens = estimateChars(chars)
+    void addBy($, 'entrySkills', tokens)
+    await logEvent($, 'entry-cut', tokens, `skills ${chars}`, e.agentId)
     return text
   }
   if (!cfg.entryRepeats) return undefined
@@ -46,7 +49,9 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
   const seen = counts.get(key) ?? 0
   counts.set(key, seen + 1)
   if (seen % 10 === 0) return undefined
-  await logEvent($, 'entry-cut', estimateChars(e.text.length), `style ${e.text.length}`, e.agentId)
+  const tokens = estimateChars(e.text.length)
+  void addBy($, 'entryRepeats', tokens)
+  await logEvent($, 'entry-cut', tokens, `style ${e.text.length}`, e.agentId)
   return null
 }
 

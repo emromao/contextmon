@@ -1,5 +1,6 @@
+import { readSaved } from '../hooks/saved'
 import { expect, test } from 'claude-code/testing'
-import { agentCutChars, applyCuts, candidates, dedupeSections, imageWriter } from '../hooks/cuts'
+import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter } from '../hooks/cuts'
 import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
 import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
@@ -14,6 +15,11 @@ const agent = '<task-notification><summary>done</summary><result>' + 'r'.repeat(
 const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGk=' } }
 const restored = '<system-reminder>\nResult of calling the Read tool:\nfile contents'
 const section = '## heading\n' + 't'.repeat(200) + '\n'
+fetchTest('cut counts use the setting key and count images by number', async f => {
+  cutEvents(f.$, new Map([['skill', { count: 1, chars: 26 }], ['image', { count: 2, chars: 0 }]]))
+  await settle()
+  expect((await readSaved(f.$))?.[0]?.by).toEqual({ pruneSkills: 10, pruneImages: 3200 })
+}, { id: 'cut-share' })
 const examples = [ ['image', 'pruneImages', image], ['agent', 'pruneAgentOutput', agent], ['skill', 'pruneSkills', skill], ['repeat', 'pruneRepeats', reminder], ['file', 'pruneRestored', restored] ] as const
 for (const [kind, key, value] of examples) {
   const block = typeof value === 'string' ? { type: 'text', text: value } : value

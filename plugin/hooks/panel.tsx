@@ -126,15 +126,24 @@ const SHORTEN_KIND = {
   shortenGrep: 'grep', shortenOutline: 'structured-outline', shortenGeneric: 'generic', shortenCommands: 'cmd:',
 } as const
 
-export function shortenShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
+export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
   const kinds = Object.entries(week?.shorten ?? {})
   const base = week ? week.total.sent + week.total.removed - week.total.over : 0
-  const share = (on: boolean, tokens: number) => {
+  const share = (on: boolean, tokens: number, prefix = '') => {
     if (!week?.days || !on) return '—'
-    const pct = base ? 100 * tokens / base : 0
-    return pct > 0 && pct < 0.5 ? '<1%' : Math.round(pct) + '%'
+    // The field holds 4 characters, so a share with a prefix stops at 99.
+    const pct = Math.min(prefix ? 99 : 100, base ? 100 * tokens / base : 0)
+    return prefix + (pct > 0 && pct < 0.5 ? '<1%' : Math.round(pct) + '%')
   }
   const shares: Partial<Record<keyof Config, string>> = {}
+  const net = (t?: SavedSpan['total']) => t ? Math.max(0, t.removed - t.over) : 0
+  shares.pruneEnabled = share(cfg.pruneEnabled === true, net(week?.total))
+  shares.pruneSubagents = share(cfg.pruneSubagents === true, net(week?.sub))
+  const by = week?.by ?? {}
+  const weighted = ['pruneIdle', 'pruneInsideTurn', 'pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored'] as const
+  const sum = weighted.reduce((s, key) => s + (by[key] ?? 0), by.pruneEnabled ?? 0)
+  for (const key of weighted) shares[key] = share(cfg[key] === true, sum ? net(week?.main) * (by[key] ?? 0) / sum : 0, '~')
+  for (const key of ['entrySkills', 'entryRepeats'] as const) shares[key] = share(cfg[key] === true, by[key] ?? 0)
   for (const key of SHORTEN_SWITCHES) {
     const tokens = key === 'shortenCommands'
       ? kinds.reduce((sum, [kind, t]) => sum + (kind.startsWith(SHORTEN_KIND[key]) ? t.tokens : 0), 0)
@@ -242,7 +251,7 @@ export function registerPanel(on: On): void {
       fire(refresh($))
       return <Text dimColor>Loading.</Text>
     }
-    const shares = shortenShares(v.cfg, v.saved?.find(span => span.span === 7))
+    const shares = switchShares(v.cfg, v.saved?.find(span => span.span === 7))
     const field = (text: string) => <Text color={FIELD_FG} backgroundColor={FIELD_BG}>{` ${text.padStart(4)} `}</Text>
     const cell = (text: string, bg: string) => <Text color="white" backgroundColor={bg}>{text}</Text>
     // A control draws its own brackets around a plain Button: the engine's "[ label ]" leaves the cell beside each bracket unpainted.

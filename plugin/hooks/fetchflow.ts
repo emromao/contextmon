@@ -5,7 +5,7 @@ import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addSaved, baseline, bodyTokens, sweepOld } from './saved'
+import { addBy, addSaved, baseline, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
@@ -609,6 +609,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               if (unacknowledgedAt === Infinity || unsent !== earlier) unsent = newFirst
               jump = plan.calls
               void logEvent($, 'prune', plan.tokens, rule)
+              void addBy($, rule === 'inside' ? 'pruneInsideTurn' : rule === 'idle' ? 'pruneIdle' : 'pruneEnabled', plan.tokens)
               noteJump()
             } else why = 'failed'
           }

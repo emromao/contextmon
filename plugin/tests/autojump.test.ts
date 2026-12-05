@@ -1,3 +1,4 @@
+import { readSaved } from '../hooks/saved'
 import { expect } from 'claude-code/testing'
 
 import { blocksOf, type BodyMessage } from '../hooks/body'
@@ -105,8 +106,9 @@ fetchTest('J3 jumps inside a turn', async f => {
   const text = bodyOf(messages)
   await send(f, text)
   expect(f.rows.map(row => row.reason)).toEqual(['inside'])
+  expect((await readSaved(f.$))?.[0]?.by.pruneInsideTurn).toBe(f.rows[0]!.tokens)
   expect(out().messages.slice(-4)).toEqual(JSON.parse(text).messages.slice(-4))
-})
+}, { id: 'inside-share' })
 
 fetchTest('an inside jump keeps the end mark when only system riders follow the jump mark', async f => {
   config(f)

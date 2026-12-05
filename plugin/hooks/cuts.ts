@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import type { StoredCut } from '../types'
 import { blocksOf, estimateChars, type Block, type BodyMessage, type Span } from './body'
 import type { Config } from './config'
+import { addBy, IMAGE_TOKENS } from './saved'
 import { logEvent } from './events'
 import { wrapNote } from './notes'
 import { hashText } from './reads'
@@ -162,7 +163,7 @@ export function imageWriter($: EngineInterface, file: string) {
 }
 
 export async function planCuts(messages: BodyMessage[], config: Config, prior: StoredCut[], range: Span, jump?: { file: string; fileText: string; image: ReturnType<typeof imageWriter> }) {
-  const cuts: StoredCut[] = [], stats = new Map<string, { count: number; chars: number }>()
+  const cuts: StoredCut[] = [], stats = new Map<StoredCut['kind'], { count: number; chars: number }>()
   let section = 0, line = jump?.fileText.split('\n').length ?? 0
   const all = candidates(messages)
   const remaining = messages.map(m => blocksOf(m).length)
@@ -207,6 +208,10 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
   return { cuts, stats, firstChange }
 }
 
-export function cutEvents($: EngineInterface, stats: Map<string, { count: number; chars: number }>) {
-  for (const [kind, { count, chars }] of stats) void logEvent($, 'prune-cut', estimateChars(Math.max(0, chars)), kind + ' ' + count)
+export function cutEvents($: EngineInterface, stats: Map<StoredCut['kind'], { count: number; chars: number }>) {
+  for (const [kind, { count, chars }] of stats) {
+    const tokens = estimateChars(Math.max(0, chars))
+    void logEvent($, 'prune-cut', tokens, kind + ' ' + count)
+    void addBy($, setting[kind], kind === 'image' ? count * IMAGE_TOKENS : tokens)
+  }
 }

@@ -21,7 +21,7 @@ const REWRITE_READS = 19
 // Subagents keep the 5 min cache: a write costs 1.25x, 11.5 reads.
 const SUB_REWRITE_READS = 11.5
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
-const IMAGE_TOKENS = 1600
+export const IMAGE_TOKENS = 1600
 
 // Measured over 426 compactions, the median context is 75K tokens after a compaction and 180K before it.
 export const AFTER_COMPACT = 0.4
@@ -40,6 +40,7 @@ export function bodyTokens(text: string): number {
   return estimateChars(rest.length) + IMAGE_TOKENS * images
 }
 
+const KEY = /^[A-Za-z]{1,32}$/
 const KIND = /^(?:[a-z-]{1,20}|cmd:[a-z-]{1,20})$/
 const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0
 const emptyTally = (): ShortenTally => ({ count: 0, before: 0, after: 0, tokens: 0, recovered: 0 })
@@ -61,7 +62,11 @@ export function parseSaved(text: string): SavedFile {
       if (KIND.test(kind) && value && typeof value === 'object') tally(shorten, kind, value)
     }
   }
-  return { v: 2, ...part(o), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
+  const by: Record<string, number> = {}
+  if (o.by && typeof o.by === 'object') {
+    for (const [key, tokens] of Object.entries(o.by)) if (KEY.test(key)) by[key] = n(tokens)
+  }
+  return { v: 2, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
 const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, rewrite: 0, rerun: 0 })
@@ -81,6 +86,15 @@ export function addSaved($: EngineInterface, add: Partial<Saved>, sub = false): 
     totals.sub ??= zero()
     if (sub) addTo(totals.sub, add)
   })
+}
+
+function countBy(by: Record<string, number>, key: string, tokens: number) {
+  by[key] = n(by[key]) + n(tokens)
+}
+
+export function addBy($: EngineInterface, key: string, tokens: number): Promise<void> {
+  if (!KEY.test(key)) return Promise.resolve()
+  return updateSaved($, totals => countBy(totals.by ??= {}, key, tokens))
 }
 
 export function addShortened($: EngineInterface, kind: string, add: Partial<ShortenTally>): Promise<void> {
@@ -126,7 +140,7 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
 export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undefined> {
   try {
     const dir = `${await claudeDir($)}/contextmon`
-    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, shorten: {}, total: zero(), split: 0, main: zero(), sub: zero() }))
+    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, by: {}, shorten: {}, total: zero(), split: 0, main: zero(), sub: zero() }))
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
@@ -146,6 +160,9 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
         }
       }
       if (one.v !== 2) continue
+      for (const [key, tokens] of Object.entries(one.by ?? {})) {
+        spans.forEach((s, i) => { if (day >= firsts[i]!) countBy(s.by, key, tokens) })
+      }
       for (const [kind, add] of Object.entries(one.shorten ?? {})) {
         spans.forEach((s, i) => { if (day >= firsts[i]!) tally(s.shorten, kind, add) })
       }
