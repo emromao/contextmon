@@ -182,11 +182,21 @@ fetchTest('with pruneSubClear on, a subagent request asks the API to clear old t
   expect(out().context_management).toEqual({ edits: [thinkingEdit, clearEdit] })
   expect(out().messages).toEqual(JSON.parse(e.init.body as string).messages)
   expect(reasons(f)).toEqual([])
+  expect(f.files.has(CONFIG.replace('config.json', 'saved-1970-01-01-ca-1.json'))).toBe(false)
   // No field from the engine, or an edit of that type already there: the body goes as the engine wrote it.
   for (const plain of [event(run('b')), editing(event(run('c')), [thinkingEdit, { ...clearEdit, keep: { type: 'tool_uses', value: 3 } }])]) {
     await dispatch(f, plain)
     expect(sent.at(-1) === plain).toBe(true)
   }
+})
+
+fetchTest('release stops the clearing in a session that only cleared', async f => {
+  config(f, { pruneSubClear: true })
+  await dispatch(f, editing(event(run('a'))))
+  expect(await requestRelease(f.$)).toBe(FETCH_TEXT.released)
+  const next = editing(event(run('a')))
+  await dispatch(f, next)
+  expect(sent.at(-1) === next).toBe(true)
 })
 
 fetchTest('a rejected clearing request retries the engine body and stops the clearing', async f => {
