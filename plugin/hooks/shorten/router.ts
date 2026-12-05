@@ -1,6 +1,6 @@
 // Ported result router; modified for contextmon.
 import { type Limits, genericCut, grepCut, isFileView, passesGain, within } from './cut'
-import { commandCut, FAILURE_SAFE, familyOf, type Family, peel } from './commands'
+import { commandCut, FAILURE_SAFE, familyOf, type Family, peel, viewsFiles } from './commands'
 import { diffCut } from './diff'
 import { logCut } from './log'
 import type { ShortenOptions } from './options'
@@ -37,7 +37,7 @@ export function plan(input: ShortenInput, opts: ShortenOptions): Step[] {
   if (input.isError) return family !== undefined && FAILURE_SAFE.has(family) ? filter : []
   const shape = shapeOf(text, inner ?? command)
   const log = step('log', ratio => logCut(text, savedAt, limits, opts, ratio))
-  if (command !== undefined && isFileView(inner ?? command)) return opts.logs && opts.logFileViews && shape === 'log' ? [log] : []
+  if (command !== undefined && (isFileView(inner ?? command) || viewsFiles(command))) return opts.logs && opts.logFileViews && shape === 'log' ? [log] : []
   if (opts.structured && isStructured(shape)) {
     return command !== undefined && namesFile(inner ?? command) ? [] : [{ name: 'structured', run: () => structuredCut(shape, text, savedAt, limits, opts) }]
   }

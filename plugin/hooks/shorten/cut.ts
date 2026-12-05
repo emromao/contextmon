@@ -6,7 +6,7 @@ export type Limits = { chars: number; lines: number }
 export type Block = { type: string; [field: string]: unknown }
 
 const TOOLS: readonly string[] = ['Bash', 'Grep', 'Glob', 'WebFetch']
-const FILE_VIEWS: readonly string[] = ['cat', 'sed', 'head', 'tail', 'nl']
+export const FILE_VIEWS: readonly string[] = ['cat', 'sed', 'head', 'tail', 'nl']
 // An MCP tool whose first or last word is one of these reads or writes one thing: the Skip Trim MCP r/w row passes it whole.
 const RW_WORDS: ReadonlySet<string> = new Set('get read export create update delete put write edit set add remove post upload download'.split(' '))
 

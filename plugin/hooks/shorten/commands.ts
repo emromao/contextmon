@@ -4,7 +4,7 @@
 // drop-list: it removes only the noise it names and keeps every other line, an indented continuation block
 // (ansible's result_format = yaml) included. Pure: the router (router.ts) runs it.
 import { commands } from './bash-parse'
-import { type Limits, passesGain } from './cut'
+import { FILE_VIEWS, type Limits, passesGain } from './cut'
 import { diffCut } from './diff'
 import { logCut } from './log'
 import type { ShortenOptions } from './options'
@@ -37,6 +37,18 @@ export function peel(command: string, extraWrappers: readonly string[]): string 
     if (k > 0 && args[k - 1] !== undefined) return peel(args[k - 1]!, extraWrappers)
   }
   return text
+}
+
+// cd moves the folder, and echo and printf print the model's own separators: none of them prints file text.
+const BETWEEN_VIEWS: readonly string[] = ['cd', 'echo', 'printf']
+
+/**
+ * Whether a line of several commands only views files: each command apart from `cd`, `echo` and `printf` is a file
+ * view (`cd x; sed -n 1,40p a; echo ---; sed -n 1,40p b`, `cat a | head -50`). peel gives no command for such a line.
+ */
+export function viewsFiles(command: string): boolean {
+  const views = commands(command)?.filter(c => !BETWEEN_VIEWS.includes(c.name))
+  return views !== undefined && views.length > 0 && views.every(c => FILE_VIEWS.includes(c.name))
 }
 
 // --- Families
