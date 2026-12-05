@@ -232,6 +232,10 @@ fetchTest('with pruneSubNotes on, the first prompt carries the rule and each not
   expect(JSON.stringify(out())).not.toContain('x'.repeat(3200))
   expect(out().messages.slice(-3, -1)).toEqual(messages.slice(-2))
   // A later note with enough new output behind it starts the next jump: no limit of 1 a turn.
+  // A note with too little behind it starts no jump.
+  messages.push(tool('small'), big('small', 9_000), call('n0', checkpoint), res('n0'))
+  await send(f, messages)
+  expect(reasons(f)).toEqual([notes])
   messages.push(tool('more'), big('more', 90_000), tool('again'), res('again'))
   await send(f, messages)
   expect(reasons(f)).toEqual([notes])

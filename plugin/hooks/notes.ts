@@ -100,10 +100,14 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     const said: string[] = []
     for (const m of core) {
       if (m.role !== 'assistant' && !isToolMessage(m)) continue
+      if (m.role === 'assistant' && o.keepText !== undefined) {
+        // Measured on the whole message, as the rule that finds a note measures it.
+        const text = blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim()
+        if (text.length >= o.keepText) said.push(text)
+      }
       for (const b of blocksOf(m)) {
         if (b?.type === 'text' && typeof b.text === 'string') {
           lines.push(m.role === 'user' ? '## user text' : '## text')
-          if (m.role === 'assistant' && o.keepText !== undefined && b.text.trim().length >= o.keepText) said.push(b.text.trim())
           for (const line of b.text.split('\n')) lines.push(line)
           lines.push('')
         } else if (m.role === 'assistant' && b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.length) {
