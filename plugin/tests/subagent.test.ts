@@ -249,6 +249,42 @@ fetchTest('with pruneSubNotes on, the first prompt carries the rule and each not
   expect(before).toContain(checkpoint)
 })
 
+fetchTest('with subBatchRule on, a subagent that starts carries the batch rule in its first prompt until it ends', async f => {
+  const set = async (keys: object) => {
+    f.files.set(CONFIG, JSON.stringify(keys))
+    f.clock.ms += 31_000
+    // The request after the 30 s starts the settings read; the next request sees it.
+    await send(f, [u('other')], 'batch-other')
+  }
+  // A subagent that started with the switch off stays whole after the switch goes on.
+  await set({})
+  const old = [u('prompt old')]
+  await send(f, old, 'batch-old')
+  expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
+  await set({ subBatchRule: true })
+  old.push(call('o1'), res('o1'))
+  await send(f, old, 'batch-old')
+  expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
+  // A subagent that starts now gets the rule, with the prune off.
+  const messages = [u('prompt new')]
+  await send(f, messages, 'batch-new')
+  const first = out().messages[0]
+  expect(first.content.length).toBe(2)
+  expect(first.content[1].text).toContain('as tool calls in 1 message')
+  messages.push(call('n1'), res('n1'))
+  await send(f, messages, 'batch-new')
+  expect(out().messages[0]).toEqual(first)
+  expect(out().messages.slice(1, 3)).toEqual(messages.slice(1))
+  // The rule stays after the switch goes off, and a new subagent gets none.
+  await set({})
+  messages.push(call('n2'), res('n2'))
+  await send(f, messages, 'batch-new')
+  expect(out().messages[0]).toEqual(first)
+  await send(f, [u('prompt late')], 'batch-late')
+  expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
+  expect(reasons(f)).toEqual([])
+})
+
 fetchTest('turning pruneSubNotes off before the jump leaves the turn whole', async f => {
   config(f, { pruneSubNotes: true })
   const messages = run('a')

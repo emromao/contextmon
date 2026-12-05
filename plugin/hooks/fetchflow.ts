@@ -8,7 +8,7 @@ import { logError, logEvent } from './events'
 import { addSaved, bodyTokens, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
-import { CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
+import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
@@ -203,6 +203,24 @@ const limitLogged = new Set<string>()
 
 /** Asks the API to clear old tool results of a subagent; undefined when the engine sent no context editing or already asks for it. */
 export const SUB_CLEAR = { type: 'clear_tool_uses_20250919', trigger: { type: 'input_tokens', value: SUB_FLOOR_TOKENS }, keep: { type: 'tool_uses', value: 6 }, clear_at_least: { type: 'input_tokens', value: 30_000 } }
+// Which subagents got the batch rule at their first request. A rule that comes or goes in the middle of a run changes the
+// start of every later request: the cache of the run is lost, and the API can refuse the thinking blocks after it.
+// shortcut: in memory, so a subagent that goes on after a restart goes on without the rule; store the set when that matters.
+const batchRuled = new Set<string>()
+
+/** The body with the batch rule at the end of the first prompt, for a subagent that starts with `on` or got the rule at its start; undefined for any other request. */
+export function withBatchRule(text: string, agent: string | undefined, on: boolean): string | undefined {
+  if (agent === undefined || (!on && !batchRuled.has(agent))) return undefined
+  const body = parseBody(text)
+  if (!body || !isSubagent(body)) return undefined
+  const [first, ...rest] = body.messages
+  if (first?.role !== 'user') return undefined
+  // A fork starts with the replies of its parent, so it never counts as a start.
+  if (on && !body.messages.some(m => m.role === 'assistant')) batchRuled.add(agent)
+  if (!batchRuled.has(agent)) return undefined
+  return JSON.stringify({ ...body, messages: [{ ...first, content: [...blocksOf(first), { type: 'text', text: wrapNote(BATCH_TEXT) }] }, ...rest] })
+}
+
 function withClearing(body: Body): Body | undefined {
   const editing = body.context_management
   if (typeof editing !== 'object' || editing === null || Array.isArray(editing)) return undefined
@@ -674,11 +692,10 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     if (next.signal?.aborted) throw new Error('contextmon: the request left without this hook')
   }
   // A failed config read must not fail a model request.
-  const share = await (async () => {
-    const config = settings?.config ?? await readSettings($, await $.clock.now())
-    return config.shareStartCache ? { sections: config.shareStartParts } : undefined
-  })().catch(() => undefined)
-  const send = async (outgoing?: string): Promise<R> => {
+  const late = await (async () => settings?.config ?? await readSettings($, await $.clock.now()))().catch(() => undefined)
+  const share = late?.shareStartCache ? { sections: late.shareStartParts } : undefined
+  const send = async (rewritten?: string): Promise<R> => {
+    const outgoing = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true) ?? rewritten
     const moved = share ? moveStartMark(outgoing ?? text, share.sections) : undefined
     const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
