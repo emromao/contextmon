@@ -6,7 +6,7 @@ export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'prun
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
 const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
 
-export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneSubClear', 'pruneSubNotes', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'shareStartCache', 'shareStartParts', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
+export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneSubClear', 'pruneSubNotes', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
@@ -14,7 +14,7 @@ export type Level = typeof LEVELS[number]
 export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[number], boolean> & {
   cpcEnabled: boolean; cpcThresholdPct: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindPts: number; cpcUrgencyPts: number; cpcWorkflowPts: number
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean; pruneSubSilent: boolean; pruneSubClear: boolean; pruneSubNotes: boolean
-  entryRepeats: boolean; entrySkills: boolean
+  entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
   shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
   // The base level: fills the shorten keys the file lacks.
@@ -27,7 +27,7 @@ export const DEFAULTS: Config = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
   cpcEnabled: true, cpcThresholdPct: 20, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5,
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false,
-  entryRepeats: false, entrySkills: false,
+  entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
   shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, shortenLevel: 'off',
@@ -40,7 +40,7 @@ const pruneOff = {
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false,
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
-  shareStartCache: false, shareStartParts: false,
+  shareStartCache: false, shareStartParts: false, subBatchRule: false,
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }

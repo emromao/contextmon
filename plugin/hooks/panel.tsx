@@ -62,6 +62,7 @@ export const ABOUT: Record<SettingKey, string> = {
   pruneRepeats: 'Remove older copies of repeated reminders',
   pruneRestored: 'Replace restored file text with a note',
   pruneRepeatParts: 'Send repeated system sections only once',
+  subBatchRule: 'Subagents get a rule to batch read-only calls',
   entryRepeats: 'Keep 1 in 10 output style reminders',
   entrySkills: 'Prune loaded skills after a compaction',
   shareStartCache: 'Cache instructions across sessions',
@@ -87,6 +88,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneSubagents', 'pruneSubSilent', 'pruneSubClear', 'pruneSubNotes'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
+  { title: 'Subagent', keys: ['subBatchRule'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },
   { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
