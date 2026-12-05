@@ -45,6 +45,8 @@ const BETWEEN_VIEWS: readonly string[] = ['cd', 'echo', 'printf']
 /**
  * Whether a line of several commands only views files: each command apart from `cd`, `echo` and `printf` is a file
  * view (`cd x; sed -n 1,40p a; echo ---; sed -n 1,40p b`, `cat a | head -50`). peel gives no command for such a line.
+ * shortcut: `commands` leaves out a command whose name is an expansion (`"$tool"; cat a`), as peel does, so the output of
+ * that command passes whole beside the view; count the unread names in `commands` when that output must take a cut.
  */
 export function viewsFiles(command: string): boolean {
   const views = commands(command)?.filter(c => !BETWEEN_VIEWS.includes(c.name))
