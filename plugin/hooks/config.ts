@@ -16,6 +16,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneSubagents: boolean; pruneSubSilent: boolean; pruneSubClear: boolean; pruneSubNotes: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
+  shortenRepl: boolean; shortenReplChars: number
   shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
   // The base level: fills the shorten keys the file lacks.
   shortenLevel: Level
@@ -30,6 +31,7 @@ export const DEFAULTS: Config = {
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
+  shortenRepl: false, shortenReplChars: 20000,
   shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, shortenLevel: 'off',
   showAdvanced: false,
 }
@@ -74,7 +76,7 @@ export function levelOf(cfg: Config, table: LevelTable): Level | 'custom' {
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { cpcThresholdPct: [1, 100], cpcTimeoutMin: [0, 50], cpcRemindPts: [5, 50], cpcUrgencyPts: [5, 50], cpcWorkflowPts: [0, 10], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
+export const RANGES = { cpcThresholdPct: [1, 100], cpcTimeoutMin: [0, 50], cpcRemindPts: [5, 50], cpcUrgencyPts: [5, 50], cpcWorkflowPts: [0, 10], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenReplChars: [5000, 100000], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
