@@ -1,12 +1,15 @@
 import { expect } from 'claude-code/testing'
 
-import { bodyTokens } from '../hooks/saved'
+import type { HookFor, On } from 'claude-code'
+
+import { bodyTokens, PRICE } from '../hooks/saved'
 
 import { countMarks, type BodyMessage } from '../hooks/body'
-import { enterMainStep } from '../hooks/cache'
+import { enterMainStep, registerCache } from '../hooks/cache'
+import { callHash } from '../hooks/reads'
 import { FETCH_TEXT, requestDry, requestPrune, resetFetch } from '../hooks/fetchflow'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
-import { fake, settle } from './fake'
+import { fake, settle, type Fake } from './fake'
 import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, subBodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
 
 const pruneOff = { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false }) }
@@ -440,3 +443,47 @@ fetchTest('later requests exclude copies removed by a second manual jump', async
   await settle()
   expect(removed() - before).toBe(bodyTokens(bodyOf(messages)) - bodyTokens(sent.at(-1)!.init.body as string) - copies)
 })
+
+const READ = { file_path: '/h/.claude/contextmon/prune/ca-1/p1.md' }
+const readCall = (id: string, ...more: unknown[]): BodyMessage => ({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: READ }, ...more] } as BodyMessage)
+const readRes = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'text ' + id }] })
+const savedFile = (f: Fake, id = 'ca-1') => JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + id + '.json') ?? '{}')
+for (const status of [200, 400]) {
+  fetchTest('an unchanged main read-back request notes its step as read back after status ' + status, async f => {
+    const leave = enterMainStep(3)
+    answers.push(status)
+    // No cache mark: the hook leaves the body as it is.
+    await dispatch(f, eventOf(JSON.stringify({ model: 'm', system: [{ type: 'text', text: 'x; cc_turn_origin=human;' }], messages: [u('p'), readCall('m1'), readRes('m1')] })))
+    expect(sent[0]).toBe(given[0])
+    expect(leave().sent).toEqual(status === 200 ? { left: 0, removed: 0, over: 0, ceiling: 0, readback: true } : undefined)
+  }, { id: 'rb-main-' + status })
+  fetchTest('an unchanged subagent read-back request books its whole cost as fetched again after status ' + status, async f => {
+    f.files.set('/h/.claude/contextmon/config.json', JSON.stringify({ pruneEnabled: true, pruneSubagents: true }))
+    // No engine mark: the hook cannot mark, so a turn over the floor goes out unchanged.
+    const messages: BodyMessage[] = [u('p'), ...Array.from({ length: 20 }, (_, i) => [call('s' + i), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's' + i, content: 'x'.repeat(i === 1 ? 240_000 : 10) }] } as BodyMessage]).flat(), readCall('s1r'), readRes('s1r')]
+    const e = eventOf(JSON.stringify({ model: 'm', system: [{ type: 'text', text: 'x; cc_is_subagent=true;' }], messages }))
+    Object.assign(e.init.headers, { 'x-claude-code-agent-id': 'w1' })
+    let hook!: HookFor<'turn.step'>
+    registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+    answers.push(status)
+    await hook(f.$, { turnId: 't', index: 0, model: 'm', messageCount: messages.length, agentId: 'w1' }, (async function* () {
+      await dispatch(f, e)
+      return { usage: { input_tokens: 100 } }
+    }) as never).next()
+    await settle()
+    expect(sent[0]).toBe(e)
+    expect(savedFile(f, 'rb-sub-' + status).sub).toMatchObject({ steps: 1, cost: 100 * PRICE.in, rerun: status === 200 ? 100 * PRICE.in : 0, gain: 0, loss: 0, rewrite: 0 })
+  }, { id: 'rb-sub-' + status })
+}
+for (const extra of [false, true]) {
+  fetchTest(extra ? 'a removed call beside a prune read books its rerun before the send' : 'a read-back request books no rerun before the send', async f => {
+    const bash = { type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'ls' } }
+    await setMemory(f.$, { runs: [], fails: 0, calls: { [callHash('Read', READ)]: 50, [callHash('Bash', { command: 'ls' })]: 70 } })
+    const leave = enterMainStep(3)
+    try {
+      await dispatch(f, eventOf(bodyOf([u('p'), extra ? readCall('r2', bash) : readCall('r2'), readRes('r2')])))
+    } finally { leave() }
+    await settle()
+    expect(savedFile(f, 'rb-rerun-' + extra).rerun ?? 0).toBe(extra ? PRICE.write1h * 120 : 0)
+  }, { id: 'rb-rerun-' + extra })
+}

@@ -250,7 +250,7 @@ function resultId(m: BodyMessage): string | undefined {
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, text: string, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true; readback: boolean } | 'off' | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, text: string, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true; readback: boolean } | { readback: true } | 'off' | undefined> {
   const chars = text.length
   let readback = false
   if (agent !== undefined) {
@@ -258,7 +258,8 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     readback = isReadBack(body.messages)
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
-    if (reruns.length) void addSaved($, { rerun: PRICE.write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
+    // The read-back step books its whole cost after the reply.
+    if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
   const earlier = [...state.runs, ...pool.runs]
   const stored = replaceStored(body.messages, earlier)
@@ -422,7 +423,8 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
   const rewritten = sections !== messages || ruled || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
-  return rewritten === undefined ? undefined : { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true, readback }
+  if (rewritten === undefined) return readback ? { readback: true as const } : undefined
+  return { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true, readback }
 }
 
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
@@ -434,7 +436,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; clear?: true; readback?: boolean } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; clear?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -559,7 +561,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
           // Booked when first seen: the command already ran again, whatever happens to this request, and checkCalls judges a call 1 time.
           // shortcut: a main session on the 5 min cache counts a 1 hour write; use its measured lifetime when the prices differ.
-          if (reruns.length) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
+          // The read-back step books its whole cost after the reply.
+          if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
         }
         let runs: Span[] | undefined
         if (flag) {
@@ -670,7 +673,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
       const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
       logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
-      if (rewritten === undefined) return undefined
+      if (rewritten === undefined) return readback ? { readback: true as const } : undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
       const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
       return { body: rewritten, copies, pruned, agent: agentTokens, readback, ...(first === undefined ? {} : { first }) }
@@ -732,6 +735,12 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return next(plain)
   }
   if (!r) return send()
+  if (!('body' in r) && !('deny' in r)) {
+    const res = await send()
+    const status = res.value?.status
+    if (status !== undefined && status < 400) noteSent(agent, { left: 0, removed: 0, over: 0, ceiling: 0, readback: true })
+    return res
+  }
   if ('deny' in r) {
     await giveUp($, r.deny)
     return send()
@@ -764,6 +773,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res
     // A subagent must not fail for a prune: the engine's body goes out once. When it passes, the rewrite was the cause.
+    // shortcut: this second send books its cost and no read-back; note it when prune-status events of subagents show in the log.
     checkAbort()
     let again: R
     try {
@@ -809,7 +819,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
           return next(e)
         }
         checkAbort()
-        return next(retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
+        return next(retry && 'body' in retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
       }
     }
     const id = await $.session.id()
