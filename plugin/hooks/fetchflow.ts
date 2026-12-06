@@ -553,6 +553,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
           for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool)
           for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
+          // Booked when first seen: the command already ran again, whatever happens to this request, and checkCalls judges a call 1 time.
           // shortcut: a main session on the 5 min cache counts a 1 hour write; use its measured lifetime when the prices differ.
           if (reruns.length) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
         }
@@ -796,6 +797,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       if (undone) {
         dropJump()
         checkAbort()
+        // shortcut: this retry books its cost and no saving of the runs that stay; measure it as a first send when prune-status events show in the log.
         const retry = await rewrite($, text, agent)
         if (retry && 'deny' in retry) {
           await giveUp($, retry.deny)

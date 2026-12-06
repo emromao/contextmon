@@ -52,6 +52,7 @@ export function enterMainStep(messageCount: number): () => Step {
 // Subagents whose next step's request carries a jump; the fetch hook knows the agent by its request header.
 const subJumps = new Map<string, number | undefined>()
 
+// shortcut: 1 note for each subagent, so 2 steps of 1 subagent in flight share it; key the note by request when a subagent overlaps its own steps.
 const subSent = new Map<string, Sent>()
 
 export function noteSent(agent: string | undefined, sent: Sent): void {
@@ -78,6 +79,7 @@ export function noteJump(grown?: number): void {
 }
 
 /** The jump of the newest step in flight was undone. */
+// shortcut: with 2 main steps in flight the newest step loses its jump, as in noteSent; key the jump by request when steps overlap.
 export function dropJump(): void {
   const step = [...steps].at(-1)
   if (step) { step.jumped = false; step.grown = undefined }
@@ -85,17 +87,22 @@ export function dropJump(): void {
 
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
 
+/** The cost of 1 request in weighted tokens, with its counts; the 1 hour part of the write comes from either shape of the usage. */
+export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, number> = PRICE): { cost: number; input: number; read: number; write: number; hour: number; five: number } {
+  const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
+  const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
+  const creation = u.cache_creation
+  const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens) || tokens(creation && typeof creation === 'object' && 'ephemeral_1h_input_tokens' in creation ? creation.ephemeral_1h_input_tokens : 0)), five = write - hour
+  const input = tokens(u.input_tokens)
+  return { cost: price.in * input + price.read * read + price.write1h * hour + price.write5m * five + price.out * tokens(u.output_tokens), input, read, write, hour, five }
+}
+
 /** Prices every request with usage and logs only jumps; never rejects. */
 async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
   const prev = streams.get(agent ?? 'main')
   try {
-    const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
-    const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
-    const creation = u.cache_creation
-    const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens) || tokens(creation && typeof creation === 'object' && 'ephemeral_1h_input_tokens' in creation ? creation.ephemeral_1h_input_tokens : 0)), five = write - hour
+    const { cost, input, read, write, hour, five } = usageCost(usage)
     const w = hour > 0 ? PRICE.write1h : five > 0 ? PRICE.write5m : agent === undefined ? PRICE.write1h : PRICE.write5m
-    const input = tokens(u.input_tokens)
-    const cost = PRICE.in * input + PRICE.read * read + PRICE.write1h * hour + PRICE.write5m * five + PRICE.out * tokens(u.output_tokens)
     const now = await at
     const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
     const p = expired ? w : PRICE.read

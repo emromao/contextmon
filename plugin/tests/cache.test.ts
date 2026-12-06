@@ -3,7 +3,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { AFTER_COMPACT, PRICE } from '../hooks/saved'
 import { fake, settle } from './fake'
-import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
+import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf, usageCost } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -187,3 +187,13 @@ for (const agent of [undefined, 'priced-sub']) {
     }
   })
 }
+
+test('a request prices its 1 hour and its 5 minute writes apart', () => {
+  const price = { in: 1, read: 0.25, write5m: 1.25, write1h: 2, out: 5 }
+  // 10 in, 20 read, 30 written for 1 hour, 20 for 5 minutes, 2 out
+  expect(usageCost({ input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 50, ephemeral_1h_input_tokens: 30 }, price).cost).toBe(110)
+  expect(usageCost({ cache_creation_input_tokens: 50, cache_creation: { ephemeral_1h_input_tokens: 50 } }, price).cost).toBe(100)
+  expect(usageCost({ cache_creation_input_tokens: 40 }, price)).toMatchObject({ cost: 50, hour: 0, five: 40 })
+  expect(usageCost({ cache_creation_input_tokens: 40, ephemeral_1h_input_tokens: 90 }, price)).toMatchObject({ cost: 80, hour: 40, five: 0 })
+  expect(usageCost(null, price).cost).toBe(0)
+})
