@@ -296,7 +296,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const from = last === undefined ? 0 : Math.max(0, body.messages.indexOf(messages[last.start]!))
   const enough = body.messages.slice(from).filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
     && bodyTokens(from > 0 ? JSON.stringify({ ...body, messages: body.messages.slice(from) }) : text) >= SUB_FLOOR_TOKENS
-  if (inside && !enough && !stored.notes.size && warnedAt < 0 && !ruled) return undefined
+  if (inside && !enough && !stored.notes.size && warnedAt < 0 && !ruled) return readback ? { readback: true as const } : undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
   const limited = !config.pruneSubNotes && limitBy.length >= SUB_INSIDE_LIMIT && inside
   if (limited && !limitLogged.has(limitBy[0]!)) {
