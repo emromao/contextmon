@@ -1,7 +1,7 @@
 import { readSaved } from '../hooks/saved'
 import { expect, test } from 'claude-code/testing'
 import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter } from '../hooks/cuts'
-import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
+import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, strip, u } from './fetchhelp'
 import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
 import { configPath } from '../hooks/config'
@@ -277,4 +277,21 @@ fetchTest('pruneAgentOutput turned off after a stored cut keeps the cut', async 
   dropSettings()
   await send(f, messages)
   expect(JSON.stringify(out().messages)).toBe(cut)
+})
+
+fetchTest('a restored-file cut with no stored run still replays with pruneEnabled off', async f => {
+  const file = (text: string) => ({ role: 'user', content: [{ type: 'text', text }, { type: 'text', text: 'prompt' }] })
+  const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, file(restored), call('a'), res('a'), a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneThreshold: 500000, pruneRestored: true }))
+  await send(f, messages)
+  await send(f, messages)
+  const state = JSON.parse(f.files.get(STATE)!)
+  expect([state.runs, state.cuts.map((c: { kind: string }) => c.kind)]).toEqual([[], ['file']])
+  // With pruneEnabled off the prune sets no cache mark of its own, so compare the blocks without marks.
+  const cut = JSON.stringify(strip(out().messages[1]))
+  expect(cut).not.toContain('file contents')
+  f.files.set(config, JSON.stringify({ pruneEnabled: false }))
+  dropSettings()
+  await send(f, messages)
+  expect(JSON.stringify(strip(out().messages[1]))).toBe(cut)
 })

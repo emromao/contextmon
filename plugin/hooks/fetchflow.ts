@@ -470,7 +470,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (taken === 'failed') return undefined
         if (taken) state = taken
       }
-      const dryOnly = !state.runs.length && !state.flag && !config.pruneEnabled
+      const dryOnly = !state.runs.length && !state.cuts?.length && !state.flag && !config.pruneEnabled
       if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       const body = parseBody(text)
       if (!body) {
@@ -661,6 +661,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         // Each compaction writes a new summary, so the first request that shows an unseen summary is the first after it.
         const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
         // Stored whatever pruneRestored says: a later flip then finds the summary seen and cuts nothing below the mark.
+        // shortcut: with pruneEnabled off the summary stays unseen, so turning it on later cuts the restored files 1 time below the mark; store it then too when that shows.
         if (config.pruneEnabled && seen !== undefined && state.restored !== seen) {
           // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
           const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: messages.length }) : undefined

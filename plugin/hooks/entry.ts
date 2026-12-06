@@ -26,7 +26,7 @@ export function skillStubs(text: string): string {
 const counts = new Map<string, number>()
 // Sessions whose start this module instance saw, so every row it is asked is new: a resume, a reload or an update asks the stored rows again.
 const counting = new Set<string>()
-// Sessions it passed a row for while not counting: the first main turn end after that starts the count.
+// Sessions it passed a main row for while not counting: the first main turn end after that starts the count. A subagent ask arms nothing.
 // shortcut: another plugin that joins the chain while this instance stays can ask stored rows again; stamp the kept copy's text when that shows.
 const asked = new Set<string>()
 
@@ -47,7 +47,7 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
   if (!cfg.entryRepeats) return undefined
   const id = await $.session.id()
   if (!counting.has(id)) {
-    asked.add(id)
+    if (e.agentId === undefined) asked.add(id)
     return undefined
   }
   // Read and count with no await between: the engine asks for several rows at overlapping times.

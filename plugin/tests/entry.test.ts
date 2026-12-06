@@ -97,6 +97,13 @@ test('entryRepeats: an instance that saw no SessionStart passes every row until 
   expect(await ask($, style(), 10)).toEqual([STYLE, ...Array(9).fill(null)])
 })
 
+test('entryRepeats: a subagent ask before a main turn end starts no count', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBe(STYLE)
+  await $.turn.complete(turnEnd())
+  expect(await ask($, style(), 2)).toEqual([STYLE, STYLE])
+})
+
 test('entryRepeats: a turn end with no ask before it starts no count', async ($, on) => {
   setup(on, { entryRepeats: true })
   await $.turn.complete(turnEnd())
