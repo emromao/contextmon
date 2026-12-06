@@ -26,6 +26,12 @@ test('v2 files count no days or cuts and start fresh on the next write', async (
   expect(day).toMatchObject({ v: 3, sent: 3 })
   expect(day.shorten).toBeUndefined()
 })
+test('a failed rename leaves the old saved file whole', async () => {
+  const path = '/h/.claude/contextmon/saved-1970-01-01-rename.json', old = '{"v":3,"sent":7}'
+  const f = fake({ id: 'rename', files: { [path]: old }, fails: ['rename'] })
+  await addSaved(f.$, { sent: 3 })
+  expect([...f.files]).toEqual([[path, old]])
+})
 test('bodyTokens: an image counts 1600, the rest by length', () => {
   const image = '"data":"' + 'A'.repeat(4000) + '"'
   expect(bodyTokens('x'.repeat(26))).toBe(10)

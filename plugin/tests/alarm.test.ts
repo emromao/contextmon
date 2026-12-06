@@ -3,6 +3,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { registerCache, resetCache } from '../hooks/cache'
 import { registerFlow } from '../hooks/flow'
+import { fake } from './fake'
 
 function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
   let stepHook!: HookFor<'turn.step'>
@@ -13,10 +14,10 @@ function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
   const $ = {
     clock: { now: async () => now }, session: { id: async () => 's', usage: async () => ({ promptCache: causes && { lastMissCauses: causes } }) }, env: { get: async () => '/h' },
     process: { run: async (args: string[]) => {
-      if (args.at(-1) !== 's') rows.push(args.at(-1)!)
+      if (args[0] !== 'mkdir' && args.at(-1) !== 's') rows.push(args.at(-1)!)
       return { exitCode: 0, stdout: `"ephemeral_${lifetime}_input_tokens":500` }
     } },
-    fs: { exists: async () => true, read: async () => '{}', write: async () => undefined },
+    fs: fake().$.fs,
     ui: { toast: (text: string) => { toasts.push(text); if (toastFails) throw Error('toast failed') }, log: (text: string) => debug.push(text) },
   } as unknown as EngineInterface
   async function step(agentId?: string, read = 5000, write = 41500) {

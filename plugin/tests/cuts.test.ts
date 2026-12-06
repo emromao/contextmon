@@ -121,7 +121,7 @@ fetchTest('images in removed results go to disk without a stored cut', async f =
   expect(f.files.get(path)).toEqual({ base64: image.source.data })
   expect(f.files.get(P1)).toContain('[image: ' + path + ']')
   expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
-  expect(f.rows.some(row => row.event === 'prune-cut' && row.reason === 'image 1')).toBe(true)
+  expect(f.rows.find(row => row.event === 'prune-cut' && row.reason === 'image 1')?.tokens).toBe(1600)
 })
 
 test('a sole reminder stays and near misses are not candidates', () => {

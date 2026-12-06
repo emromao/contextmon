@@ -337,7 +337,7 @@ For tests and diagnosis only.
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside`, `sub-silent`, `sub-notes` or `sub-turn-end`.
   - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
   - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
-  - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed.
+  - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed or counts 1,600 tokens per image.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump, then `, miss <causes>` when the engine names causes for its latest cache miss. That miss can be older than this request.

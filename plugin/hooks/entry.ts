@@ -2,6 +2,7 @@
 // dropped, and after a compaction the skills block keeps only each skill's name and path.
 import type { EngineInterface, On } from 'claude-code'
 
+import { seedMain } from './cache'
 import { addBy } from './saved'
 import { readConfig } from './config'
 import { estimateChars } from './body'
@@ -70,9 +71,12 @@ export function registerEntry(on: On): void {
     if (d === null) return { text: null }
     return next(d === undefined ? e : { ...e, text: d })
   })
-  on('classic.SessionStart', async (_$, e, next) => {
-    if (e.source === 'resume' || e.source === 'fork') counting.delete(e.session_id)
-    else counting.add(e.session_id)
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'resume' || e.source === 'fork') {
+      counting.delete(e.session_id)
+      const s = e.seconds_since_last_response
+      if (typeof s === 'number' && Number.isFinite(s) && s >= 0) await $.clock.now().then(now => seedMain(now - s * 1000), err => logError($, String(err)))
+    } else counting.add(e.session_id)
     return next(e)
   })
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
