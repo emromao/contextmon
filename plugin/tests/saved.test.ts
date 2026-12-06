@@ -43,7 +43,7 @@ test('weighted rows price total, main and sub against their own baseline', () =>
 test('a pane cached without the compact field has no compaction credit', () => {
   const part = { sent: 10, removed: 1, over: 0, rewrite: 0, rerun: 0 }
   const rows = savedTable([{ days: 1, span: 1, split: 1, total: part, main: part, sub: part }])
-  expect(rows.filter(line => line.startsWith('  Compactions avoided')).map(line => line.split('│')[1]!.trim())).toEqual(Array(3).fill('0     (0%)'))
+  expect(rows.filter(line => line.startsWith('  Compactions avoided')).map(line => line.split('│')[1]!.trim())).toEqual(Array(3).fill('0      (—)'))
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
   expect(parseSaved('{"v":3,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 0, rerun: 0 })

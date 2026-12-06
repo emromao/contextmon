@@ -55,6 +55,7 @@ const subJumps = new Map<string, number | undefined>()
 const subSent = new Map<string, Sent>()
 
 export function noteSent(agent: string | undefined, sent: Sent): void {
+  // shortcut: with 2 main steps in flight the numbers go to the newest step; key the note by request when steps overlap.
   if (agent === undefined) {
     const step = [...steps].at(-1)
     if (step) step.sent = sent
@@ -76,6 +77,12 @@ export function noteJump(grown?: number): void {
   if (step) { step.jumped = true; step.grown = grown }
 }
 
+/** The jump of the newest step in flight was undone. */
+export function dropJump(): void {
+  const step = [...steps].at(-1)
+  if (step) { step.jumped = false; step.grown = undefined }
+}
+
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
 
 /** Prices every request with usage and logs only jumps; never rejects. */
@@ -84,7 +91,8 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
   try {
     const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
     const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
-    const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens)), five = write - hour
+    const creation = u.cache_creation
+    const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens) || tokens(creation && typeof creation === 'object' && 'ephemeral_1h_input_tokens' in creation ? creation.ephemeral_1h_input_tokens : 0)), five = write - hour
     const w = hour > 0 ? PRICE.write1h : five > 0 ? PRICE.write5m : agent === undefined ? PRICE.write1h : PRICE.write5m
     const input = tokens(u.input_tokens)
     const cost = PRICE.in * input + PRICE.read * read + PRICE.write1h * hour + PRICE.write5m * five + PRICE.out * tokens(u.output_tokens)
@@ -94,7 +102,7 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const k = sent && sent.left > 0 ? Math.min(2, Math.max(0.5, (input + read + write) / sent.left)) : 1
     const gain = (sent?.removed ?? 0) * k * p, loss = (sent?.over ?? 0) * k * p
     const extra = jumped && !expired ? Math.max(0, write - (grown ?? 0) * k) : 0
-    const rewrite = extra * (w - PRICE.read), compact = (sent?.ceiling ?? 0) * (PRICE.read + AFTER_COMPACT * (w - PRICE.read))
+    const rewrite = extra * (w - PRICE.read), compact = (sent?.ceiling ?? 0) * (expired ? PRICE.read : PRICE.read + AFTER_COMPACT * (w - PRICE.read))
     void addSaved($, { cost, gain, loss, rewrite, compact, steps: 1 }, agent !== undefined)
     if (!jumped) return
     const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
@@ -155,11 +163,15 @@ export function registerCache(on: On): void {
     // A failed clock gives NaN: the alarm then never counts the step.
     const at = $.clock.now().catch(() => NaN)
     if (step.agentId !== undefined) {
-      const result = yield* next(step)
-      const grown = subJumps.get(step.agentId)
-      const jumped = subJumps.delete(step.agentId), sent = subSent.get(step.agentId)
-      subSent.delete(step.agentId)
-      if (result.usage) void priceStep($, result.usage, at, { jumped, grown, sent }, step.agentId)
+      let result
+      try {
+        result = yield* next(step)
+      } finally {
+        const grown = subJumps.get(step.agentId), jumped = subJumps.delete(step.agentId)
+        const sent = subSent.get(step.agentId)
+        subSent.delete(step.agentId)
+        if (result?.usage) void priceStep($, result.usage, at, { jumped, grown, sent }, step.agentId)
+      }
       await alarm(streams, $, step.agentId, at, result.usage)
       return result
     }

@@ -3,7 +3,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { AFTER_COMPACT, PRICE } from '../hooks/saved'
 import { fake, settle } from './fake'
-import { enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
+import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -58,6 +58,30 @@ test('enter_main_step_counts_and_leaves_once', () => {
   expect(mainStep()).toEqual({ inFlight: 1, messageCount: 7 })
   expect(leave()).toMatchObject({ jumped: false }); leave()
   expect(mainStep().inFlight).toBe(0)
+})
+
+test('dropJump clears the newest step’s refused jump', () => {
+  const leave = enterMainStep(1)
+  noteJump(20)
+  dropJump()
+  const step = leave()
+  expect(step.jumped).toBe(false)
+  expect(step.grown).toBeUndefined()
+})
+
+test('a failed subagent step leaves no notes for its next request', async () => {
+  const f = fake(), agentId = 'worker-failed'
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  const step = { turnId: 't', index: 0, model: 'm', messageCount: 1, agentId }
+  await expect(hook(f.$, step, (async function* () {
+    noteSubJump(agentId)
+    noteSent(agentId, { left: 100, removed: 50, over: 0, ceiling: 0 })
+    throw Error('failed step')
+  }) as never).next()).rejects.toThrow('failed step')
+  await hook(f.$, step, (async function* () { return { usage: { cache_creation_input_tokens: 100 } } }) as never).next()
+  await settle()
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!).sub).toMatchObject({ steps: 1, gain: 0, rewrite: 0 })
 })
 
 test('registerCache: a main step sets lastRequestMs, a subagent step does not', async ($, on) => {
@@ -147,17 +171,19 @@ for (const agent of [undefined, 'priced-sub']) {
     registerCache(((_event: string, fn: never) => { hook = fn }) as On)
     for (const [i, left] of [0, 100, 20, 1000, 0].entries()) {
       if (i === 3) f.clock.ms += 3600001
-      const usage = i === 4 ? { output_tokens: 'bad' } : { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 50, ephemeral_1h_input_tokens: 30 }
+      let nestedRead = false
+      const usage = i === 4 ? { output_tokens: 'bad' } : { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 50, ephemeral_1h_input_tokens: i === 2 ? 0 : 30, cache_creation: { get ephemeral_1h_input_tokens() { nestedRead = true; return 30 } } }
       await hook(f.$, { turnId: 't', index: i, model: 'm', messageCount: 1, agentId: agent }, (() => {
         if (left) noteSent(agent, { left, removed: 100, over: 50, ceiling: 100 })
         return (async function* () { return { usage } })()
       }) as never).next()
       await settle()
+      expect(nestedRead).toBe(i === 2)
       const total = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + id + '.json')!)
       const cost = 10 * PRICE.in + 20 * PRICE.read + 30 * PRICE.write1h + 20 * PRICE.write5m + 2 * PRICE.out
       const gain = (i >= 1 ? 80 * PRICE.read : 0) + (i >= 2 ? 200 * PRICE.read : 0) + (i >= 3 ? 50 * PRICE.write1h : 0)
       const compact = 100 * (PRICE.read + AFTER_COMPACT * (PRICE.write1h - PRICE.read))
-      expect(agent ? total.sub : total).toMatchObject({ steps: i + 1, cost: Math.min(i + 1, 4) * cost, gain, loss: gain / 2, rewrite: 0, compact: Math.min(i, 3) * compact })
+      expect(agent ? total.sub : total).toMatchObject({ steps: i + 1, cost: Math.min(i + 1, 4) * cost, gain, loss: gain / 2, rewrite: 0, compact: Math.min(i, 2) * compact + (i >= 3 ? 100 * PRICE.read : 0) })
     }
   })
 }

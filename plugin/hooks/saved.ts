@@ -254,7 +254,8 @@ const short = (n: number): string => {
   return digits(n / 1e3 ** (i + 1)) + units[i]
 }
 const share = (n: number, of: number): string => {
-  const p = of > 0 ? (100 * Math.abs(n)) / of : 0
+  if (of <= 0) return '—'
+  const p = (100 * Math.abs(n)) / of
   return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? '< 0.1' : digits(p)}%`
 }
 // A value fits 11 columns ("421M / 549M") and a share 8 ("(< 0.1%)"); both align right.

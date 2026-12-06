@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { mainStep, noteJump, noteSent, noteSubJump } from './cache'
+import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
@@ -794,6 +794,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
         return true
       })
       if (undone) {
+        dropJump()
         checkAbort()
         const retry = await rewrite($, text, agent)
         if (retry && 'deny' in retry) {
