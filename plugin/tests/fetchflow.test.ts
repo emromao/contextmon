@@ -42,7 +42,7 @@ for (const mode of ['main', 'over', 'sub', 'unavailable']) {
     if (mode === 'sub') expect(full).toBeGreaterThan(ceiling)
     const diff = base - left
     expect(diff < 0).toBe(mode === 'over')
-    if (mode !== 'sub') expect(first).toEqual({ left, removed: Math.max(0, diff), over: Math.max(0, -diff), ceiling: 0 })
+    if (mode !== 'sub') expect(first).toEqual({ left, removed: Math.max(0, diff), over: Math.max(0, -diff), ceiling: 0, readback: false })
     const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
     expect(mode === 'sub' ? day.sub : day).toMatchObject({ compact: 0, sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })
     if (mode === 'main') {

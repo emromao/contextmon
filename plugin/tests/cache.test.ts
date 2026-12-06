@@ -76,7 +76,7 @@ test('a failed subagent step leaves no notes for its next request', async () => 
   const step = { turnId: 't', index: 0, model: 'm', messageCount: 1, agentId }
   await expect(hook(f.$, step, (async function* () {
     noteSubJump(agentId)
-    noteSent(agentId, { left: 100, removed: 50, over: 0, ceiling: 0 })
+    noteSent(agentId, { left: 100, removed: 50, over: 0, ceiling: 0, readback: false })
     throw Error('failed step')
   }) as never).next()).rejects.toThrow('failed step')
   await hook(f.$, step, (async function* () { return { usage: { cache_creation_input_tokens: 100 } } }) as never).next()
@@ -174,7 +174,7 @@ for (const agent of [undefined, 'priced-sub']) {
       let nestedRead = false
       const usage = i === 4 ? { output_tokens: 'bad' } : { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 50, ephemeral_1h_input_tokens: i === 2 ? 0 : 30, cache_creation: { get ephemeral_1h_input_tokens() { nestedRead = true; return 30 } } }
       await hook(f.$, { turnId: 't', index: i, model: 'm', messageCount: 1, agentId: agent }, (() => {
-        if (left) noteSent(agent, { left, removed: 100, over: 50, ceiling: 100 })
+        if (left) noteSent(agent, { left, removed: 100, over: 50, ceiling: 100, readback: false })
         return (async function* () { return { usage } })()
       }) as never).next()
       await settle()
@@ -197,3 +197,26 @@ test('a request prices its 1 hour and its 5 minute writes apart', () => {
   expect(usageCost({ cache_creation_input_tokens: 40, ephemeral_1h_input_tokens: 90 }, price)).toMatchObject({ cost: 80, hour: 40, five: 0 })
   expect(usageCost(null, price).cost).toBe(0)
 })
+
+for (const agent of [undefined, 'readback-sub']) {
+  test('a read-back step books its whole cost as fetched again: ' + (agent ?? 'main'), async () => {
+    resetCache()
+    const id = agent ?? 'readback-main', f = fake({ id })
+    let hook!: HookFor<'turn.step'>
+    registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+    const usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 50, ephemeral_1h_input_tokens: 30 }
+    const cost = usageCost(usage).cost
+    const totals = () => { const t = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + id + '.json')!); return agent ? t.sub : t }
+    for (const [i, readback] of [true, false].entries()) {
+      await hook(f.$, { turnId: 't', index: i, model: 'm', messageCount: 1, agentId: agent }, (() => {
+        if (agent) noteSubJump(agent, 0)
+        else noteJump(0)
+        noteSent(agent, { left: 100, removed: 100, over: 50, ceiling: 0, readback })
+        return (async function* () { return { usage } })()
+      }) as never).next()
+      await settle()
+      if (readback) expect(totals()).toMatchObject({ steps: 1, cost, rerun: cost, gain: 0, loss: 0, rewrite: 0 })
+      else expect(totals()).toMatchObject({ steps: 2, cost: 2 * cost, rerun: cost, gain: 80 * PRICE.read, loss: 40 * PRICE.read, rewrite: 50 * (PRICE.write1h - PRICE.read) })
+    }
+  })
+}

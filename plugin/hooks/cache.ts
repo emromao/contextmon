@@ -33,8 +33,8 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 }
 
 let last: number | undefined
-/** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a baseline compaction this request crossed, else 0. */
-export type Sent = { left: number; removed: number; over: number; ceiling: number }
+/** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a baseline compaction this request crossed, else 0; readback: the request only reads removed text back. */
+export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean }
 type Step = { messageCount: number; jumped: boolean; grown?: number; sent?: Sent }
 const steps = new Set<Step>()
 
@@ -107,10 +107,12 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
     const p = expired ? w : PRICE.read
     const k = sent && sent.left > 0 ? Math.min(2, Math.max(0.5, (input + read + write) / sent.left)) : 1
-    const gain = (sent?.removed ?? 0) * k * p, loss = (sent?.over ?? 0) * k * p
-    const extra = jumped && !expired ? Math.max(0, write - (grown ?? 0) * k) : 0
+    // A session with no prune never sends a read-back request: its whole cost counts as fetched again.
+    const back = sent?.readback === true
+    const gain = back ? 0 : (sent?.removed ?? 0) * k * p, loss = back ? 0 : (sent?.over ?? 0) * k * p
+    const extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
     const rewrite = extra * (w - PRICE.read), compact = (sent?.ceiling ?? 0) * (expired ? PRICE.read : PRICE.read + AFTER_COMPACT * (w - PRICE.read))
-    void addSaved($, { cost, gain, loss, rewrite, compact, steps: 1 }, agent !== undefined)
+    void addSaved($, { cost, gain, loss, rewrite, compact, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (!jumped) return
     const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
     await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
