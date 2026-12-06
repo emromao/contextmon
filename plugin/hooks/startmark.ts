@@ -4,8 +4,8 @@ const MOVED = /^(?:# Output Style|# Language\b|Available agent types for the Age
 const SECTION = /^(?:# |The following (?:deferred tools|MCP servers|skills) |Available agent types )/
 const SKILLS = 'The following skills are available'
 const STYLE = '# Output Style'
-// The level-1 headings that can follow the output style.
-const AFTER_STYLE = /^# (?:Language\b|MCP Server Instructions\b)/
+// The level-1 headings that can follow the output style, as whole lines: `# Language Rules` is a heading of the style.
+const AFTER_STYLE = /^# (?:Language|MCP Server Instructions)(?:\n|$)/
 
 /** The output style, language, agent list and skill list leave the first system message and become the last system block. Every other section stays: the tool lists and the MCP instructions differ between starts. An output style with a level-1 heading of its own has no known end, so then every section stays. */
 function moveSections(body: Body): void {
