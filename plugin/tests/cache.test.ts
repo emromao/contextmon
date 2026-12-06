@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
+import { AFTER_COMPACT, PRICE } from '../hooks/saved'
 import { fake, settle } from './fake'
-import { enterMainStep, lastRequestMs, mainStep, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
+import { enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -55,7 +56,7 @@ test('enter_main_step_counts_and_leaves_once', () => {
   expect(mainStep().inFlight).toBe(0)
   const leave = enterMainStep(7)
   expect(mainStep()).toEqual({ inFlight: 1, messageCount: 7 })
-  expect(leave()).toBe(false); leave()
+  expect(leave()).toMatchObject({ jumped: false }); leave()
   expect(mainStep().inFlight).toBe(0)
 })
 
@@ -130,10 +131,33 @@ for (const agent of [undefined, 'worker']) {
         return (async function* () { return result })()
       }) as never).next()
       await settle()
-      sum += extra
+      sum += extra * (PRICE.write5m - PRICE.read)
       const totals = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + (agent ?? 'main') + '.json')!)
       expect((agent ? totals.sub : totals).rewrite).toBe(sum)
       expect(f.rows.at(-1)?.reason).toBe('write 100, extra ' + extra)
+    }
+  })
+}
+
+for (const agent of [undefined, 'priced-sub']) {
+  test('every request prices usage and calibrates its note: ' + (agent ?? 'main'), async () => {
+    resetCache()
+    const id = agent ?? 'priced-main', f = fake({ id })
+    let hook!: HookFor<'turn.step'>
+    registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+    for (const [i, left] of [0, 100, 20, 1000, 0].entries()) {
+      if (i === 3) f.clock.ms += 3600001
+      const usage = i === 4 ? { output_tokens: 'bad' } : { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 50, ephemeral_1h_input_tokens: 30 }
+      await hook(f.$, { turnId: 't', index: i, model: 'm', messageCount: 1, agentId: agent }, (() => {
+        if (left) noteSent(agent, { left, removed: 100, over: 50, ceiling: 100 })
+        return (async function* () { return { usage } })()
+      }) as never).next()
+      await settle()
+      const total = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + id + '.json')!)
+      const cost = 10 * PRICE.in + 20 * PRICE.read + 30 * PRICE.write1h + 20 * PRICE.write5m + 2 * PRICE.out
+      const gain = (i >= 1 ? 80 * PRICE.read : 0) + (i >= 2 ? 200 * PRICE.read : 0) + (i >= 3 ? 50 * PRICE.write1h : 0)
+      const compact = 100 * (PRICE.read + AFTER_COMPACT * (PRICE.write1h - PRICE.read))
+      expect(agent ? total.sub : total).toMatchObject({ steps: i + 1, cost: Math.min(i + 1, 4) * cost, gain, loss: gain / 2, rewrite: 0, compact: Math.min(i, 3) * compact })
     }
   })
 }

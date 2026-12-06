@@ -25,10 +25,15 @@ for (const mode of ['main', 'over', 'sub', 'unavailable']) {
     } })
     const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(30000) }] }
     const messages = [u('first'), call('big'), result, a('done'), u('next')]
+    const measuredSend = async (input: BodyMessage[]) => {
+      const leave = enterMainStep(input.length)
+      try { await dispatch(f, eventOf(bodyOf(input))); return leave().sent } finally { leave() }
+    }
+    let first
     if (mode === 'sub') await dispatch(f, eventOf(subBodyOf(messages)))
     else {
       await requestPrune(f.$, { keep: 0 })
-      await send(f, messages)
+      first = await measuredSend(messages)
     }
     await settle()
     const full = bodyTokens(given[0]!.init.body as string), left = bodyTokens(sent[0]!.init.body as string)
@@ -37,14 +42,13 @@ for (const mode of ['main', 'over', 'sub', 'unavailable']) {
     if (mode === 'sub') expect(full).toBeGreaterThan(ceiling)
     const diff = base - left
     expect(diff < 0).toBe(mode === 'over')
+    if (mode !== 'sub') expect(first).toEqual({ left, removed: Math.max(0, diff), over: Math.max(0, -diff), ceiling: 0 })
     const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
     expect(mode === 'sub' ? day.sub : day).toMatchObject({ compact: 0, sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })
     if (mode === 'main') {
       const larger = [...messages, a('done'), u('x'.repeat(30000))]
-      for (const input of [larger, larger, messages]) {
-        await send(f, input)
-        await settle()
-        expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-main.json')!).compact).toBe(0.4 * ceiling)
+      for (const [i, input] of [larger, larger, messages].entries()) {
+        expect((await measuredSend(input))?.ceiling).toBe(i === 0 ? ceiling : 0)
       }
     }
   }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 20 }) } })
@@ -121,7 +125,7 @@ fetchTest('a later jump passes the growth since the last counted request', async
   const leave = enterMainStep(next.length)
   try {
     await dispatch(f, eventOf(bodyOf(next)))
-    expect(leave()).toEqual({ grown: bodyTokens(bodyOf(next)) - bodyTokens(bodyOf(first)) })
+    expect(leave()).toMatchObject({ jumped: true, grown: bodyTokens(bodyOf(next)) - bodyTokens(bodyOf(first)) })
   } finally { leave() }
 })
 fetchTest('keep_1_leaves_the_newest_finished_turn_whole', async f => {

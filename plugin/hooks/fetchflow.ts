@@ -1,11 +1,11 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { mainStep, noteJump, noteSubJump } from './cache'
+import { mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, AFTER_COMPACT, baseline, bodyTokens, compactions, sweepOld } from './saved'
+import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
@@ -256,7 +256,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {}, agent)
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
-    if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
+    if (reruns.length) void addSaved($, { rerun: PRICE.write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
   const earlier = [...state.runs, ...pool.runs]
   const stored = replaceStored(body.messages, earlier)
@@ -553,7 +553,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
           for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool)
           for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
-          if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) })
+          // shortcut: a main session on the 5 min cache counts a 1 hour write; use its measured lifetime when the prices differ.
+          if (reruns.length) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
         }
         let runs: Span[] | undefined
         if (flag) {
@@ -734,7 +735,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const res = await send(body)
   const status = res.value?.status
   if (status !== undefined && status < 400 && !r.clear) {
-    void (async () => {
+    await (async () => {
       // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
       let window = 0
       try { window = (await $.session.usage()).context.window } catch { /* no ceiling without a reading */ }
@@ -750,7 +751,9 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       measured.set(key, { raw, compactions: count })
       const left = bodyTokens(body)
       const diff = baseline(full, ceiling) - left
-      await addSaved($, { sent: left, compact: fresh * AFTER_COMPACT * ceiling, removed: Math.max(0, diff), over: Math.max(0, -diff), agent: r.agent ?? 0 }, r.sub === true)
+      const removed = Math.max(0, diff), over = Math.max(0, -diff)
+      noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0 })
+      void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)
   }
   if (r.sub) {

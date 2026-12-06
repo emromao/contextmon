@@ -8,18 +8,23 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'over', 'agent', 'rewrite', 'rerun', 'compact'] as const
+const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'compact'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
 const SETTLE_MS = 3_600_000
 const SPANS = [1, 7, 30] as const
 const KEPT_DAYS = 30
-// A token the prune makes the cache write again costs a write (2x) in place of a read (0.1x): 19 reads.
-// shortcut: a main session on the 5 min cache costs 11.5 reads too, count the cache lifetime with each rewrite when that matters.
-const REWRITE_READS = 19
-// Subagents keep the 5 min cache: a write costs 1.25x, 11.5 reads.
-const SUB_REWRITE_READS = 11.5
+/** Prices as multiples of 1 uncached input token. In a test of a subscription plan's 5-hour meter
+ * (2026-11-30, 1 account, 1 model), a cache read cost 0.02 of a 1-hour write and a 5-minute write cost as much as a 1-hour write.
+ * Input and output keep the list ratio to a 1-hour write. The API list prices differ: a read 0.05, a 5-minute write 1.25. */
+export const PRICE = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 } as const
+
+/** Weighted tokens the prune saved: what the model session with no prune pays more. */
+export const netSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) + (t.compact ?? 0) - (t.rerun ?? 0)
+/** The modelled cost with no prune. */
+export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
+
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
 export const IMAGE_TOKENS = 1600
 
@@ -61,7 +66,7 @@ export function parseSaved(text: string): SavedFile {
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   if (o.v !== 3) return zero()
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact) })
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
     for (const [kind, value] of Object.entries(o.shorten)) {
@@ -75,7 +80,7 @@ export function parseSaved(text: string): SavedFile {
   return { v: 3, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, rewrite: 0, rerun: 0, compact: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, compact: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -264,37 +269,36 @@ export function savedTable(spans: unknown): string[] {
   if (!Array.isArray(spans)) return ['Saved: unknown, the read failed']
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
-  const net = (t: Saved) => t.removed - t.over
   const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
-  type Field = 'rewrite' | 'rerun' | 'compact'
-  const price = (field: Field, reads: number) => reads + (field === 'compact' ? 1 / AFTER_COMPACT : 0)
-  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan, field: Field) => number, agentRow = true, spanHead = false) => {
-    const all = (x: SavedSpan) => pick(x).sent + net(pick(x))
-    const saved = (x: SavedSpan) => net(pick(x)) - cost(x, 'rewrite') - cost(x, 'rerun') + cost(x, 'compact')
-    const row = (label: string, f: (x: SavedSpan) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(x))
+  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, spanHead = false) => {
+    const row = (label: string, f: (t: Saved) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(pick(x)))
+    const weighted = (label: string, value: (t: Saved) => number) => row(label, t => withShare(signed(value(t)), share(value(t), baseCost(t))))
     return [
       // Only the first table names the spans.
       spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
-      row('Tokens removed', x => withShare(`${signed(net(pick(x)))} / ${short(all(x))}`, share(net(pick(x)), all(x)))),
-      ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0).padStart(11))] : []),
-      row('Cache rewrite cost', x => withShare(signed(-cost(x, 'rewrite')), share(-cost(x, 'rewrite'), all(x)))),
-      row('Baseline compactions', x => withShare(short(cost(x, 'compact')), share(cost(x, 'compact'), all(x)))),
-      row('Net saved', x => withShare(signed(saved(x)), share(saved(x), all(x)))),
-      row('Tokens fetched again', x => withShare(short(pick(x).rerun), share(pick(x).rerun, all(x)))),
+      row('Cost with the prune', t => short(t.cost ?? 0).padStart(11)),
+      row('Cost with no prune', t => short(baseCost(t)).padStart(11)),
+      weighted('Net saved', netSaved),
+      weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0)),
+      weighted('  Cache rewrites', t => -(t.rewrite ?? 0)),
+      weighted('  Compactions avoided', t => t.compact ?? 0),
+      weighted('  Fetched again', t => -(t.rerun ?? 0)),
+      row('Tokens removed', t => signed(t.removed - t.over).padStart(11)),
+      ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
+      row('Requests priced', t => String(t.steps ?? 0).padStart(11)),
     ]
   }
   // A span from an older version has no split until the pane reads the files again.
   const split = (x: SavedSpan) => x.split ?? 0
-  const subCost = (x: SavedSpan, k: Field) => price(k, SUB_REWRITE_READS) * (split(x) ? x.sub[k] ?? 0 : 0)
   const largest = s.at(-1)?.shorten ?? {}
   const kinds = [...new Set(s.flatMap(x => Object.keys(x.shorten ?? {})))].sort((a, b) => (largest[b]?.tokens ?? 0) - (largest[a]?.tokens ?? 0))
   return [
-    ...table('Saved', x => x.days, x => x.total, (x, k) => price(k, REWRITE_READS) * ((x.total[k] ?? 0) - (split(x) ? x.sub[k] ?? 0 : 0)) + subCost(x, k), true, true),
+    ...table('Saved', x => x.days, x => x.total, true),
     ' ',
-    ...table('Main session', split, x => x.main, (x, k) => price(k, REWRITE_READS) * (x.main[k] ?? 0), false),
+    ...table('Main session', split, x => x.main),
     ' ',
     // The result cut shows once, in the first table.
-    ...table('Subagents', split, x => x.sub, subCost, false),
+    ...table('Subagents', split, x => x.sub),
     // Each number right-aligned under its column name; the blank-label row names the columns.
     ...(kinds.length ? [' ', renderRow('Shortened', () => SHORT_COLS), ...kinds.map(kind => renderRow(kind, x => {
       const t = x.shorten?.[kind]

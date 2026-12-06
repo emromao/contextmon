@@ -2,7 +2,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
-import { addSaved } from './saved'
+import { addSaved, AFTER_COMPACT, PRICE } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -33,22 +33,36 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 }
 
 let last: number | undefined
-type Step = { messageCount: number; jumped?: true; grown?: number }
+/** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a baseline compaction this request crossed, else 0. */
+export type Sent = { left: number; removed: number; over: number; ceiling: number }
+type Step = { messageCount: number; jumped: boolean; grown?: number; sent?: Sent }
 const steps = new Set<Step>()
 
 export function lastRequestMs(): number | undefined {
   return last
 }
 
-/** A step of the main loop starts; the returned function ends it and returns the jump's growth, or false for no jump. */
-export function enterMainStep(messageCount: number): () => false | { grown?: number } {
-  const step: Step = { messageCount }
+/** A step of the main loop starts; the returned function ends it and returns its jump and fetch measurements. */
+export function enterMainStep(messageCount: number): () => Step {
+  const step: Step = { messageCount, jumped: false }
   steps.add(step)
-  return () => (steps.delete(step), step.jumped ? { grown: step.grown } : false)
+  return () => (steps.delete(step), step)
 }
 
 // Subagents whose next step's request carries a jump; the fetch hook knows the agent by its request header.
 const subJumps = new Map<string, number | undefined>()
+
+const subSent = new Map<string, Sent>()
+
+export function noteSent(agent: string | undefined, sent: Sent): void {
+  if (agent === undefined) {
+    const step = [...steps].at(-1)
+    if (step) step.sent = sent
+  } else {
+    if (!subSent.has(agent) && subSent.size >= 200) subSent.delete(subSent.keys().next().value!)
+    subSent.set(agent, sent)
+  }
+}
 
 /** The request of a subagent made a jump; its step logs the cache numbers. */
 export function noteSubJump(agent: string, grown?: number): void {
@@ -62,20 +76,36 @@ export function noteJump(grown?: number): void {
   if (step) { step.jumped = true; step.grown = grown }
 }
 
-/** What a jump's request read from the cache and wrote, with the engine's causes of its latest miss; never rejects. */
-async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }, at: Promise<number>, grown: number | undefined, agent?: string): Promise<void> {
+const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
+
+/** Prices every request with usage and logs only jumps; never rejects. */
+async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
   const prev = streams.get(agent ?? 'main')
-  const write = usage.cache_creation_input_tokens ?? 0
-  const now = await at
-  const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
-  const extra = expired ? 0 : Math.max(0, write - (grown ?? 0))
-  void addSaved($, { rewrite: extra }, agent !== undefined)
-  const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
-  await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${write}, extra ${extra}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
+  try {
+    const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
+    const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
+    const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens)), five = write - hour
+    const w = hour > 0 ? PRICE.write1h : five > 0 ? PRICE.write5m : agent === undefined ? PRICE.write1h : PRICE.write5m
+    const input = tokens(u.input_tokens)
+    const cost = PRICE.in * input + PRICE.read * read + PRICE.write1h * hour + PRICE.write5m * five + PRICE.out * tokens(u.output_tokens)
+    const now = await at
+    const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
+    const p = expired ? w : PRICE.read
+    const k = sent && sent.left > 0 ? Math.min(2, Math.max(0.5, (input + read + write) / sent.left)) : 1
+    const gain = (sent?.removed ?? 0) * k * p, loss = (sent?.over ?? 0) * k * p
+    const extra = jumped && !expired ? Math.max(0, write - (grown ?? 0) * k) : 0
+    const rewrite = extra * (w - PRICE.read), compact = (sent?.ceiling ?? 0) * (PRICE.read + AFTER_COMPACT * (w - PRICE.read))
+    void addSaved($, { cost, gain, loss, rewrite, compact, steps: 1 }, agent !== undefined)
+    if (!jumped) return
+    const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
+    await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
+  } catch (error) {
+    try { await logError($, String(error)) } catch { /* Debug output must not break the step. */ }
+  }
 }
 
 export function mainStep(): { inFlight: number; messageCount?: number } {
-  return { inFlight: steps.size, ...[...steps].at(-1) }
+  return { inFlight: steps.size, messageCount: [...steps].at(-1)?.messageCount }
 }
 
 type Streams = Map<string, { prefix: number; atMs: number; misses: number }>
@@ -127,7 +157,9 @@ export function registerCache(on: On): void {
     if (step.agentId !== undefined) {
       const result = yield* next(step)
       const grown = subJumps.get(step.agentId)
-      if (subJumps.delete(step.agentId) && result.usage) void logCache($, result.usage, at, grown, step.agentId)
+      const jumped = subJumps.delete(step.agentId), sent = subSent.get(step.agentId)
+      subSent.delete(step.agentId)
+      if (result.usage) void priceStep($, result.usage, at, { jumped, grown, sent }, step.agentId)
       await alarm(streams, $, step.agentId, at, result.usage)
       return result
     }
@@ -137,7 +169,7 @@ export function registerCache(on: On): void {
       void at.then(t => { if (Number.isFinite(t)) last = t })
       const result = yield* next(step)
       const jump = leave()
-      if (jump && result.usage) void logCache($, result.usage, at, jump.grown)
+      if (result.usage) void priceStep($, result.usage, at, jump)
       await alarm(streams, $, undefined, at, result.usage)
       return result
     } finally {
