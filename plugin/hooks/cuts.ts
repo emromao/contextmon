@@ -11,7 +11,6 @@ const fileStart = '<system-reminder>\nResult of calling the Read tool:'
 const skillStart = 'Base directory for this skill:'
 const MAX_IMAGE_CHARS = 16 * 2 ** 20 // base64 chars, about 12 MiB of image
 const setting = { image: 'pruneImages', agent: 'pruneAgentOutput', skill: 'pruneSkills', file: 'pruneRestored', repeat: 'pruneRepeats' } as const
-export const enabledCut = (config: Config, c: StoredCut) => config.pruneEnabled && config[setting[c.kind]]
 
 function imageOf(block: Block) {
   const source = block?.source as { type?: unknown; data?: unknown; media_type?: unknown } | null
