@@ -209,7 +209,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - On a route without the engine's request line, only manual jumps work.
 - The engine counts the pruned size while the stored conversation grows. After release, a full conversation that exceeds the context window can still fail.
 - The prune file is written in one piece; a write over 4 MiB fails and the jump is skipped.
-- Riders stay in context: system messages stay separate, and reminder-only user text joins the note.
+- Riders stay in context: system messages stay separate, and reminder-only user text joins the note. A user note stands before the system messages that precede its run.
 - Compaction summarizes the pruned view. It names the prune file but can miss facts that appeared only in removed results.
 - Release sends the full conversation as one cold request and keeps pruning off for the rest of the session.
 - When the API rejects the first pruned request of a session, the session stays pruned: release it if each request fails.

@@ -8,7 +8,7 @@ import * as flow from '../hooks/fetchflow'
 import { unwrapNote } from '../hooks/notes'
 import { callHash } from '../hooks/reads'
 import { settle, type Fake } from './fake'
-import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, subBodyOf, sys, u } from './fetchhelp'
+import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, strip, subBodyOf, sys, u } from './fetchhelp'
 
 const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
 const on = { pruneEnabled: true, pruneThreshold: 1000, pruneKeepTurns: 0 }
@@ -172,11 +172,13 @@ fetchTest('a body with 4 marks skips the jump and does not read the settings aga
 fetchTest('a retry of a kept jump sends the same body and mark', async f => {
   config(f)
   answers.push(529)
-  const text = bodyOf(first)
+  const text = bodyOf([...first, sys('hook'), tool('t3'), big('t3'), a('done'), u('next')])
   await send(f, text)
   const jumped = out()
   await send(f, text) // The engine sends the same full body again.
   expect(out()).toEqual(jumped)
+  const hook = (jumped.messages as BodyMessage[]).findIndex(m => m.content === 'hook')
+  expect(jumped.messages[hook - 1]).toMatchObject({ role: 'user', content: [{ type: 'text', text: expect.stringContaining('contextmon prune:') }] })
   expect(out().messages[1]).toEqual(first[1])
   expect(out().messages[0].content[0].cache_control).toEqual(MARK)
   expect(f.events).toEqual(['prune'])
@@ -292,3 +294,72 @@ fetchTest('the mark stands off a system message, except before the first call of
   await send(f, bodyOf([u('p'), a('answer'), u('p2'), ...run]))
   expect(marked()).toEqual([2, 7])
 })
+
+fetchTest('a 2nd jump inside 1 turn reads the cache up to the note of the 1st jump', async f => {
+  config(f)
+  const marked = () => (out().messages as BodyMessage[]).flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
+  const isNote = (m: BodyMessage) => JSON.stringify(m).includes('contextmon prune')
+  const one = [u('p0'), a('answer'), u('p'), sys('rider'), tool('t1'), big('t1'), tool('t2'), big('t2'), tool('t3'), big('t3'), tool('t4'), res('t4'), tool('t5'), res('t5')]
+  await send(f, bodyOf(one))
+  const two = [...one, tool('t6'), big('t6'), tool('t7'), big('t7'), tool('t8'), big('t8'), tool('t9'), res('t9'), tool('t10'), res('t10')]
+  await send(f, bodyOf(two))
+  expect(f.rows.map(row => row.reason)).toEqual(['inside', 'inside'])
+  const first = (out().messages as BodyMessage[]).findIndex(isNote)
+  expect(marked()[0]).toBeGreaterThanOrEqual(first)
+})
+
+const stage = (k: number, riders: boolean): BodyMessage[] => [
+  tool('t' + (5 * k + 1)), big('t' + (5 * k + 1)), ...(riders ? [sys('rider ' + k)] : []),
+  tool('t' + (5 * k + 2)), big('t' + (5 * k + 2)), tool('t' + (5 * k + 3)), big('t' + (5 * k + 3)),
+  tool('t' + (5 * k + 4)), res('t' + (5 * k + 4)), tool('t' + (5 * k + 5)), res('t' + (5 * k + 5)),
+]
+
+// A mark turns string content into one text block; the API reads both forms as the same text.
+const normalized = (m: BodyMessage) => strip({ ...m, content: blocksOf(m) })
+
+fetchTest('a split result on the first call leaves the system note after both marked and unmarked system messages', async f => {
+  config(f)
+  const pair = { role: 'assistant', content: [...tool('t1').content, ...tool('t2').content] }
+  const body = [u('p0'), u('p1'), sys('one'), sys('two'), pair, big('t1'), big('t2'), tool('t3'), big('t3'), a('done'), u('next')]
+  const request = JSON.parse(bodyOf(body))
+  delete request.messages.at(-1).content[0].cache_control
+  request.messages[0].content[0].cache_control = MARK
+  await send(f, JSON.stringify(request))
+  const messages: BodyMessage[] = out().messages
+  expect(messages.map(m => m.role)).toEqual(['user', 'user', 'system', 'system', 'system', 'assistant', 'user'])
+  expect(JSON.stringify(messages[4])).toContain('contextmon prune: 3 tool calls')
+  const marks = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
+  expect(marks).toEqual([0, 3])
+  for (const i of marks) expect(messages.slice(0, i + 1).map(normalized)).toEqual(body.slice(0, i + 1).map(normalized))
+})
+
+for (const [name, head, riders] of [
+  ['A no hook message, a system message inside each run', [u('p0'), a('answer'), u('p')], true],
+  ['H hook message after the prompt, no system message inside the runs', [u('p0'), a('answer'), u('p'), sys('hook')], false],
+  ['K first turn of the body (kept form), a system message inside each run', [u('p'), sys('hook')], true],
+  ['K0 first turn of the body (kept form), no system message inside the runs', [u('p'), sys('hook')], false],
+] as const) {
+  fetchTest(name + ': four inside jumps mark the previous note', async f => {
+    config(f)
+    const body: BodyMessage[] = [...head]
+    let previous: BodyMessage[] = []
+    let note = -1
+    for (let k = 0; k < 4; k++) {
+      body.push(...stage(k, riders))
+      await send(f, bodyOf(body))
+      const messages: BodyMessage[] = out().messages
+      const marks = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
+      if (k > 0) {
+        expect(marks[0]).toBe(note)
+        expect(JSON.stringify(messages.slice(0, note + 1).map(normalized))).toBe(JSON.stringify(previous.slice(0, note + 1).map(normalized)))
+        expect(messages.some((m, i) => m.role === 'system' && messages[i + 1]?.role === 'user')).toBe(false)
+        expect(marks.some(i => messages[i]!.role === 'system')).toBe(false)
+      }
+      const notes = messages.flatMap((m, i) => JSON.stringify(m).includes('contextmon prune:') ? [i] : [])
+      expect(notes.length).toBe(k + 1)
+      note = notes[k]!
+      previous = messages
+    }
+    expect(f.rows.map(row => row.reason)).toEqual(['inside', 'inside', 'inside', 'inside'])
+  })
+}
