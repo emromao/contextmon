@@ -5,9 +5,10 @@ const SECTION = /^(?:# |The following (?:deferred tools|MCP servers|skills) |Ava
 const SKILLS = 'The following skills are available'
 const STYLE = '# Output Style'
 // The level-1 headings that can follow the output style, as whole lines: `# Language Rules` is a heading of the style.
+// shortcut: a style heading with exactly one of these names reads as the end of the style, upgrade when a style uses one.
 const AFTER_STYLE = /^# (?:Language|MCP Server Instructions)(?:\n|$)/
 
-/** The output style, language, agent list and skill list leave the first system message and become the last system block. Every other section stays: the tool lists and the MCP instructions differ between starts. An output style with a level-1 heading of its own has no known end, so then every section stays. */
+/** The output style, language, agent list and skill list leave the first system message and become the last system block. Every other section stays: the tool lists and the MCP instructions differ between starts. An output style with a paragraph that starts with a level-1 heading of its own has no known end, so then every section stays. */
 function moveSections(body: Body): void {
   const message = body.messages.find(m => m.role === 'system')
   if (!message || !Array.isArray(body.system)) return
