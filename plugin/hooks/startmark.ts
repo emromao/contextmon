@@ -3,8 +3,11 @@ import { blocksOf, bodyKind, parseBody, type Body } from './body'
 const MOVED = /^(?:# Output Style|# Language\b|Available agent types for the Agent tool:|The following skills are available)/
 const SECTION = /^(?:# |The following (?:deferred tools|MCP servers|skills) |Available agent types )/
 const SKILLS = 'The following skills are available'
+const STYLE = '# Output Style'
+// The level-1 headings that can follow the output style.
+const AFTER_STYLE = /^# (?:Language\b|MCP Server Instructions\b)/
 
-/** The output style, language, agent list and skill list leave the first system message and become the last system block. Every other section stays: the tool lists and the MCP instructions differ between starts. */
+/** The output style, language, agent list and skill list leave the first system message and become the last system block. Every other section stays: the tool lists and the MCP instructions differ between starts. An output style with a level-1 heading of its own has no known end, so then every section stays. */
 function moveSections(body: Body): void {
   const message = body.messages.find(m => m.role === 'system')
   if (!message || !Array.isArray(body.system)) return
@@ -12,12 +15,14 @@ function moveSections(body: Body): void {
   for (const block of blocks) {
     if (block?.type !== 'text' || typeof block.text !== 'string') continue
     const move: string[] = [], stay: string[] = []
-    let moving = false, list = false, skills = false, fence = ''
+    let moving = false, list = false, skills = false, style = false, fence = ''
     for (const p of block.text.split('\n\n')) {
       // The skill list ends at the first paragraph that is no list item.
       if (list && !p.startsWith('- ')) moving = list = false
       // A paragraph inside a code fence starts no section.
       if (!fence && SECTION.test(p)) {
+        if (style && p.startsWith('# ') && !AFTER_STYLE.test(p)) return
+        style = p.startsWith(STYLE)
         moving = MOVED.test(p)
         list = p.startsWith(SKILLS)
         skills ||= list

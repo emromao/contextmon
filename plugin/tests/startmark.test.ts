@@ -44,6 +44,19 @@ test('moveStartMark with sections: the style, agent and skill sections become th
   expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
   expect(body.messages[1]).toEqual({ role: 'system', content: NOTE_LEFT })
 })
+test('moveStartMark with sections: a style with its own level-1 heading stays whole', () => {
+  const note = NOTE.replace('rule\n\n# Language', 'rule\n\n# Rules\nr1\n\n# Language')
+  const body = JSON.parse(moveStartMark(request({ note }), true)!)
+  expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
+  expect(body.system).toEqual([SYSTEM[0], SYSTEM[1], SYSTEM[2], block('last')])
+  expect(body.messages[1]).toEqual({ role: 'system', content: note })
+})
+test('moveStartMark with sections: a level-1 heading after a level-2 heading of the style keeps the style whole', () => {
+  const note = NOTE.replace('rule\n\n# Language', 'rule\n\n## Sub\ns1\n\n# Rules\nr1\n\n# Language')
+  const body = JSON.parse(moveStartMark(request({ note }), true)!)
+  expect(body.system).toEqual([SYSTEM[0], SYSTEM[1], SYSTEM[2], block('last')])
+  expect(body.messages[1]).toEqual({ role: 'system', content: note })
+})
 test('moveStartMark with sections: the tool lists between the sections stay in the message', () => {
   const note = 'hooks\n\n# Output Style: s\nrule\n\n# Language\nen\n\n' + TOOLS + '\n\nAvailable agent types for the Agent tool:\n- x: y\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate'
   const body = JSON.parse(moveStartMark(request({ note }), true)!)
