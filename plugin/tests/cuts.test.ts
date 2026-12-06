@@ -1,7 +1,7 @@
 import { readSaved } from '../hooks/saved'
 import { expect, test } from 'claude-code/testing'
 import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter } from '../hooks/cuts'
-import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, u } from './fetchhelp'
+import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, strip, u } from './fetchhelp'
 import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
 import { configPath } from '../hooks/config'
@@ -74,7 +74,8 @@ for (const [kind, key, value] of examples) {
     f.files.set(config, JSON.stringify({ pruneEnabled: true }))
     dropSettings()
     await send(f, messages)
-    expect(JSON.stringify(out().messages)).not.toBe(first)
+    // A switch turned off keeps the stored cuts: the old messages stay as they were sent.
+    expect(JSON.stringify(out().messages)).toBe(first)
   })
 }
 fetchTest('system hook segments: remove exact older copies and replay only with a later message', async f => {
@@ -206,4 +207,91 @@ test('agent: the cut runs from the result to the end of the notification', () =>
   expect([c?.kind, c?.text.slice(c.start, c.end)]).toEqual(['agent', 'short</result>' + tail])
   expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }])[0]?.content)
     .toEqual([{ type: 'text', text: '<system-reminder>\n<task-notification><summary>done</summary><result>cut</result></task-notification>\n</system-reminder>' }])
+})
+
+// A new cut lands at or after the cache mark of its request, or anywhere on an expired cache.
+const notified: BodyMessage = { role: 'user', content: [{ type: 'text', text: '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n' + agent }] }
+const big = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(3200) }] })
+const ranTurn = (head: BodyMessage[]): BodyMessage[] => [...head, call('t1'), big('t1'), call('t2'), big('t2'), a('done')]
+const markLogged = (f: { logs: string[] }) => / mark=(\d+) /.exec(f.logs.filter(l => l.includes('prune fetch')).at(-1)!)?.[1]
+const turnEndKeys = { pruneEnabled: true, pruneThreshold: 1000, pruneKeepTurns: 0, pruneInsideTurn: false, pruneAgentOutput: true }
+
+fetchTest('a turn-end jump leaves an agent result 3 messages before the mark', async f => {
+  f.files.set(config, JSON.stringify(turnEndKeys))
+  const turn = ranTurn([u('p'), a('one'), notified, a('two'), sys('s'), a('three')])
+  await send(f, turn)
+  const before = markLogged(f)
+  await send(f, [...turn, u('next')])
+  expect(f.rows.some(row => row.event === 'prune')).toBe(true)
+  expect(out().messages[2]).toEqual(notified)
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
+  expect([before, markLogged(f)]).toEqual(['5', '5'])
+})
+
+fetchTest('a turn-end jump cuts an agent result in the marked message and moves the mark 1 message back', async f => {
+  f.files.set(config, JSON.stringify(turnEndKeys))
+  const turn = ranTurn([u('p'), a('one'), a('two'), a('three'), a('four'), notified])
+  await send(f, turn)
+  const before = markLogged(f)
+  await send(f, [...turn, u('next')])
+  expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind)).toEqual(['agent'])
+  expect(out().messages[5]).not.toEqual(notified)
+  expect([before, markLogged(f)]).toEqual(['5', '4'])
+})
+
+fetchTest('an idle jump on an expired cache cuts below the mark', async f => {
+  f.files.set(config, JSON.stringify(turnEndKeys))
+  const turn = ranTurn([u('p'), a('one'), notified, a('two'), sys('s'), a('three')])
+  await send(f, turn)
+  f.clock.ms += 3_600_000 + 61_000
+  await send(f, [...turn, u('next')])
+  expect(f.rows.some(row => row.event === 'prune' && row.reason === 'idle')).toBe(true)
+  expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind)).toEqual(['agent'])
+  expect(out().messages[2]).not.toEqual(notified)
+})
+
+fetchTest('pruneRestored turned on at request 3 of a summary cuts nothing', async f => {
+  const file = (text: string) => ({ role: 'user', content: [{ type: 'text', text }, { type: 'text', text: 'prompt' }] })
+  const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, file(restored), call('a'), res('a'), a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneThreshold: 500000 }))
+  await send(f, messages)
+  expect(JSON.parse(f.files.get(STATE)!).restored).toBeDefined()
+  await send(f, messages)
+  const second = JSON.stringify(out().messages)
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneThreshold: 500000, pruneRestored: true }))
+  dropSettings()
+  await send(f, messages)
+  expect(JSON.stringify(out().messages)).toBe(second)
+  expect(f.rows.filter(row => row.event === 'prune-cut')).toEqual([])
+})
+
+fetchTest('pruneAgentOutput turned off after a stored cut keeps the cut', async f => {
+  const messages = [u('before'), call('a'), { ...res('a'), content: [...blocksOf(res('a')), notified.content[0] as never] }, a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneAgentOutput: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind)).toEqual(['agent'])
+  await send(f, messages)
+  const cut = JSON.stringify(out().messages)
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  dropSettings()
+  await send(f, messages)
+  expect(JSON.stringify(out().messages)).toBe(cut)
+})
+
+fetchTest('a restored-file cut with no stored run still replays with pruneEnabled off', async f => {
+  const file = (text: string) => ({ role: 'user', content: [{ type: 'text', text }, { type: 'text', text: 'prompt' }] })
+  const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, file(restored), call('a'), res('a'), a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneThreshold: 500000, pruneRestored: true }))
+  await send(f, messages)
+  await send(f, messages)
+  const state = JSON.parse(f.files.get(STATE)!)
+  expect([state.runs, state.cuts.map((c: { kind: string }) => c.kind)]).toEqual([[], ['file']])
+  // With pruneEnabled off the prune sets no cache mark of its own, so compare the blocks without marks.
+  const cut = JSON.stringify(strip(out().messages[1]))
+  expect(cut).not.toContain('file contents')
+  f.files.set(config, JSON.stringify({ pruneEnabled: false }))
+  dropSettings()
+  await send(f, messages)
+  expect(JSON.stringify(strip(out().messages[1]))).toBe(cut)
 })

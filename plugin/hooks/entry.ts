@@ -24,8 +24,11 @@ export function skillStubs(text: string): string {
 
 // Copies seen per session, loop and text: `<session>\0<agentId or main>\0<text>`. Memory only.
 const counts = new Map<string, number>()
-// Sessions this process resumed, until their first main turn ends: the engine asks the stored rows again.
-const resumed = new Set<string>()
+// Sessions whose start this module instance saw, so every row it is asked is new: a resume, a reload or an update asks the stored rows again.
+const counting = new Set<string>()
+// Sessions it passed a main row for while not counting: the first main turn end after that starts the count. A subagent ask arms nothing.
+// shortcut: another plugin that joins the chain while this instance stays can ask stored rows again; stamp the kept copy's text when that shows.
+const asked = new Set<string>()
 
 /** Undefined: pass; null: drop; a string: the new text. */
 async function decide($: EngineInterface, e: { type: string; text: string; origin: { kind: string }; agentId?: string }): Promise<string | null | undefined> {
@@ -43,7 +46,10 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
   }
   if (!cfg.entryRepeats) return undefined
   const id = await $.session.id()
-  if (resumed.has(id)) return undefined
+  if (!counting.has(id)) {
+    if (e.agentId === undefined) asked.add(id)
+    return undefined
+  }
   // Read and count with no await between: the engine asks for several rows at overlapping times.
   const key = `${id}\0${e.agentId ?? 'main'}\0${e.text}`
   const seen = counts.get(key) ?? 0
@@ -65,12 +71,13 @@ export function registerEntry(on: On): void {
     return next(d === undefined ? e : { ...e, text: d })
   })
   on('classic.SessionStart', async (_$, e, next) => {
-    if (e.source === 'resume') resumed.add(e.session_id)
+    if (e.source === 'resume' || e.source === 'fork') counting.delete(e.session_id)
+    else counting.add(e.session_id)
     return next(e)
   })
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) await $.session.id().then(id => void resumed.delete(id), (err: unknown) => logError($, `contextmon: the entry rules' turn end: ${err}`))
+    if (e.agentId === undefined) await $.session.id().then(id => { if (asked.delete(id)) counting.add(id) }, (err: unknown) => logError($, `contextmon: the entry rules' turn end: ${err}`))
     return r
   })
   on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {

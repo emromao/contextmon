@@ -175,7 +175,7 @@ Automatic jumps need the engine's own request line, which it sends only on its f
 
 When the state file is missing or unreadable, contextmon tries the session’s transcript copy. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
 
-A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. Turning off `pruneEnabled` or stopping new jumps does not stop replacements.
+A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
 
 | Cause | When the session releases automatically |
 | --- | --- |
@@ -202,6 +202,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A cut image whose file is deleted cannot come back.
 - An image in the first prompt of a session, or in the first prompt after a compaction, is not cut: the session's start context follows that prompt, and a cut there writes all of it to the cache again.
 - With `pruneRestored` on, a file attached to the first prompt after a compaction is cut with the restored files.
+- A new cut of `pruneImages`, `pruneAgentOutput`, `pruneSkills` or `pruneRepeats` applies only at or after the cache mark of its request, or anywhere after the cache lifetime; `pruneRestored` cuts only at the first request after a compaction, so turning it on later cuts nothing until the next compaction.
 - `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
 - `pruneRepeatParts` found no repeated section in 12 measured sessions.
 - The prune file holds text, including `## thinking` sections for unredacted thinking from removed assistant steps. Image and document blocks from tool results are not stored as text.
@@ -249,7 +250,7 @@ The events log keeps about 1 MiB, so event-based numbers cover a short window.
 
 The entry rules change a row the engine adds before it is stored, so the row stays changed in later requests. They apply to subagent rows too and log an `entry-cut` event per change.
 - `subBatchRule` adds 1 text block to the end of the first prompt of a subagent, on each of its requests: send the read-only tool calls that do not depend on each other in 1 message. A subagent keeps what it got at its first request, so the switch acts on the subagents that start after it changes, and the start of a subagent that runs stays the same. The list of the subagents with the rule is in memory: a subagent that goes on after a restart goes on without the rule. A fork gets no rule.
-- `entryRepeats` counts the copies of each output style reminder text per session and subagent, in memory. A compaction starts the count again. In a process that resumed a session, every row passes until the first turn ends, so the stored rows the engine asks again keep their answer. Limit: with 9 of 10 copies gone, the output style can drift.
+- `entryRepeats` counts the copies of each output style reminder text per session and subagent, in memory. A compaction starts the count again. A plugin instance that did not see the session start (a resume, a fork, a reload or an update) passes every row until the first main turn that asked one has ended, so the stored rows the engine asks again keep their answer. Limit: with 9 of 10 copies gone, the output style can drift.
 - `entrySkills` replaces each skill's text with a note to load it again. Limit: the model gets a skill's rules back only with a Skill call.
 
 ## Cache rules

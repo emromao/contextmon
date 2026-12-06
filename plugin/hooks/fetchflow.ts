@@ -3,7 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
-import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
+import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
@@ -470,7 +470,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (taken === 'failed') return undefined
         if (taken) state = taken
       }
-      const dryOnly = !state.runs.length && !state.flag && !config.pruneEnabled
+      const dryOnly = !state.runs.length && !state.cuts?.length && !state.flag && !config.pruneEnabled
       if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       const body = parseBody(text)
       if (!body) {
@@ -580,9 +580,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           }
         }
         const automatic = !runs && activeMain && config.pruneEnabled && state.stopped === undefined
+        let idleGap = false
         if (automatic) {
           const ttl = stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
-          const idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
+          idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
           const rules = jumpRules(config)
           let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap)
           if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
@@ -610,7 +611,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const keep = !automatic && flag && 'keep' in flag ? flag.keep : config.pruneKeepTurns
             const kept = finished[Math.max(0, finished.length - keep)] ?? turns.at(-1)!
             const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
-            const cutStart = turns.find(t => t.end > runs[0]!.start)!.start
+            const turnStart = turns.find(t => t.end > runs[0]!.start)!.start
+            // Below this request's mark a new cut would make the API write every later message again; on an expired cache it costs nothing.
+            const cutStart = idleGap ? turnStart : Math.max(turnStart, markAt)
             const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
             if (plan) {
               copies += sumCopies(plan.runs)
@@ -652,24 +655,27 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (activeMain) lastMainAt = now
       let agentTokens = 0
       const before = messages
-      if (kind === 'main' && config.pruneEnabled) {
+      if (kind === 'main') {
         const opener = blocksOf(body.messages.find(m => m.role === 'user') ?? { role: 'user', content: [] })[0]
         const summary = opener?.type === 'text' && typeof opener.text === 'string' && opener.text.startsWith('This session is being continued from a previous conversation') ? opener.text : undefined
         // Each compaction writes a new summary, so the first request that shows an unseen summary is the first after it.
         const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
-        if (config.pruneRestored && seen !== undefined && state.restored !== seen) {
+        // Stored whatever pruneRestored says: a later flip then finds the summary seen and cuts nothing below the mark.
+        // shortcut: with pruneEnabled off the summary stays unseen, so turning it on later cuts the restored files 1 time below the mark; store it then too when that shows.
+        if (config.pruneEnabled && seen !== undefined && state.restored !== seen) {
           // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
-          const added = await planCuts(messages, config, cuts, { start: 0, end: messages.length })
-          cuts = [...cuts, ...added.cuts]
+          const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: messages.length }) : undefined
+          if (added) cuts = [...cuts, ...added.cuts]
           await saveState($, { ...await loadState($), ...(cuts.length ? { cuts } : {}), restored: seen })
-          cutEvents($, added.stats)
+          if (added) cutEvents($, added.stats)
         }
+        // A switch flip leaves the stored cuts: dropping one would change a message below the mark.
         if (cuts.length) {
-          const enabled = cuts.filter(c => enabledCut(config, c))
-          agentTokens = estimateChars(agentCutChars(messages, enabled))
-          messages = applyCuts(messages, enabled)
+          agentTokens = estimateChars(agentCutChars(messages, cuts))
+          messages = applyCuts(messages, cuts)
         }
-        if (config.pruneRepeatParts) messages = dedupeSections(messages)
+        // shortcut: a flip of pruneRepeatParts, or a repeat cut whose later copy left, rewrites the request 1 time; store the decision per section when that costs.
+        if (config.pruneEnabled && config.pruneRepeatParts) messages = dedupeSections(messages)
       }
       const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
       logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)

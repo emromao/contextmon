@@ -46,6 +46,7 @@ test('entry: at the defaults every row passes', async ($, on) => {
 
 test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async ($, on) => {
   const b = setup(on, { entryRepeats: true })
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   const out = await ask($, style(), 12)
   expect(out.map((t, i) => (t === null ? i + 1 : 0)).filter(Boolean)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 12])
   expect(out[0]).toBe(STYLE)
@@ -55,12 +56,14 @@ test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async (
 
 test('entryRepeats: overlapping asks still pass only 1 copy', async ($, on) => {
   setup(on, { entryRepeats: true })
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   const out = await Promise.all(Array.from({ length: 10 }, () => $.prompt.attachment(style())))
   expect(out.filter(r => r.text !== null).length).toBe(1)
 })
 
 test('entryRepeats: a new text, another type or a subagent count apart', async ($, on) => {
   setup(on, { entryRepeats: true })
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   await ask($, style(), 2)
   expect((await $.prompt.attachment(style('Other Mill output style is active.'))).text).toBe('Other Mill output style is active.')
   expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBe(STYLE)
@@ -73,6 +76,7 @@ test('entryRepeats: a new text, another type or a subagent count apart', async (
 
 test('entryRepeats: a compaction resets the counters', async ($, on) => {
   setup(on, { entryRepeats: true })
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   await ask($, style(), 3)
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
   expect(await ask($, style(), 2)).toEqual([STYLE, null])
@@ -84,6 +88,26 @@ test('entryRepeats: a resumed session passes every row until its first turn ends
   expect(await ask($, style(), 4)).toEqual([STYLE, STYLE, STYLE, STYLE])
   await $.turn.complete(turnEnd())
   expect(await ask($, style(), 2)).toEqual([STYLE, null])
+})
+
+test('entryRepeats: an instance that saw no SessionStart passes every row until a main turn that asked one ends', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  expect(await ask($, style(), 12)).toEqual(Array(12).fill(STYLE))
+  await $.turn.complete(turnEnd())
+  expect(await ask($, style(), 10)).toEqual([STYLE, ...Array(9).fill(null)])
+})
+
+test('entryRepeats: a subagent ask before a main turn end starts no count', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBe(STYLE)
+  await $.turn.complete(turnEnd())
+  expect(await ask($, style(), 2)).toEqual([STYLE, STYLE])
+})
+
+test('entryRepeats: a turn end with no ask before it starts no count', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  await $.turn.complete(turnEnd())
+  expect(await ask($, style(), 3)).toEqual([STYLE, STYLE, STYLE])
 })
 
 test('entrySkills: 3 sections become stubs, the header stays, bodies go', async ($, on) => {
@@ -124,11 +148,15 @@ test('entry: a failing dependency passes the row', async ($, on) => {
 // Direct calls on this module copy: a test's bottom hook cannot answer a landed session.load.
 test('entryRepeats: a landed swap lets the next copy pass, a skipped swap keeps the count', async () => {
   const f = fake({ files: { '/h/.claude/contextmon/config.json': '{"entryRepeats":true}' } })
-  let attach!: HookFor<'prompt.attachment'>, load!: HookFor<'session.load'>
-  registerEntry(((event: string, ...rest: unknown[]) => { if (event === 'prompt.attachment') attach = rest.at(-1) as never }) as On)
+  let attach!: HookFor<'prompt.attachment'>, load!: HookFor<'session.load'>, start!: HookFor<'classic.SessionStart'>
+  registerEntry(((event: string, ...rest: unknown[]) => {
+    if (event === 'prompt.attachment') attach = rest.at(-1) as never
+    if (event === 'classic.SessionStart') start = rest.at(-1) as never
+  }) as On)
   registerFlow(((event: string, ...rest: unknown[]) => { if (event === 'session.load') load = rest.at(-1) as never }) as On)
   const copy = async () => (await attach(f.$, style('Swap Mill output style is active.'), (async (e: { text: string }) => ({ text: e.text })) as never) as { text: string | null }).text
   const swap = (result: object) => load(f.$, { messages: [] } as never, (async () => result) as never)
+  await start(f.$, { source: 'startup', session_id: 'ca-1' } as never, (async (e: unknown) => e) as never)
   expect([await copy(), await copy()]).toEqual(['Swap Mill output style is active.', null])
   expect((await readSaved(f.$))?.[0]?.by.entryRepeats).toBe(f.rows[0]!.tokens)
   await swap({ skip: 'veto' })
