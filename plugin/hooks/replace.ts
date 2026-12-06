@@ -10,9 +10,14 @@ export function replace(messages: BodyMessage[], replacements: Replacement[]) {
   let at = 0
   for (const { span, run } of replacements.sort((a, b) => a.span.start - b.span.start)) {
     out.push(...messages.slice(at, span.start))
-    const { note, riders } = replacementFor(messages, span, run.note, out.at(-1)?.role === 'system' ? 'system' : 'user', run.kept === true, run.drop)
+    // A user note stands before the system messages that precede its run: a user message after one is refused, and a mark stands on no system message.
+    let lead = out.length
+    while (lead > 0 && out[lead - 1]!.role === 'system') lead--
+    // shortcut: a note that would land at index 0 or 1 keeps the system role in place (that body shape is unproven at the API), upgrade when a live request proves it.
+    const role = lead < out.length && lead <= 1 ? 'system' : 'user'
+    const { note, riders } = replacementFor(messages, span, run.note, role, run.kept === true, run.drop)
     for (const message of note) notes.set(message, run.first)
-    out.push(...note, ...riders)
+    out.push(...note, ...(note[0]!.role === 'user' ? out.splice(lead) : []), ...riders)
     at = span.end
   }
   out.push(...messages.slice(at))
