@@ -457,10 +457,10 @@ for (const status of [200, 400]) {
     expect(sent[0]).toBe(given[0])
     expect(leave().sent).toEqual(status === 200 ? { left: 0, removed: 0, over: 0, ceiling: 0, readback: true } : undefined)
   }, { id: 'rb-main-' + status })
-  fetchTest('an unchanged subagent read-back request books its whole cost as fetched again after status ' + status, async f => {
+  for (const below of [false, true]) fetchTest('an unchanged subagent read-back request ' + (below ? 'below' : 'over') + ' the floor books its whole cost as fetched again after status ' + status, async f => {
     f.files.set('/h/.claude/contextmon/config.json', JSON.stringify({ pruneEnabled: true, pruneSubagents: true }))
-    // No engine mark: the hook cannot mark, so a turn over the floor goes out unchanged.
-    const messages: BodyMessage[] = [u('p'), ...Array.from({ length: 20 }, (_, i) => [call('s' + i), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's' + i, content: 'x'.repeat(i === 1 ? 240_000 : 10) }] } as BodyMessage]).flat(), readCall('s1r'), readRes('s1r')]
+    // No engine mark: the hook cannot mark, so a turn over the floor goes out unchanged; a turn below the floor returns before that.
+    const messages: BodyMessage[] = below ? [u('p'), readCall('s1r'), readRes('s1r')] : [u('p'), ...Array.from({ length: 20 }, (_, i) => [call('s' + i), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's' + i, content: 'x'.repeat(i === 1 ? 240_000 : 10) }] } as BodyMessage]).flat(), readCall('s1r'), readRes('s1r')]
     const e = eventOf(JSON.stringify({ model: 'm', system: [{ type: 'text', text: 'x; cc_is_subagent=true;' }], messages }))
     Object.assign(e.init.headers, { 'x-claude-code-agent-id': 'w1' })
     let hook!: HookFor<'turn.step'>
@@ -472,8 +472,8 @@ for (const status of [200, 400]) {
     }) as never).next()
     await settle()
     expect(sent[0]).toBe(e)
-    expect(savedFile(f, 'rb-sub-' + status).sub).toMatchObject({ steps: 1, cost: 100 * PRICE.in, rerun: status === 200 ? 100 * PRICE.in : 0, gain: 0, loss: 0, rewrite: 0 })
-  }, { id: 'rb-sub-' + status })
+    expect(savedFile(f, 'rb-sub-' + status + below).sub).toMatchObject({ steps: 1, cost: 100 * PRICE.in, rerun: status === 200 ? 100 * PRICE.in : 0, gain: 0, loss: 0, rewrite: 0 })
+  }, { id: 'rb-sub-' + status + below })
 }
 for (const extra of [false, true]) {
   fetchTest(extra ? 'a removed call beside a prune read books its rerun before the send' : 'a read-back request books no rerun before the send', async f => {
