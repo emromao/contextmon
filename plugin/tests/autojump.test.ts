@@ -314,12 +314,30 @@ const stage = (k: number, riders: boolean): BodyMessage[] => [
   tool('t' + (5 * k + 4)), res('t' + (5 * k + 4)), tool('t' + (5 * k + 5)), res('t' + (5 * k + 5)),
 ]
 
-const hook: BodyMessage = { role: 'system', content: [{ type: 'text', text: 'hook' }] }
+// A mark turns string content into one text block; the API reads both forms as the same text.
+const normalized = (m: BodyMessage) => strip({ ...m, content: blocksOf(m) })
+
+fetchTest('a split result on the first call leaves the system note after both marked and unmarked system messages', async f => {
+  config(f)
+  const pair = { role: 'assistant', content: [...tool('t1').content, ...tool('t2').content] }
+  const body = [u('p0'), u('p1'), sys('one'), sys('two'), pair, big('t1'), big('t2'), tool('t3'), big('t3'), a('done'), u('next')]
+  const request = JSON.parse(bodyOf(body))
+  delete request.messages.at(-1).content[0].cache_control
+  request.messages[0].content[0].cache_control = MARK
+  await send(f, JSON.stringify(request))
+  const messages: BodyMessage[] = out().messages
+  expect(messages.map(m => m.role)).toEqual(['user', 'user', 'system', 'system', 'system', 'assistant', 'user'])
+  expect(JSON.stringify(messages[4])).toContain('contextmon prune: 3 tool calls')
+  const marks = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
+  expect(marks).toEqual([0, 3])
+  for (const i of marks) expect(messages.slice(0, i + 1).map(normalized)).toEqual(body.slice(0, i + 1).map(normalized))
+})
+
 for (const [name, head, riders] of [
   ['A no hook message, a system message inside each run', [u('p0'), a('answer'), u('p')], true],
   ['H hook message after the prompt, no system message inside the runs', [u('p0'), a('answer'), u('p'), sys('hook')], false],
-  ['K first turn of the body (kept form), a system message inside each run', [u('p'), hook], true],
-  ['K0 first turn of the body (kept form), no system message inside the runs', [u('p'), hook], false],
+  ['K first turn of the body (kept form), a system message inside each run', [u('p'), sys('hook')], true],
+  ['K0 first turn of the body (kept form), no system message inside the runs', [u('p'), sys('hook')], false],
 ] as const) {
   fetchTest(name + ': four inside jumps mark the previous note', async f => {
     config(f)
@@ -333,7 +351,7 @@ for (const [name, head, riders] of [
       const marks = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
       if (k > 0) {
         expect(marks[0]).toBe(note)
-        expect(JSON.stringify(messages.slice(0, note + 1).map(strip))).toBe(JSON.stringify(previous.slice(0, note + 1).map(strip)))
+        expect(JSON.stringify(messages.slice(0, note + 1).map(normalized))).toBe(JSON.stringify(previous.slice(0, note + 1).map(normalized)))
         expect(messages.some((m, i) => m.role === 'system' && messages[i + 1]?.role === 'user')).toBe(false)
         expect(marks.some(i => messages[i]!.role === 'system')).toBe(false)
       }
