@@ -137,8 +137,14 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
       }
       totals.v = 3
       update(totals)
-      // shortcut: a crash mid-write loses this session's day, write to a temp file and rename when that matters.
-      await $.fs.write(path, JSON.stringify(totals))
+      const temp = path + '.' + crypto.randomUUID() + '.tmp'
+      try {
+        await $.fs.write(temp, JSON.stringify(totals))
+        await $.fs.rename(temp, path)
+      } catch (err) {
+        await $.fs.remove(temp).catch(() => undefined)
+        throw err
+      }
     } catch (err) {
       logError($, `contextmon: could not count the saving: ${err instanceof Error ? err.message : String(err)}`)
     }

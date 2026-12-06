@@ -164,6 +164,8 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
 // Module state, as the engine lets a registering call return nothing to keep.
 const streams: Streams = new Map()
 
+export function seedMain(atMs: number): void { streams.set('main', { prefix: 0, atMs, misses: 0 }) }
+
 /** Forgets the misses counted: after a swap they say nothing of the new conversation. */
 export function resetCache(): void { streams.clear() }
 

@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
+import { registerEntry } from '../hooks/entry'
 import { AFTER_COMPACT, PRICE } from '../hooks/saved'
 import { fake, settle } from './fake'
 import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf, usageCost } from '../hooks/cache'
@@ -135,6 +136,24 @@ test('registerCache: the step of a jump logs what its request read from the cach
   for await (const _ of $.turn.step({ ...step, index: 1 })) {}
   for (let i = 0; i < 500; i++) await Promise.resolve()
   expect(lines).toHaveLength(1)
+})
+
+test('a resumed session prices its first jump by its idle time', async () => {
+  let start!: HookFor<'classic.SessionStart'>, step!: HookFor<'turn.step'>
+  registerEntry(((event: string, fn: never) => { if (event === 'classic.SessionStart') start = fn }) as On)
+  registerCache(((_event: string, fn: never) => { step = fn }) as On)
+  for (const [seconds, extra] of [[60, 100], [undefined, 100], [4000, 0]] as const) {
+    resetCache()
+    const f = fake()
+    Object.assign(f.$.session, { usage: async () => ({}) })
+    await start(f.$, { source: 'resume', session_id: 'ca-1', ...(seconds === undefined ? {} : { seconds_since_last_response: seconds }) } as never, (async () => ({})) as never)
+    await step(f.$, { turnId: 't', index: 0, model: 'm', messageCount: 1 }, (async function* () {
+      noteJump()
+      return { usage: { cache_creation_input_tokens: 100 } }
+    }) as never).next()
+    await settle()
+    expect(f.rows.at(-1)?.reason).toBe('write 100, extra ' + extra)
+  }
 })
 
 for (const agent of [undefined, 'worker']) {

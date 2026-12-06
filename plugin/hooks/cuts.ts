@@ -209,8 +209,8 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
 
 export function cutEvents($: EngineInterface, stats: Map<StoredCut['kind'], { count: number; chars: number }>) {
   for (const [kind, { count, chars }] of stats) {
-    const tokens = estimateChars(Math.max(0, chars))
+    const tokens = kind === 'image' ? count * IMAGE_TOKENS : estimateChars(Math.max(0, chars))
     void logEvent($, 'prune-cut', tokens, kind + ' ' + count)
-    void addBy($, setting[kind], kind === 'image' ? count * IMAGE_TOKENS : tokens)
+    void addBy($, setting[kind], tokens)
   }
 }
