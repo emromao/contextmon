@@ -33,39 +33,45 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 }
 
 let last: number | undefined
-const steps = new Set<{ messageCount: number; jumped?: true }>()
+type Step = { messageCount: number; jumped?: true; grown?: number }
+const steps = new Set<Step>()
 
 export function lastRequestMs(): number | undefined {
   return last
 }
 
-/** A step of the main loop starts; the returned function ends it and tells if its request made a jump. */
-export function enterMainStep(messageCount: number): () => boolean {
-  const step: { messageCount: number; jumped?: true } = { messageCount }
+/** A step of the main loop starts; the returned function ends it and returns the jump's growth, or false for no jump. */
+export function enterMainStep(messageCount: number): () => false | { grown?: number } {
+  const step: Step = { messageCount }
   steps.add(step)
-  return () => (steps.delete(step), step.jumped === true)
+  return () => (steps.delete(step), step.jumped ? { grown: step.grown } : false)
 }
 
 // Subagents whose next step's request carries a jump; the fetch hook knows the agent by its request header.
-const subJumps = new Set<string>()
+const subJumps = new Map<string, number | undefined>()
 
 /** The request of a subagent made a jump; its step logs the cache numbers. */
-export function noteSubJump(agent: string): void {
-  if (subJumps.size >= 200) subJumps.delete(subJumps.values().next().value!)
-  subJumps.add(agent)
+export function noteSubJump(agent: string, grown?: number): void {
+  if (!subJumps.has(agent) && subJumps.size >= 200) subJumps.delete(subJumps.keys().next().value!)
+  subJumps.set(agent, grown)
 }
 
 /** The request of the newest step in flight made a jump. */
-export function noteJump(): void {
+export function noteJump(grown?: number): void {
   const step = [...steps].at(-1)
-  if (step) step.jumped = true
+  if (step) { step.jumped = true; step.grown = grown }
 }
 
 /** What a jump's request read from the cache and wrote, with the engine's causes of its latest miss; never rejects. */
-async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }, agent?: string): Promise<void> {
-  void addSaved($, { rewrite: usage.cache_creation_input_tokens ?? 0 }, agent !== undefined)
+async function logCache($: EngineInterface, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }, at: Promise<number>, grown: number | undefined, agent?: string): Promise<void> {
+  const prev = streams.get(agent ?? 'main')
+  const write = usage.cache_creation_input_tokens ?? 0
+  const now = await at
+  const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
+  const extra = expired ? 0 : Math.max(0, write - (grown ?? 0))
+  void addSaved($, { rewrite: extra }, agent !== undefined)
   const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
-  await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${usage.cache_creation_input_tokens ?? 0}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
+  await logEvent($, 'prune-cache', usage.cache_read_input_tokens ?? 0, `write ${write}, extra ${extra}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
 }
 
 export function mainStep(): { inFlight: number; messageCount?: number } {
@@ -73,6 +79,11 @@ export function mainStep(): { inFlight: number; messageCount?: number } {
 }
 
 type Streams = Map<string, { prefix: number; atMs: number; misses: number }>
+
+// Only the main loop past 5 minutes needs the transcript read for its lifetime.
+async function lifetime($: EngineInterface, agent: string | undefined, elapsed: number): Promise<number> {
+  return agent === undefined && elapsed > TTL_MS['5m'] && await sessionTtl($, await $.session.id().catch(() => '')) === '1h' ? TTL_MS['1h'] : TTL_MS['5m']
+}
 
 /** Counts the cache misses in a row of 1 stream (the main loop or 1 subagent) and reports the 3rd; never rejects. `at` is the start of the request. */
 async function alarm(streams: Streams, $: EngineInterface, agentId: string | undefined, at: Promise<number>, usage: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null): Promise<void> {
@@ -82,9 +93,8 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
     const now = await at
     const read = usage.cache_read_input_tokens ?? 0
     const write = usage.cache_creation_input_tokens ?? 0
-    // Only the main loop past 5 minutes needs the transcript read for its lifetime.
     const seen = streams.get(key)
-    const ttlMs = agentId === undefined && seen && now - seen.atMs > TTL_MS['5m'] && await sessionTtl($, await $.session.id()) === '1h' ? TTL_MS['1h'] : TTL_MS['5m']
+    const ttlMs = await lifetime($, agentId, seen ? now - seen.atMs : 0)
     // No await from here to the set: steps that overlap must not lose a count, and a failed report must not repeat.
     const prev = streams.get(key)
     if (!prev && streams.size >= 200) streams.delete(streams.keys().next().value!)
@@ -116,7 +126,8 @@ export function registerCache(on: On): void {
     const at = $.clock.now().catch(() => NaN)
     if (step.agentId !== undefined) {
       const result = yield* next(step)
-      if (subJumps.delete(step.agentId) && result.usage) void logCache($, result.usage, step.agentId)
+      const grown = subJumps.get(step.agentId)
+      if (subJumps.delete(step.agentId) && result.usage) void logCache($, result.usage, at, grown, step.agentId)
       await alarm(streams, $, step.agentId, at, result.usage)
       return result
     }
@@ -125,7 +136,8 @@ export function registerCache(on: On): void {
     try {
       void at.then(t => { if (Number.isFinite(t)) last = t })
       const result = yield* next(step)
-      if (leave() && result.usage) void logCache($, result.usage)
+      const jump = leave()
+      if (jump && result.usage) void logCache($, result.usage, at, jump.grown)
       await alarm(streams, $, undefined, at, result.usage)
       return result
     } finally {

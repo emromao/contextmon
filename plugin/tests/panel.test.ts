@@ -10,7 +10,7 @@ const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isI
 const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
 
 test('seven-day shorten shares use all input and group command kinds', () => {
-  const total = { sent: 900, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0 }
+  const total = { sent: 900, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, compact: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
   const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, removed: 150 }, sub: { ...total, removed: 160 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
   const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }

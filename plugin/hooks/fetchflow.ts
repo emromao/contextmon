@@ -5,7 +5,7 @@ import { mainStep, noteJump, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, baseline, bodyTokens, sweepOld } from './saved'
+import { addBy, addSaved, AFTER_COMPACT, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
@@ -99,7 +99,16 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
   return result
 }
 
+const measured = new Map<string, { raw: number; compactions: number }>()
+const streamKey = (id: string, agent?: string) => `${id}:${agent ?? ''}`
+// shortcut: a request the hook does not rewrite leaves raw stale, so the next jump's extra write reads low; track every request when that matters.
+function growth(id: string, agent: string | undefined, text: string): number | undefined {
+  const prev = measured.get(streamKey(id, agent))
+  return prev ? Math.max(0, bodyTokens(text) - prev.raw) : undefined
+}
+
 export function resetFetch(): void {
+  measured.clear()
   tail = Promise.resolve()
   dry = unsent = told = skipped = undefined
   resetSwitches()
@@ -388,7 +397,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       }
       jump = plan.calls
       void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason, agent)
-      if (agent !== undefined) noteSubJump(agent)
+      if (agent !== undefined) noteSubJump(agent, growth(id, agent, text))
     } catch {
       if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
       stopSub($, id, 'write')
@@ -610,7 +619,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               jump = plan.calls
               void logEvent($, 'prune', plan.tokens, rule)
               void addBy($, rule === 'inside' ? 'pruneInsideTurn' : rule === 'idle' ? 'pruneIdle' : 'pruneEnabled', plan.tokens)
-              noteJump()
+              noteJump(growth(id, agent, text))
             } else why = 'failed'
           }
         }
@@ -731,10 +740,17 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       try { window = (await $.session.usage()).context.window } catch { /* no ceiling without a reading */ }
       const ceiling = window * (r.sub !== true && late?.cpcEnabled === true ? late.cpcThresholdPct / 100 : 1)
       // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
-      const full = Math.max(0, bodyTokens(text) - (r.copies ?? 0))
+      const raw = bodyTokens(text)
+      const full = Math.max(0, raw - (r.copies ?? 0))
+      const count = compactions(full, ceiling)
+      const key = streamKey(await $.session.id(), agent)
+      const prev = measured.get(key)
+      const fresh = prev !== undefined && count > prev.compactions ? 1 : 0
+      if (!prev && measured.size >= 200) measured.delete(measured.keys().next().value!)
+      measured.set(key, { raw, compactions: count })
       const left = bodyTokens(body)
       const diff = baseline(full, ceiling) - left
-      await addSaved($, { sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff), agent: r.agent ?? 0 }, r.sub === true)
+      await addSaved($, { sent: left, compact: fresh * AFTER_COMPACT * ceiling, removed: Math.max(0, diff), over: Math.max(0, -diff), agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)
   }
   if (r.sub) {

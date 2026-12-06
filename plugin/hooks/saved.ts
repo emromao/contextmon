@@ -8,7 +8,7 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'over', 'agent', 'rewrite', 'rerun'] as const
+const FIELDS = ['sent', 'removed', 'over', 'agent', 'rewrite', 'rerun', 'compact'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
@@ -33,6 +33,12 @@ export function baseline(full: number, ceiling: number): number {
   return low + (full - ceiling) % (ceiling - low)
 }
 
+/** How many compactions the session with no prune has made when the engine's body holds `full` tokens. */
+export function compactions(full: number, ceiling: number): number {
+  if (!(ceiling > 0) || full <= ceiling) return 0
+  return 1 + Math.floor((full - ceiling) / (ceiling - AFTER_COMPACT * ceiling))
+}
+
 /** The tokens of a request body, estimated from its length with each base64 image as IMAGE_TOKENS. */
 export function bodyTokens(text: string): number {
   let images = 0
@@ -54,8 +60,8 @@ export function parseSaved(text: string): SavedFile {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
-  if (o.v !== 2) return zero()
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), rewrite: n(p.rewrite), rerun: n(p.rerun) })
+  if (o.v !== 3) return zero()
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
     for (const [kind, value] of Object.entries(o.shorten)) {
@@ -66,10 +72,10 @@ export function parseSaved(text: string): SavedFile {
   if (o.by && typeof o.by === 'object') {
     for (const [key, tokens] of Object.entries(o.by)) if (KEY.test(key)) by[key] = n(tokens)
   }
-  return { v: 2, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
+  return { v: 3, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, rewrite: 0, rerun: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, rewrite: 0, rerun: 0, compact: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -124,7 +130,7 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
         if (held.size >= 50) held.clear()
         held.set(path, totals)
       }
-      totals.v = 2
+      totals.v = 3
       update(totals)
       // shortcut: a crash mid-write loses this session's day, write to a temp file and rename when that matters.
       await $.fs.write(path, JSON.stringify(totals))
@@ -159,7 +165,7 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
           past.set(path, one)
         }
       }
-      if (one.v !== 2) continue
+      if (one.v !== 3) continue
       for (const [key, tokens] of Object.entries(one.by ?? {})) {
         spans.forEach((s, i) => { if (day >= firsts[i]!) countBy(s.by, key, tokens) })
       }
@@ -260,9 +266,11 @@ export function savedTable(spans: unknown): string[] {
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
   const net = (t: Saved) => t.removed - t.over
   const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
-  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan, field: 'rewrite' | 'rerun') => number, agentRow = true, spanHead = false) => {
+  type Field = 'rewrite' | 'rerun' | 'compact'
+  const price = (field: Field, reads: number) => reads + (field === 'compact' ? 1 / AFTER_COMPACT : 0)
+  const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, cost: (x: SavedSpan, field: Field) => number, agentRow = true, spanHead = false) => {
     const all = (x: SavedSpan) => pick(x).sent + net(pick(x))
-    const saved = (x: SavedSpan) => net(pick(x)) - cost(x, 'rewrite') - cost(x, 'rerun')
+    const saved = (x: SavedSpan) => net(pick(x)) - cost(x, 'rewrite') - cost(x, 'rerun') + cost(x, 'compact')
     const row = (label: string, f: (x: SavedSpan) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(x))
     return [
       // Only the first table names the spans.
@@ -270,19 +278,20 @@ export function savedTable(spans: unknown): string[] {
       row('Tokens removed', x => withShare(`${signed(net(pick(x)))} / ${short(all(x))}`, share(net(pick(x)), all(x)))),
       ...(agentRow ? [row('Subagent results cut', x => short(pick(x).agent ?? 0).padStart(11))] : []),
       row('Cache rewrite cost', x => withShare(signed(-cost(x, 'rewrite')), share(-cost(x, 'rewrite'), all(x)))),
+      row('Baseline compactions', x => withShare(short(cost(x, 'compact')), share(cost(x, 'compact'), all(x)))),
       row('Net saved', x => withShare(signed(saved(x)), share(saved(x), all(x)))),
       row('Tokens fetched again', x => withShare(short(pick(x).rerun), share(pick(x).rerun, all(x)))),
     ]
   }
   // A span from an older version has no split until the pane reads the files again.
   const split = (x: SavedSpan) => x.split ?? 0
-  const subCost = (x: SavedSpan, k: 'rewrite' | 'rerun') => SUB_REWRITE_READS * (split(x) ? x.sub[k] : 0)
+  const subCost = (x: SavedSpan, k: Field) => price(k, SUB_REWRITE_READS) * (split(x) ? x.sub[k] ?? 0 : 0)
   const largest = s.at(-1)?.shorten ?? {}
   const kinds = [...new Set(s.flatMap(x => Object.keys(x.shorten ?? {})))].sort((a, b) => (largest[b]?.tokens ?? 0) - (largest[a]?.tokens ?? 0))
   return [
-    ...table('Saved', x => x.days, x => x.total, (x, k) => REWRITE_READS * (x.total[k] - (split(x) ? x.sub[k] : 0)) + subCost(x, k), true, true),
+    ...table('Saved', x => x.days, x => x.total, (x, k) => price(k, REWRITE_READS) * ((x.total[k] ?? 0) - (split(x) ? x.sub[k] ?? 0 : 0)) + subCost(x, k), true, true),
     ' ',
-    ...table('Main session', split, x => x.main, (x, k) => REWRITE_READS * x.main[k], false),
+    ...table('Main session', split, x => x.main, (x, k) => price(k, REWRITE_READS) * (x.main[k] ?? 0), false),
     ' ',
     // The result cut shows once, in the first table.
     ...table('Subagents', split, x => x.sub, subCost, false),

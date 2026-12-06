@@ -38,7 +38,15 @@ for (const mode of ['main', 'over', 'sub', 'unavailable']) {
     const diff = base - left
     expect(diff < 0).toBe(mode === 'over')
     const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
-    expect(mode === 'sub' ? day.sub : day).toMatchObject({ sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })
+    expect(mode === 'sub' ? day.sub : day).toMatchObject({ compact: 0, sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })
+    if (mode === 'main') {
+      const larger = [...messages, a('done'), u('x'.repeat(30000))]
+      for (const input of [larger, larger, messages]) {
+        await send(f, input)
+        await settle()
+        expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-main.json')!).compact).toBe(0.4 * ceiling)
+      }
+    }
   }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 20 }) } })
 }
 
@@ -103,6 +111,18 @@ fetchTest('the_flag_makes_one_jump_at_a_turn_start', async f => {
   expect(JSON.parse(filed[0]!.state!).runs.length).toBe(2)
   expect(out().model).toBe('m')
   expect(sent[0]!.init.headers).toEqual({ a: 'b' })
+})
+fetchTest('a later jump passes the growth since the last counted request', async f => {
+  const first = [...T1, u('p2')], next = [...T1, ...T2, u('p3')]
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, first)
+  await settle()
+  await requestPrune(f.$, { keep: 0 })
+  const leave = enterMainStep(next.length)
+  try {
+    await dispatch(f, eventOf(bodyOf(next)))
+    expect(leave()).toEqual({ grown: bodyTokens(bodyOf(next)) - bodyTokens(bodyOf(first)) })
+  } finally { leave() }
 })
 fetchTest('keep_1_leaves_the_newest_finished_turn_whole', async f => {
   await requestPrune(f.$, { keep: 1 })

@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
-import { enterMainStep, lastRequestMs, mainStep, noteJump, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
+import { fake, settle } from './fake'
+import { enterMainStep, lastRequestMs, mainStep, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -54,7 +55,7 @@ test('enter_main_step_counts_and_leaves_once', () => {
   expect(mainStep().inFlight).toBe(0)
   const leave = enterMainStep(7)
   expect(mainStep()).toEqual({ inFlight: 1, messageCount: 7 })
-  leave(); leave()
+  expect(leave()).toBe(false); leave()
   expect(mainStep().inFlight).toBe(0)
 })
 
@@ -104,9 +105,35 @@ test('registerCache: the step of a jump logs what its request read from the cach
   const step = { turnId: 't1', index: 0, model: 'm', messageCount: 1 }
   for await (const _ of $.turn.step(step)) {}
   for (let i = 0; i < 500 && !lines.length; i++) await Promise.resolve()
-  expect(lines.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:01.000Z', session: 's1', event: 'prune-cache', tokens: 21000, reason: 'write 41000, miss messages_rewritten+unknown' }])
+  expect(lines.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:01.000Z', session: 's1', event: 'prune-cache', tokens: 21000, reason: 'write 41000, extra 41000, miss messages_rewritten+unknown' }])
   jumps = false
   for await (const _ of $.turn.step({ ...step, index: 1 })) {}
   for (let i = 0; i < 500; i++) await Promise.resolve()
   expect(lines).toHaveLength(1)
 })
+
+for (const agent of [undefined, 'worker']) {
+  test('a jump pays only its live extra write: ' + (agent ?? 'main'), async () => {
+    resetCache()
+    const f = fake({ id: agent ?? 'main', answer: argv => argv.at(-1) === (agent ?? 'main') ? { stdout: row(100, 0) } : undefined })
+    Object.assign(f.$.session, { usage: async () => ({}) })
+    let hook!: HookFor<'turn.step'>
+    registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+    let sum = 0
+    for (const [delay, grown, extra] of [[0, undefined, 100], [1, 20, 80], [0, 101, 0], [300001, 25, agent ? 0 : 75], [3600001, 0, 0]] as const) {
+      f.clock.ms += delay
+      const step = { turnId: 't', index: 0, model: 'm', messageCount: 1, agentId: agent }
+      const result = { turnId: 't', index: 0, answer: '', toolUses: [], stopReason: null, usage: { model: 'm', input_tokens: 0, output_tokens: 1, cache_creation_input_tokens: 100 } }
+      await hook(f.$, step, (() => {
+        if (agent) noteSubJump(agent, grown)
+        else noteJump(grown)
+        return (async function* () { return result })()
+      }) as never).next()
+      await settle()
+      sum += extra
+      const totals = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + (agent ?? 'main') + '.json')!)
+      expect((agent ? totals.sub : totals).rewrite).toBe(sum)
+      expect(f.rows.at(-1)?.reason).toBe('write 100, extra ' + extra)
+    }
+  })
+}
