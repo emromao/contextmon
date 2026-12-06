@@ -1,4 +1,4 @@
-import { readSaved } from '../hooks/saved'
+import { PRICE, readSaved } from '../hooks/saved'
 import { expect } from 'claude-code/testing'
 
 import { blocksOf, type BodyMessage } from '../hooks/body'
@@ -229,6 +229,7 @@ fetchTest('a read and a rerun log 1 event each', async f => {
   const tokens = JSON.parse(f.files.get(STATE)!).calls[callHash('Bash', blocksOf(tool('t1'))[0]!.input)]
   expect(tokens).toBeGreaterThan(0)
   await send(f, bodyOf([...fresh, tool('rerun', 't1')]))
+  expect((await readSaved(f.$))?.[0]?.total.rerun).toBe(tokens * PRICE.write1h)
   expect(f.events).toEqual(['prune-read', 'prune', 'prune-rerun'])
   expect(f.rows.at(-1)).toMatchObject({ event: 'prune-rerun', reason: 'Bash', tokens })
 })

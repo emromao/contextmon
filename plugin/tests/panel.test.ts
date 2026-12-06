@@ -2,6 +2,7 @@ import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
 import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
+import { PRICE } from '../hooks/saved'
 import { engine } from './engine'
 import { settle } from './fake'
 
@@ -9,14 +10,15 @@ const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isI
 
 const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
 
-test('seven-day shorten shares use all input and group command kinds', () => {
-  const total = { sent: 900, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0 }
+test('seven-day shorten shares use baseline cost and group command kinds', () => {
+  const total = { sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, compact: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
-  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, removed: 150 }, sub: { ...total, removed: 160 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const entryShare = (n: number) => Math.round(n * PRICE.write1h / 10) + '%'
   const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }
-  expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '6%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: '1%' })
-  expect(switchShares({ ...cfg, pruneImages: true }, { ...week, by: { pruneImages: 1 }, main: { ...total, removed: 1100 } }).pruneImages).toBe('~99%')
-  expect(switchShares(cfg, week)).toMatchObject({ shortenCommands: '12%', shortenPaths: '0%', shortenGrep: '—', shortenJson: '<1%', shortenLevel: '13%' })
+  expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '6%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: entryShare(7) })
+  expect(switchShares({ ...cfg, pruneImages: true }, { ...week, by: { pruneImages: 1 }, main: { ...total, gain: 1100 } }).pruneImages).toBe('~99%')
+  expect(switchShares(cfg, week)).toMatchObject({ shortenCommands: entryShare(120), shortenPaths: '0%', shortenGrep: '—', shortenJson: entryShare(4), shortenLevel: entryShare(130) })
   expect(switchShares(cfg, { ...week, days: 0 }).shortenLevel).toBe('—')
   expect(switchShares(DEFAULTS, week).shortenLevel).toBe('—')
 })

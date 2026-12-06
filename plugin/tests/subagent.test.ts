@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 
-import { bodyTokens } from '../hooks/saved'
+import { bodyTokens, PRICE } from '../hooks/saved'
 
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { configPath } from '../hooks/config'
@@ -345,7 +345,7 @@ fetchTest('only the subagent that lost a call counts its tokens again', async f 
   expect(reasons(f)).toEqual([warn, jump])
   await send(f, [...messages, tool('again', 'a1'), res('again')])
   const tokens = Math.ceil((JSON.stringify({ command: 'a1' }).length + 3202) / 2.6)
-  expect(rerun()).toBe(tokens)
+  expect(rerun()).toBe(tokens * PRICE.write5m)
   await send(f, [...messages, tool('read', P1), res('read')])
   expect(f.rows.slice(2).map(r => [r.event, r.reason, r.tokens, r.agent])).toEqual([
     ['prune-rerun', 'Bash', tokens, 'a'], ['prune-skip', 'sub-limit', 0, 'a'], ['prune-read', 'Bash', Math.ceil(JSON.stringify([{ type: 'text', text: 'out read' }]).length / 2.6), 'a'],

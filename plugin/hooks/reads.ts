@@ -32,6 +32,15 @@ export function copyTokens(original: readonly BodyMessage[], earlier: readonly S
   })
 }
 
+const isPruneRead = (input: unknown): boolean => JSON.stringify(input)?.includes('/contextmon/prune/') === true
+
+/** A request that exists only to read removed text back: every tool call of its newest assistant message, at least 1, is a prune read. */
+export function isReadBack(messages: readonly BodyMessage[]): boolean {
+  const m = messages.findLast(m => m.role === 'assistant')
+  const calls = m ? blocksOf(m).filter(b => b?.type === 'tool_use') : []
+  return calls.length > 0 && calls.every(b => isPruneRead(b.input))
+}
+
 const judged = new Set<string>()
 /** REPL read-backs waiting for their output: the key is the owner and the eval number of the receipt, the value the tool name. */
 const pending = new Map<string, string>()
@@ -108,7 +117,7 @@ export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<R
       if (judged.size >= 1000) judged.delete(judged.values().next().value!)
       judged.add(b.id)
       fresh.push(b.id)
-      if (JSON.stringify(b.input)?.includes('/contextmon/prune/')) {
+      if (isPruneRead(b.input)) {
         // A REPL call returns only a receipt: its output comes in a later Poll result.
         const n = RECEIPT.exec(textOf(results.get(b.id)).trim())?.[1]
         if (n === undefined) reads.push({ tool: b.name, tokens: results.has(b.id) ? Math.ceil(JSON.stringify(results.get(b.id) ?? '').length / 2.6) : 0 })

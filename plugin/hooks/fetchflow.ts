@@ -1,16 +1,16 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { mainStep, noteJump, noteSubJump } from './cache'
+import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, enabledCut, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, baseline, bodyTokens, sweepOld } from './saved'
+import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
-import { checkCalls, copyTokens, hashText, removedCalls, resetReads } from './reads'
+import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
 import { moveStartMark } from './startmark'
@@ -99,7 +99,16 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
   return result
 }
 
+const measured = new Map<string, { raw: number; compactions: number }>()
+const streamKey = (id: string, agent?: string) => `${id}:${agent ?? ''}`
+// shortcut: a request the hook does not rewrite leaves raw stale, so the next jump's extra write reads low; track every request when that matters.
+function growth(id: string, agent: string | undefined, text: string): number | undefined {
+  const prev = measured.get(streamKey(id, agent))
+  return prev ? Math.max(0, bodyTokens(text) - prev.raw) : undefined
+}
+
 export function resetFetch(): void {
+  measured.clear()
   tail = Promise.resolve()
   dry = unsent = told = skipped = undefined
   resetSwitches()
@@ -241,13 +250,16 @@ function resultId(m: BodyMessage): string | undefined {
 }
 
 /** A subagent request: the rules of the automatic jump, with no idle jump, because no clock of the main loop times a subagent's cache. */
-async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, text: string, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true } | 'off' | undefined> {
+async function rewriteSub($: EngineInterface, id: string, state: PruneState, body: Body, config: Config, pool: NonNullable<typeof sub>, text: string, now: number, agent: string | undefined): Promise<{ body: string; pruned: boolean; copies: number; sub: true; readback: boolean } | { readback: true } | 'off' | undefined> {
   const chars = text.length
+  let readback = false
   if (agent !== undefined) {
     const { reads, reruns } = checkCalls(body.messages, pool.calls.get(agent) ?? {}, agent)
+    readback = isReadBack(body.messages)
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
-    if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
+    // The read-back step books its whole cost after the reply.
+    if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
   const earlier = [...state.runs, ...pool.runs]
   const stored = replaceStored(body.messages, earlier)
@@ -284,7 +296,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const from = last === undefined ? 0 : Math.max(0, body.messages.indexOf(messages[last.start]!))
   const enough = body.messages.slice(from).filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
     && bodyTokens(from > 0 ? JSON.stringify({ ...body, messages: body.messages.slice(from) }) : text) >= SUB_FLOOR_TOKENS
-  if (inside && !enough && !stored.notes.size && warnedAt < 0 && !ruled) return undefined
+  if (inside && !enough && !stored.notes.size && warnedAt < 0 && !ruled) return readback ? { readback: true as const } : undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
   const limited = !config.pruneSubNotes && limitBy.length >= SUB_INSIDE_LIMIT && inside
   if (limited && !limitLogged.has(limitBy[0]!)) {
@@ -388,7 +400,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       }
       jump = plan.calls
       void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason, agent)
-      if (agent !== undefined) noteSubJump(agent)
+      if (agent !== undefined) noteSubJump(agent, growth(id, agent, text))
     } catch {
       if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
       stopSub($, id, 'write')
@@ -411,7 +423,8 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
   const rewritten = sections !== messages || ruled || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
-  return rewritten === undefined ? undefined : { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true }
+  if (rewritten === undefined) return readback ? { readback: true as const } : undefined
+  return { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true, readback }
 }
 
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
@@ -423,7 +436,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; clear?: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; clear?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -502,6 +515,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       let why = '-'
       let rule = '-'
       let jump = 0
+      let readback = false
       let mark: number | undefined
       let aheadAt: number | undefined
       let ahead: number | undefined
@@ -542,9 +556,13 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         const flag = state.flag
         if (activeMain) {
           const { reads, reruns } = checkCalls(body.messages, state.calls ?? {})
+          readback = isReadBack(body.messages)
           for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool)
           for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool)
-          if (reruns.length) void addSaved($, { rerun: reruns.reduce((n, { tokens }) => n + tokens, 0) })
+          // Booked when first seen: the command already ran again, whatever happens to this request, and checkCalls judges a call 1 time.
+          // shortcut: a main session on the 5 min cache counts a 1 hour write; use its measured lifetime when the prices differ.
+          // The read-back step books its whole cost after the reply.
+          if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
         }
         let runs: Span[] | undefined
         if (flag) {
@@ -610,7 +628,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               jump = plan.calls
               void logEvent($, 'prune', plan.tokens, rule)
               void addBy($, rule === 'inside' ? 'pruneInsideTurn' : rule === 'idle' ? 'pruneIdle' : 'pruneEnabled', plan.tokens)
-              noteJump()
+              noteJump(growth(id, agent, text))
             } else why = 'failed'
           }
         }
@@ -655,10 +673,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
       const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
       logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
-      if (rewritten === undefined) return undefined
+      if (rewritten === undefined) return readback ? { readback: true as const } : undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
       const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
-      return { body: rewritten, copies, pruned, agent: agentTokens, ...(first === undefined ? {} : { first }) }
+      return { body: rewritten, copies, pruned, agent: agentTokens, readback, ...(first === undefined ? {} : { first }) }
     } finally {
       durationsMs.push(Date.now() - started)
       if (durationsMs.length > 200) durationsMs.shift()
@@ -717,6 +735,12 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return next(plain)
   }
   if (!r) return send()
+  if (!('body' in r) && !('deny' in r)) {
+    const res = await send()
+    const status = res.value?.status
+    if (status !== undefined && status < 400) noteSent(agent, { left: 0, removed: 0, over: 0, ceiling: 0, readback: true })
+    return res
+  }
   if ('deny' in r) {
     await giveUp($, r.deny)
     return send()
@@ -725,21 +749,31 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const res = await send(body)
   const status = res.value?.status
   if (status !== undefined && status < 400 && !r.clear) {
-    void (async () => {
+    await (async () => {
       // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
       let window = 0
       try { window = (await $.session.usage()).context.window } catch { /* no ceiling without a reading */ }
       const ceiling = window * (r.sub !== true && late?.cpcEnabled === true ? late.cpcThresholdPct / 100 : 1)
       // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
-      const full = Math.max(0, bodyTokens(text) - (r.copies ?? 0))
+      const raw = bodyTokens(text)
+      const full = Math.max(0, raw - (r.copies ?? 0))
+      const count = compactions(full, ceiling)
+      const key = streamKey(await $.session.id(), agent)
+      const prev = measured.get(key)
+      const fresh = prev !== undefined && count > prev.compactions ? 1 : 0
+      if (!prev && measured.size >= 200) measured.delete(measured.keys().next().value!)
+      measured.set(key, { raw, compactions: count })
       const left = bodyTokens(body)
       const diff = baseline(full, ceiling) - left
-      await addSaved($, { sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff), agent: r.agent ?? 0 }, r.sub === true)
+      const removed = Math.max(0, diff), over = Math.max(0, -diff)
+      noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0, readback: r.readback === true })
+      void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)
   }
   if (r.sub) {
     if (status !== 400 && status !== 413 && status !== 422) return res
     // A subagent must not fail for a prune: the engine's body goes out once. When it passes, the rewrite was the cause.
+    // shortcut: this second send books its cost and no read-back; note it when prune-status events of subagents show in the log.
     checkAbort()
     let again: R
     try {
@@ -775,7 +809,9 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
         return true
       })
       if (undone) {
+        dropJump()
         checkAbort()
+        // shortcut: this retry books its cost and no saving of the runs that stay; measure it as a first send when prune-status events show in the log.
         const retry = await rewrite($, text, agent)
         if (retry && 'deny' in retry) {
           await giveUp($, retry.deny)
@@ -783,7 +819,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
           return next(e)
         }
         checkAbort()
-        return next(retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
+        return next(retry && 'body' in retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
       }
     }
     const id = await $.session.id()

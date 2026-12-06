@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { estimateChars, type BodyMessage } from '../hooks/body'
-import { callHash, copyTokens, checkCalls, removedCalls, resetReads } from '../hooks/reads'
+import { callHash, copyTokens, checkCalls, isReadBack, removedCalls, resetReads } from '../hooks/reads'
 
 function call(id: string, name: string, input: unknown): BodyMessage {
   return { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] }
@@ -111,4 +111,14 @@ test('copies match earlier result lines after stripping prefixes, not other line
   const original = [call('old', 'Read', {}), result('old', ['     12→' + long, short, prefix + 'a'.repeat(40)].join('\n'))]
   const messages = [result('new', ['7\t' + long, short].join('\n')), result('more', prefix + 'b'.repeat(40)), result('other', ['z'.repeat(40), 'z'.repeat(40)].join('\n'))]
   expect(copyTokens(original, [{ first: 'old', last: 'old', note: '' }], messages, messages.map((_, i) => ({ start: i, end: i + 1 })))).toEqual([estimateChars(40), estimateChars(200), 0])
+})
+
+test('a read-back step holds only prune reads in its newest assistant message', () => {
+  const prune = { type: 'tool_use', id: 'p', name: 'Read', input: { file_path: '/c/contextmon/prune/s1/p1.md' } }
+  const other = { type: 'tool_use', id: 'o', name: 'Bash', input: { command: 'ls' } }
+  const said = (...content: unknown[]): BodyMessage => ({ role: 'assistant', content } as BodyMessage)
+  expect(isReadBack([said(other), { role: 'user', content: 'x' }, said(prune, { ...prune, id: 'p2' })])).toBe(true)
+  expect(isReadBack([said(prune, other)])).toBe(false)
+  expect(isReadBack([said(prune), said({ type: 'text', text: 'done' })])).toBe(false)
+  expect(isReadBack([])).toBe(false)
 })

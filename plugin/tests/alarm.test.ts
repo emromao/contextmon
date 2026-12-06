@@ -16,6 +16,7 @@ function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
       if (args.at(-1) !== 's') rows.push(args.at(-1)!)
       return { exitCode: 0, stdout: `"ephemeral_${lifetime}_input_tokens":500` }
     } },
+    fs: { exists: async () => true, read: async () => '{}', write: async () => undefined },
     ui: { toast: (text: string) => { toasts.push(text); if (toastFails) throw Error('toast failed') }, log: (text: string) => debug.push(text) },
   } as unknown as EngineInterface
   async function step(agentId?: string, read = 5000, write = 41500) {
