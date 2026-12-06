@@ -120,3 +120,17 @@ test('a REPL recovery exempts Poll until the next script', async ($, on) => {
   await $.tool.call({ tool: 'REPL', code: '42' } as never)
   expect((await append($, 'Poll', [block(poll)]))[0]!.content).toContain(saved)
 })
+
+test('a direct REPL result passes whole by default', async ($, on) => {
+  const big = 'x'.repeat(30000)
+  setup(on)
+  expect(await append($, 'REPL', [block(big)])).toEqual([block(big)])
+})
+
+test('a script that reads a prune file passes whole', async ($, on) => {
+  setup(on, { shortenRepl: true })
+  on('tool.call', { tool: 'REPL' }, () => ({ result: {} }) as never)
+  expect((await append($, 'REPL', [block('x'.repeat(30000))]))[0]!.content).toContain(saved)
+  await $.tool.call({ tool: 'REPL', code: 'read("/h/.claude/contextmon/prune/ca-1/p1.md")' } as never)
+  expect(await append($, 'Poll', [block(poll)])).toEqual([block(poll)])
+})

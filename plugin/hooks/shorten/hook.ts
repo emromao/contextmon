@@ -90,6 +90,7 @@ export function registerShorten(on: On): void {
   })
   on('tool.call', { tool: 'REPL' }, async ($, e, next) => {
     const agent = e.agentId ?? 'main'
+    // shortcut: the exemption ends at the agent's next REPL call, so a read-back delivered after it can take the cut again; count owed read-backs when the event log shows 1 file cut 2 times.
     exempt.set(agent, /\/contextmon\/(shorten|prune)\//.test(e.code))
     if (exempt.size > 500) exempt.delete(exempt.keys().next().value!)
     await recovered($, agent, e.code)

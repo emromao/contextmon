@@ -31,3 +31,19 @@ test('a quoted event cannot split a part', () => {
 test('Poll needs an authentic header on its first line', () => {
   expect(cut('text\n' + header + start + body + end, true)).toBeUndefined()
 })
+
+test('the cut starts 1 character above the margin and follows the configured cap', () => {
+  expect(cut('x'.repeat(11001))).toContain(saved)
+  expect(replCut('x'.repeat(21000), 20000, saved, false)).toBeUndefined()
+  expect(replCut('x'.repeat(21001), 20000, saved, false)).toContain(saved)
+})
+
+test('a cut never splits a surrogate pair', () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+  const emoji = '😀'.repeat(8000)
+  for (const text of ['a' + emoji, emoji + 'a']) {
+    const out = cut(text)!
+    expect(lone.test(out)).toBe(false)
+    expect(out).toContain('[contextmon: ' + (text.length - 9999) + ' characters')
+  }
+})

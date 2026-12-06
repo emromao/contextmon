@@ -6,6 +6,9 @@ export function replCut(text: string, cap: number, savedAt: string, poll: boolea
     const last = head.lastIndexOf('\n'), first = tail.indexOf('\n')
     if (last >= half / 2) head = head.slice(0, last + 1)
     if (first >= 0 && first < half / 2) tail = tail.slice(first + 1)
+    // A cut inside a surrogate pair leaves half a character.
+    if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1)
+    if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1)
     const removed = s.length - head.length - tail.length
     return head + (head.endsWith('\n') ? '' : '\n') + '[contextmon: ' + removed + ' characters of this script output were removed here. The full text is in ' + savedAt + '; read only the part you need.]\n' + tail
   }
