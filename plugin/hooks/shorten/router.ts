@@ -12,7 +12,7 @@ import { structuredCut } from './structured'
 export type ShortenInput = { text: string; savedAt: string; limits: Limits; command?: string; isError: boolean; tool: string }
 
 /** The cut a result took, used for per-kind accounting. */
-export type Cut = 'generic' | 'grep' | 'json-min' | 'json-table' | 'structured-outline' | 'log' | 'diff' | 'paths' | `cmd:${Family}`
+export type Cut = 'repl' | 'generic' | 'grep' | 'json-min' | 'json-table' | 'structured-outline' | 'log' | 'diff' | 'paths' | `cmd:${Family}`
 
 type Found = { text: string; cut: Cut }
 export type Step = { name: Cut | 'structured'; run: (gzipRatio?: number) => Found | undefined }
