@@ -51,12 +51,12 @@ test('workflow_wait_0_lets_the_workflow_start', async ($, on) => {
 
 test('workflow_wait_10_gates_10_points_under', async ($, on) => {
   const config: Partial<Config> = { cpcWorkflowPts: 10 }
-  engine(on, { config, pct: 11 })
-  expect(await $.tool.call(workflow())).toEqual({ deny: gateText(11, 20) })
+  engine(on, { config, pct: 6 })
+  expect(await $.tool.call(workflow())).toEqual({ deny: gateText(6, 15) })
 })
 
 test('workflow_wait_5_lets_a_workflow_9_points_under_start', async ($, on) => {
-  engine(on, { config: { cpcWorkflowPts: 5 }, pct: 11 })
+  engine(on, { config: { cpcWorkflowPts: 5 }, pct: 6 })
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
 })
 

@@ -25,7 +25,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
 
 export const DEFAULTS: Config = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
-  cpcEnabled: true, cpcThresholdPct: 20, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5,
+  cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5,
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
@@ -53,7 +53,7 @@ export const COMPACT_LEVELS: LevelTable = {
   off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowPts: 0 },
   low: { cpcEnabled: true, cpcThresholdPct: 30, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3 },
   medium: { cpcEnabled: true, cpcThresholdPct: 25, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3 },
-  high: { cpcEnabled: true, cpcThresholdPct: 20, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5 },
+  high: { cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5 },
   max: { cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 10, cpcWorkflowPts: 10 },
 }
 

@@ -52,7 +52,7 @@ test('a_write_between_read_and_arm_sends_no_line', async ($, on) => {
 
   const second = await $.prompt.submit(typed())
   await clock.settle()
-  expect(second.context?.[0]).toContain('context at 30%, past your compact threshold of 20%')
+  expect(second.context?.[0]).toContain('context at 30%, past your compact threshold of 15%')
   expect(b.events.filter(event => event === 'arm')).toEqual(['arm'])
 })
 
@@ -63,7 +63,7 @@ test('task_notification_arms_and_a_prompt_at_plus_ten_repeats', async ($, on) =>
     await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
   }
   expect(b.prompts[0]!.context ?? []).toEqual([])
-  expect(b.prompts[1]!.context?.[0]).toContain('context at 23%, past your compact threshold of 20%')
+  expect(b.prompts[1]!.context?.[0]).toContain('context at 23%, past your compact threshold of 15%')
   expect(b.marks.get('ca-1')).toEqual({ armed: 23 })
   b.s.pct = 33
   await $.prompt.submit(typed())
@@ -400,13 +400,13 @@ test('other_dialogs_untouched', async ($, on) => {
 
 test('workflow_gate_near_the_threshold_arms_the_dialog_then_lets_the_same_call_pass', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 17 })
+  const b = engine(on, { pct: 12 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
   const first = (await $.tool.call(workflow())) as { deny?: string }
-  expect(first.deny).toBe(gateText(17, 20))
-  expect(b.marks.get('ca-1')).toEqual({ armed: 17 })
-  expect(b.marks.get('gate:ca-1')).toBe(17)
+  expect(first.deny).toBe(gateText(12, 15))
+  expect(b.marks.get('ca-1')).toEqual({ armed: 12 })
+  expect(b.marks.get('gate:ca-1')).toBe(12)
   const call = $.tool.call(compactCall())
   await clock.settle()
   expect(b.open.length).toBe(1)
@@ -420,7 +420,7 @@ test('workflow_gate_skips_a_resume_a_subagent_a_small_context_and_off', async ($
   const b = engine(on, { pct: 30 })
   expect(await $.tool.call(workflow({ resumeFromRunId: 'wf_abc123' }))).toEqual({ result: WORKFLOW_OK })
   expect(await $.tool.call(workflow({ agentId: 'a1' }))).toEqual({ result: WORKFLOW_OK })
-  b.s.pct = 14
+  b.s.pct = 9
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
   b.s.pct = 30
   b.marks.set('ca-1', 'off')
@@ -433,7 +433,7 @@ test('workflow_gate_opens_again_after_a_compaction', async ($, on) => {
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
   expect(b.marks.get('gate:ca-1')).toBeNull()
-  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(30, 20))
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(30, 15))
 })
 
 test('a_failed_turn_end_clears_the_pending_mark', async ($, on) => {

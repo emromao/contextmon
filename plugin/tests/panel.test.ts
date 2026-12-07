@@ -33,8 +33,8 @@ test('numberOptions: 0 of cpcWorkflowPts reads disabled', () => {
 })
 
 test('numberOptions: the presets and the current value, ascending', () => {
-  expect(numberOptions('cpcThresholdPct', 20).map(o => o.value)).toEqual(['20', '30', '40'])
-  expect(numberOptions('cpcThresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
+  expect(numberOptions('cpcThresholdPct', 20).map(o => o.value)).toEqual(['15', '20', '30', '40'])
+  expect(numberOptions('cpcThresholdPct', 25).map(o => o.value)).toEqual(['15', '20', '25', '30', '40'])
   expect(numberOptions('pruneThreshold', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
 test('every setting has a control in the pane', () => {
@@ -57,7 +57,7 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   expect(await ui.find({ key: 'pick-cpcThresholdPct:30' })).toBeUndefined()
   await ui.press({ key: 'set-cpcThresholdPct' })
   await settle()
-  expect((await ui.find({ key: 'pick-cpcThresholdPct:20' }))?.props.label).toBe('● 20')
+  expect((await ui.find({ key: 'pick-cpcThresholdPct:15' }))?.props.label).toBe('● 15')
   await ui.press({ key: 'pick-cpcThresholdPct:30' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true, cpcThresholdPct: 30 })

@@ -32,7 +32,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
 | `enabled` | bool | true | off: no reminder, no dialog, no gate |
-| `cpcThresholdPct` | int | 20 | 1-100: context percent where reminders start |
+| `cpcThresholdPct` | int | 15 | 1-100: context percent where reminders start |
 | `cpcTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
 | `cpcOnTimeout` | string | `compact` | `nothing` or `compact` |
 | `cpcRemindPts` | int | 10 | 5-50: growth that sends the next reminder; the first user prompt after an ended turn sends one with no growth |
