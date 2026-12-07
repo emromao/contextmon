@@ -71,7 +71,7 @@ test('veto_keeps_armed_and_continues', async ($, on) => {
   await $.turn.complete(turnEnd())
   await clock.settle()
   expect(b.compacts.length).toBe(1)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30, ended: true })
   expect(b.events.at(-1)).toBe('compact-failed')
   expect(b.continues()).toEqual([CONTINUE_TEXT])
 })

@@ -1,7 +1,7 @@
 // The compact suggestion: past the threshold's context percent, prompts carry reminder lines at rising
-// percentages until compaction or opt-out. The session opens an AskUserQuestion dialog with the header Compact.
-// contextmon guards it, closes it at its deadline and adds its text for the model; after a yes the session compacts
-// once the turn ended, and 1 continue prompt restarts the work. The state lives in $.state per session id, so a
+// percentages, and the first user prompt after a main turn ended carries one too, until compaction or opt-out.
+// The session opens an AskUserQuestion dialog with the header Compact. contextmon guards it, closes it at its deadline
+// and adds its text for the model; after a yes the session compacts once the turn ended, and 1 continue prompt restarts the work. The state lives in $.state per session id, so a
 // reload keeps the last reminder percent and remembers `off`.
 import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
 
@@ -86,8 +86,8 @@ async function context($: EngineInterface): Promise<{ tokens: number; pct: numbe
   return { tokens, pct: c.percent ?? (c.window > 0 ? (100 * tokens) / c.window : 0) }
 }
 
-/** Rearms under the threshold or adds a reminder when the context has grown enough. */
-async function armLine($: EngineInterface): Promise<string | undefined> {
+/** Rearms under the threshold or adds a reminder: the context has grown enough, or a user prompt follows an ended main turn. */
+async function armLine($: EngineInterface, userPrompt: boolean): Promise<string | undefined> {
   const id = await $.session.id()
   const [cfg, ctx, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
   const threshold = thresholdOf(cfg)
@@ -97,7 +97,7 @@ async function armLine($: EngineInterface): Promise<string | undefined> {
     await $.state.set({ ...STATE, id }, next, { ifVersion: held.version })
     return undefined
   }
-  if (!lineDue(state, threshold, ctx.pct, cfg.cpcRemindPts)) return undefined
+  if (!lineDue(state, threshold, ctx.pct, cfg.cpcRemindPts, userPrompt)) return undefined
   // The one write that arms sends the line: a reload or a racing prompt never sends it twice.
   if (!(await $.state.set({ ...STATE, id }, { armed: Math.round(ctx.pct) }, { ifVersion: held.version })).isSet) return undefined
   void logEvent($, 'arm', ctx.tokens)
@@ -210,7 +210,7 @@ export function registerFlow(on: On): void {
   })
   // Reminders ride on user prompts, task notifications and scheduled prompts, not on peer or SDK turns.
   on('prompt.submit', { origin: [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'task-notification' }, { kind: 'scheduled-trigger' }] }, async ($, e, next) => {
-    const line = await armLine($).catch((err: unknown) => void logError($, `contextmon: the compact suggestion arm: ${err}`))
+    const line = await armLine($, e.origin?.kind === 'composer' || e.origin?.kind === 'bridge').catch((err: unknown) => void logError($, `contextmon: the compact suggestion arm: ${err}`))
     return next(line === undefined ? e : { ...e, context: [...(e.context ?? []), line] })
   })
   on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {
@@ -250,6 +250,11 @@ export function registerFlow(on: On): void {
           taken = mine
           $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
         } else void logEvent($, 'dropped', p.tokens)
+      }
+      // The turn ended with the ask still open (held, refused or answered "Next boundary"): the next user prompt carries the line again.
+      if (e.reason === 'answer') {
+        const held = await $.state.get({ ...STATE, id })
+        if (isArmed(held.value) && held.value.ended !== true) await $.state.set({ ...STATE, id }, { armed: held.value.armed, ended: true }, { ifVersion: held.version })
       }
     } catch (err) {
       // A throw would leave every later main tool call refused.

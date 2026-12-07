@@ -173,6 +173,43 @@ test('refuses_background_work', async ($, on) => {
   expect(b.open.length).toBe(0)
 })
 
+test('a_postponed_ask_comes_back_at_the_first_user_prompt_after_the_turn_ended', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { pct: 21 })
+  await start($, clock)
+  // The turn still runs, a subagent's turn ended, the user stopped the turn: no line.
+  await $.turn.complete({ ...(turnEnd() as object), agentId: 'a1' } as never)
+  await $.turn.complete(turnEnd('aborted'))
+  await clock.settle()
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(1)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  // Never by itself: only a user prompt carries the line.
+  for (const kind of ['task-notification', 'scheduled-trigger']) await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
+  expect(b.reminders()).toBe(1)
+  b.s.pct = 24
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(2)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 24 })
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(2)
+})
+
+test('a_dialog_refused_for_background_work_comes_back_at_the_next_user_prompt', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { agents: [{ id: 'a1', description: 'find', type: 'Explore', status: 'running' }] })
+  await start($, clock)
+  expect(await $.tool.call(compactCall())).toEqual({ deny: BUSY_TEXT })
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  // The agent ended: its notification brings no line.
+  await $.prompt.submit({ text: 'done', wait: false, origin: { kind: 'task-notification' } } as never)
+  expect(b.reminders()).toBe(1)
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(2)
+})
+
 test('refuses_bad_shape', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
@@ -249,9 +286,11 @@ test('next_goes_on', async ($, on) => {
   expect((await $.tool.call(bash('on'))).result).toEqual(BASH_OK)
   await $.turn.complete(turnEnd())
   await clock.settle()
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 30, ended: true })
   expect(b.compacts.length).toBe(0)
   expect(b.continues()).toEqual([])
+  await $.prompt.submit(typed())
+  expect(b.reminders()).toBe(2)
 })
 
 test('off_goes_on', async ($, on) => {
