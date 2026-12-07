@@ -6,7 +6,7 @@ export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'prun
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
 const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
 
-export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
+export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
@@ -16,6 +16,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
+  scratchpadAlias: boolean
   shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
   // The base level: fills the shorten keys the file lacks.
   shortenLevel: Level
@@ -29,6 +30,7 @@ export const DEFAULTS: Config = {
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
+  scratchpadAlias: false,
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
   shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, shortenLevel: 'off',
   showAdvanced: false,
@@ -40,11 +42,11 @@ const pruneOff = {
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
-  shareStartCache: false, shareStartParts: false, subBatchRule: false,
+  shareStartCache: false, shareStartParts: false, subBatchRule: false, scratchpadAlias: false,
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
-// high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max.
+// high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max; scratchpadAlias waits for a bench, so no level sets it on.
 const pruneHigh = { ...pruneMedium, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeats: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,

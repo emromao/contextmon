@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
-export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'rename')[]; listed?: string[]; env?: Record<string, string>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
+export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'rename')[]; listed?: string[]; env?: Record<string, string>; info?: Record<string, unknown>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
   const files = new Map(Object.entries(o?.files ?? {}))
   const runs: string[][] = []
   const events: string[] = []
@@ -19,7 +19,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
       set: async (...args: unknown[]) => { kept.push(args); return { isSet: true, version: kept.length } },
     },
     env: { get: async (name: string) => name === 'HOME' ? '/h' : o?.env?.[name] },
-    session: { id: async () => s.id },
+    session: { id: async () => s.id, info: async () => o?.info ?? {} },
     clock: { now: async () => clock.ms },
     fs: {
       exists: async (path: string) => files.has(path) || [...files.keys()].some(file => file.startsWith(path + '/')),
