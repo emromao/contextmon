@@ -1,5 +1,6 @@
 import type { Register } from 'claude-code'
 
+import { registerAlias } from './alias'
 import { registerCommand } from './command'
 import { registerEntry } from './entry'
 import { registerFetch } from './fetchflow'
@@ -12,6 +13,7 @@ export const register: Register = on => {
   registerCommand(on)
   registerFetch(on)
   registerEntry(on)
+  registerAlias(on)
   registerShorten(on)
   registerPanel(on)
 }

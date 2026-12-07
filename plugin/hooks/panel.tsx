@@ -68,6 +68,7 @@ export const ABOUT: Record<SettingKey, string> = {
   entrySkills: 'Prune loaded skills after a compaction',
   shareStartCache: 'Cache instructions across sessions',
   shareStartParts: 'Also cache style, agent and skill lists',
+  scratchpadAlias: 'A short link stands in for the long scratchpad path',
   shortenJson: 'Minify JSON without losing values',
   shortenJsonTable: 'Show similar JSON objects as a table',
   shortenPaths: 'A long path list keeps a count per folder',
@@ -91,6 +92,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Subagent', keys: ['subBatchRule'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },
+  { title: 'Scratchpad', keys: ['scratchpadAlias'] },
   { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
 

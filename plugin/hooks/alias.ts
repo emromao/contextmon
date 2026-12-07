@@ -1,0 +1,113 @@
+// The scratchpad alias: a short symlink <temp>/s<uid>/<4 to 8 hex> to the session's scratchpad, named in 1 context line.
+// The temp folder is shared, so the link is made only where no other local user can swap a folder on its path; any failed
+// check ends in no alias, no text and no error.
+import type { EngineInterface, On } from 'claude-code'
+
+import { claudeDir, readConfig, RUN } from './config'
+import { logError } from './events'
+
+const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+// ls -ldn: type, permission string, owner uid.
+const LS = /^([a-z-])([rwxsStT-]{9})\S*\s+\d+\s+(\d+)\s/
+
+export function aliasText(alias: string, forSubagent: boolean): string {
+  const brief = forSubagent ? '' : ', and in every brief for a subagent,'
+  return `Scratchpad alias: ${alias} is a short symlink to this session's scratchpad directory. In every tool call${brief} write ${alias}/<file> in place of the long scratchpad path: the long path costs output tokens on each use. Both paths name the same files, and the alias is a complete absolute path: name a scratchpad file to the user by it too. If a write through the alias is denied, use the long path.`
+}
+
+export const LAYOUT_TEXT = (path: string) =>
+  `contextmon: Claude Code changed its scratchpad layout: this session's scratchpad is ${path}. scratchpadAlias makes no alias for it; the setting can go off.`
+
+const run = ($: EngineInterface, argv: string[]) => $.process.run(argv, RUN).catch(() => undefined)
+
+/** permissions.defaultMode of the user settings; '' for a missing or bad file. */
+async function defaultMode($: EngineInterface): Promise<string> {
+  try {
+    const raw: unknown = JSON.parse(await $.fs.read(`${await claudeDir($)}/settings.json`))
+    const perms = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).permissions : undefined
+    const mode = typeof perms === 'object' && perms !== null ? (perms as Record<string, unknown>).defaultMode : undefined
+    return typeof mode === 'string' ? mode : ''
+  } catch {
+    return ''
+  }
+}
+
+/** The folder's type, permission string and owner, read without following a link; undefined when ls fails. */
+async function folder($: EngineInterface, path: string): Promise<{ type: string; perms: string; owner: string } | undefined> {
+  const r = await run($, ['ls', '-ldn', '--', path])
+  const m = r?.exitCode === 0 ? LS.exec(r.stdout.split('\n')[0]!) : null
+  return m ? { type: m[1]!, perms: m[2]!, owner: m[3]! } : undefined
+}
+
+/** No other user can rename an entry on the way to temp: each step from / down is a real folder, root's or the user's, and sticky or closed to writes by others. */
+async function keepsEntries($: EngineInterface, temp: string, uid: string): Promise<boolean> {
+  const segs = temp.split('/')
+  for (let i = 1; i <= segs.length; i++) {
+    const f = await folder($, segs.slice(0, i).join('/') || '/')
+    if (f?.type !== 'd' || (f.owner !== '0' && f.owner !== uid)) return false
+    if ((f.perms[4] === 'w' || f.perms[7] === 'w') && f.perms[8] !== 't' && f.perms[8] !== 'T') return false
+  }
+  return true
+}
+
+/** Makes path as a 0700 folder; true when what is there is a real folder of the user's own, closed to everyone else when `closed`. */
+async function ownDir($: EngineInterface, path: string, uid: string, closed: boolean): Promise<boolean> {
+  await run($, ['mkdir', '-m', '700', '--', path])
+  const f = await folder($, path)
+  return f?.type === 'd' && f.owner === uid && (!closed || f.perms.slice(3) === '------')
+}
+
+/** The context line for this start, or undefined when there is no alias. */
+export async function aliasLine($: EngineInterface, e: { session_id: string; permission_mode?: string }, forSubagent: boolean): Promise<string | undefined> {
+  if (!(await readConfig($)).scratchpadAlias) return undefined
+  const sid = e.session_id
+  const target = (await $.session.info()).scratchpadDir
+  if (typeof sid !== 'string' || !SESSION_ID.test(sid) || typeof target !== 'string' || target === '') return undefined
+  // A write through the link passes in bypassPermissions mode only.
+  if ((e.permission_mode || (await defaultMode($))) !== 'bypassPermissions') return undefined
+  const uid = (await run($, ['id', '-u']))?.stdout.trim() ?? ''
+  if (!/^\d+$/.test(uid)) return undefined
+  const segs = target.split('/')
+  const known = segs.length >= 6 && segs[0] === '' && segs.slice(1).every(s => s !== '' && s !== '.' && s !== '..')
+    && segs.at(-4) === 'claude-' + uid && segs.at(-2) === sid && segs.at(-1) === 'scratchpad'
+  if (!known) {
+    // The detector for a new Claude Code scratchpad layout.
+    if (!forSubagent) {
+      try {
+        await $.ui.toast(LAYOUT_TEXT(target))
+      } catch {
+        // A toast that fails must not fail the start.
+      }
+    }
+    return undefined
+  }
+  const temp = segs.slice(0, -4).join('/')
+  const base = `${temp}/claude-${uid}`
+  const root = `${temp}/s${uid}`
+  if (!(await keepsEntries($, temp, uid)) || !(await ownDir($, base, uid, true)) || !(await ownDir($, root, uid, true))) return undefined
+  let path = base
+  for (const seg of segs.slice(-3)) {
+    path += '/' + seg
+    if (!(await ownDir($, path, uid, false))) return undefined
+  }
+  for (let n = 4; n <= 8; n++) {
+    const alias = `${root}/${sid.slice(0, n)}`
+    // -n: an existing link to a folder is not followed, so nothing is made inside it.
+    if ((await run($, ['ln', '-sn', '--', target, alias]))?.exitCode === 0) return aliasText(alias, forSubagent)
+    const st = await $.fs.stat(alias, { resolve: true }).catch(() => undefined)
+    if (st?.isLink && st.realPath === target) return aliasText(alias, forSubagent)
+  }
+  return undefined
+}
+
+/** The start's result with the line appended to its context; unchanged when there is none or aliasLine failed. */
+async function withLine<R extends { additionalContext?: string[] }>($: EngineInterface, e: { session_id: string; permission_mode?: string }, forSubagent: boolean, r: R): Promise<R> {
+  const line = await aliasLine($, e, forSubagent).catch((err: unknown) => void logError($, `contextmon: the scratchpad alias: ${err}`))
+  return line === undefined ? r : { ...r, additionalContext: [...(r.additionalContext ?? []), line] }
+}
+
+export function registerAlias(on: On): void {
+  // The matcher matches every start: entry.ts holds the mod's one SessionStart hook without a matcher.
+  on('classic.SessionStart', { hook_event_name: 'SessionStart' }, async ($, e, next) => withLine($, e, false, await next(e)))
+  on('classic.SubagentStart', async ($, e, next) => withLine($, e, true, await next(e)))
+}
