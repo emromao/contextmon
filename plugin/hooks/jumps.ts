@@ -1,5 +1,6 @@
 import { estimate, isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
 import type { Flag } from './prunestate'
+import { PRICE } from './saved'
 
 export const SUB_MIN_REQUESTS = 20
 export const SUB_FLOOR_TOKENS = 92_000
@@ -46,6 +47,15 @@ function keptStart(messages: readonly BodyMessage[], last: Span, latest = Infini
     if (kept < 0) return 'thinking'
   }
   return tools[kept]!
+}
+
+// The later requests that a jump on a live cache gets to pay back the text it writes again. A replay of 533 real main-session jumps
+// gained about the same for every constant from 48 to 97, and a low constant cost more than a high one. 97 gives the ratio 2.
+export const BREAK_EVEN_REQUESTS = 97
+
+/** True when a jump on a live cache pays back: the reads it saves on this request and on the next BREAK_EVEN_REQUESTS cover the write of the text after its first run. Both sizes in estimated tokens. */
+export function paysBack(removed: number, rewritten: number): boolean {
+  return PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS) >= (PRICE.write1h - PRICE.read) * rewritten
 }
 
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }

@@ -7,9 +7,9 @@ import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planC
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
-import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
+import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
-import { claimNext, dropStateFile, ensureDir, loadState, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
+import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
@@ -100,6 +100,8 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
 }
 
 const measured = new Map<string, { raw: number; compactions: number }>()
+// The first run of the pick that pruneBreakEven refused last in each session: 1 event for each new first run.
+const heldBack = new Map<string, number>()
 const streamKey = (id: string, agent?: string) => `${id}:${agent ?? ''}`
 // shortcut: a request the hook does not rewrite leaves raw stale, so the next jump's extra write reads low; track every request when that matters.
 function growth(id: string, agent: string | undefined, text: string): number | undefined {
@@ -109,6 +111,7 @@ function growth(id: string, agent: string | undefined, text: string): number | u
 
 export function resetFetch(): void {
   measured.clear()
+  heldBack.clear()
   tail = Promise.resolve()
   dry = unsent = told = skipped = undefined
   resetSwitches()
@@ -600,6 +603,21 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             why = '-'
             runs = picked.runs
             rule = picked.reason
+            const grown = growth(id, agent, text)
+            // An expired cache writes all again with or without the jump. With no measured request the new part of this one is unknown, so the jump runs.
+            if (config.pruneBreakEven && canMark && !idleGap && grown !== undefined) {
+              const dryPlan = planJump(messages, runs, { file: (await pruneDir($)) + '/p0.md', name: 'p0', sessionId: id, iso: '' })
+              const notes = estimateChars(dryPlan.runs.reduce((n, run) => n + run.note.length, 0))
+              const removed = Math.max(0, dryPlan.tokens - notes)
+              // shortcut: the cuts of the jump (images, repeats, skills) and the text a run keeps count as written again, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
+              const again = Math.max(0, estimate(messages, { start: runs[0]!.start, end: messages.length }) - dryPlan.tokens - grown) + notes
+              if (!paysBack(removed, again)) {
+                why = `breakeven:${removed}/${again}`
+                if (heldBack.get(id) !== runs[0]!.start) void logEvent($, 'prune-skip', removed, 'break-even')
+                heldBack.set(id, runs[0]!.start)
+                runs = undefined
+              }
+            }
           }
         }
         if (runs) {

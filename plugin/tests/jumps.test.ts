@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, estimate, isFinished, runsIn, turnsOf, type BodyMessage } from '../hooks/body'
-import { autoPick, type JumpRules } from '../hooks/jumps'
+import { autoPick, paysBack, type JumpRules } from '../hooks/jumps'
 import { a, call, res, sys, tcall, u } from './fetchhelp'
 
 const notes = new Set<number>()
@@ -91,4 +91,11 @@ test('insideTurn off gives turn inside a running turn', () => {
 
 test('J3 needs 6 tool messages', () => {
   expect(pick([...finished(sizedPair('a', 3000)), u('next'), ...tail()], { keepTurns: 1 })).toBe('few')
+})
+
+test('paysBack: a jump on a live cache pays back up to 2 tokens written again for each token removed', () => {
+  expect(paysBack(1000, 2000)).toBe(true)
+  expect(paysBack(1000, 2001)).toBe(false)
+  expect(paysBack(0, 0)).toBe(true)
+  expect(paysBack(0, 1)).toBe(false)
 })
