@@ -1,6 +1,6 @@
 # contextmon
 
-contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. You can compact now, wait for the next boundary, or turn off suggestions for the session. With a seat, contextmon also prunes old tool output from the requests the model receives (see [Prune](#prune)).
+contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. A suggestion that a turn left open comes back with your next prompt. You can compact now, wait for the next boundary, or turn off suggestions for the session. With a seat, contextmon also prunes old tool output from the requests the model receives (see [Prune](#prune)).
 
 ## Install
 
@@ -35,7 +35,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `cpcThresholdPct` | int | 20 | 1-100: context percent where reminders start |
 | `cpcTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
 | `cpcOnTimeout` | string | `compact` | `nothing` or `compact` |
-| `cpcRemindPts` | int | 10 | 5-50: growth that sends the next reminder |
+| `cpcRemindPts` | int | 10 | 5-50: growth that sends the next reminder; the first user prompt after an ended turn sends one with no growth |
 | `cpcUrgencyPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
 | `cpcWorkflowPts` | int | 5 | 0 to 10; 0: a new Workflow never waits |
 | `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |

@@ -84,6 +84,12 @@ test('lineDue: the repeat follows cpcRemindPts', () => {
   expect(lineDue({ armed: 23 }, 20, 27, 5)).toBe(false)
   expect(lineDue({ armed: 23 }, 20, 28, 5)).toBe(true)
 })
+test('lineDue: after an ended turn, a user prompt repeats the line with no growth', () => {
+  expect(lineDue({ armed: 23, ended: true }, 20, 23, 10, true)).toBe(true)
+  expect(lineDue({ armed: 23, ended: true }, 20, 23, 10, false)).toBe(false)
+  expect(lineDue({ armed: 23 }, 20, 23, 10, true)).toBe(false)
+  expect(lineDue({ armed: 23, ended: true }, 20, 20, 10, true)).toBe(false)
+})
 test('reminderLine: the wording steps up at 1x and 2x cpcUrgencyPts', () => {
   expect(reminderLine(35, 20, 20)).not.toContain('no reason to skip')
   expect(reminderLine(35, 20, 10)).toContain('no reason to skip')

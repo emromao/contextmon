@@ -29,8 +29,9 @@ export function isArmed(state: unknown): state is { armed: number } {
   return typeof armed === 'number' && Number.isFinite(armed)
 }
 
-export function lineDue(state: AskState, cpcThresholdPct: number, pct: number, cpcRemindPts: number): boolean {
-  return cpcThresholdPct > 0 && pct > cpcThresholdPct && (state === 'idle' || (isArmed(state) && pct >= state.armed + cpcRemindPts))
+/** Past the threshold: the first line, then a repeat after cpcRemindPts of growth, or on the first user prompt after a main turn ended (a postponed ask comes back). */
+export function lineDue(state: AskState, cpcThresholdPct: number, pct: number, cpcRemindPts: number, userPrompt = false): boolean {
+  return cpcThresholdPct > 0 && pct > cpcThresholdPct && (state === 'idle' || (isArmed(state) && (pct >= state.armed + cpcRemindPts || (userPrompt && state.ended === true))))
 }
 
 /** At or under the threshold, an armed state turns idle; off stays off. */
