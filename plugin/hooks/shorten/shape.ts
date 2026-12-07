@@ -156,8 +156,8 @@ function around(prefix: string, rest: string): JsonBody | undefined {
 /**
  * The JSON of a tool result, or undefined when it holds none: the whole text, or without a curl status (one
  * short line before or after, or 3 digits glued after the closing } or ]), or after the header blocks that
- * `curl -i` and `-iL` print (each from an `HTTP/x NNN` line to its blank line). The outline, the minify and
- * the router all read the body through this, and print prefix and suffix verbatim.
+ * `curl -i` and `-iL` print (each from an `HTTP/x NNN` line to its blank line). The minify and
+ * the router both read the body through this, and print prefix and suffix verbatim.
  */
 export function jsonBody(text: string): JsonBody | undefined {
   let prefix = /^\s*\n/.exec(text)?.[0] ?? ''

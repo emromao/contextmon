@@ -62,9 +62,6 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `shortenJsonTable` | bool | false | Experimental. Show an array of similar JSON objects as a table |
 | `shortenPaths` | bool | false | Experimental. Count paths per folder |
 | `shortenLogs` | bool | false | Experimental. Fold repetitive log lines |
-| `shortenDiffs` | bool | false | Experimental. Keep changed lines with two lines of context |
-| `shortenGrep` | bool | false | Experimental. Keep hits from every file |
-| `shortenOutline` | bool | false | Experimental. Outline structured data such as JSON or YAML |
 | `shortenCommands` | bool | false | Experimental. Use command-specific filters |
 | `shortenMinChars` | int | 6000 | 2000–100000: consider results longer than this many characters or over the line limit |
 | `shortenMinLines` | int | 120 | 40–2000: consider results longer than this many lines or over the character limit |
@@ -106,7 +103,7 @@ The pane matches each row against its current settings. The defaults are Pruning
 |---|---|---|
 | off | none | unchanged |
 | low | JSON whitespace, JSON tables | 6000 / 120 |
-| medium | low plus paths, logs, diffs, grep and data outlines | 6000 / 120 |
+| medium | low plus paths and logs | 6000 / 120 |
 | high | medium plus command-specific cuts | 6000 / 120 |
 | max | same as high | 4000 / 80 |
 
@@ -336,7 +333,7 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
+- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.

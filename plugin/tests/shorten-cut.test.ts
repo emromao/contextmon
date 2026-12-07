@@ -1,19 +1,13 @@
 // Modified from MIT-licensed code (commit e4763cf), Copyright (c) 2026 Vedant Andhale; see ../../THIRD-PARTY.md.
 import { expect, test } from 'claude-code/testing'
 import { parseConfig } from '../hooks/config'
-import { grepCut, isFileView, passesGain, shortenTool, textOf, within } from '../hooks/shorten/cut'
+import { isFileView, passesGain, shortenTool, textOf, within } from '../hooks/shorten/cut'
 import { COMMAND_FAMILIES, optionsOf } from '../hooks/shorten/options'
-import { opts } from './shorten-fixtures'
 
 const lines = (n: number, special: Record<number, string> = {}) =>
   Array.from({ length: n }, (_, i) => special[i + 1] ?? `line ${i + 1}`).join('\n')
 
 const LIMITS = { chars: 6000, lines: 120 }
-const PATH = '/s/tool-results/shortened-t1.txt'
-const OPTS = opts()
-
-// 30 files of 20 lines each, as `grep -n` prints them.
-const GREP = Array.from({ length: 600 }, (_, i) => `src/f${Math.floor(i / 20)}.ts:${(i % 20) + 1}:match ${(i % 20) + 1}`).join('\n')
 
 test('reads plain string results and text-block results', () => {
   expect(textOf('plain')).toBe('plain')
@@ -43,20 +37,6 @@ test('file_view: a command whose first word is cat, sed, head, tail or nl', () =
   for (const command of ['catalog x', 'git log | head', 'cd /x && cat f', 'grep x f']) expect(isFileView(command)).toBe(false)
 })
 
-test('grep_keeps_files: every file stays, with its first lines', () => {
-  const slim = grepCut(GREP.split('\n'), PATH, LIMITS, OPTS)!
-
-  expect(slim.startsWith(`[shortened: 120/600 lines shown, every file kept; all 600 in ${PATH}]`)).toBe(true)
-  for (let i = 0; i < 30; i++) expect(slim).toContain(`src/f${i}.ts:4:`)
-  expect(slim).not.toContain('src/f0.ts:5:')
-})
-
-test('grep_many_files: more files than the lines bar declines the cut, so no wasted work runs', () => {
-  const many = Array.from({ length: 500 }, (_, i) => `src/f${i}.ts:1:match`).join('\n')
-  const wide = { chars: 60000, lines: 200 }
-  expect(grepCut(many.split('\n'), PATH, wide, OPTS)).toBeUndefined()
-})
-
 test('passes_gain: the cut must be minGain% smaller; 0 only forbids a larger one', () => {
   expect(passesGain('a'.repeat(90), 'b'.repeat(100), 10)).toBe(true)
   expect(passesGain('a'.repeat(91), 'b'.repeat(100), 10)).toBe(false)
@@ -73,7 +53,7 @@ test('within checks both limits', () => {
 
 test('optionsOf maps the switches and fixes the unsafe modes', () => {
   const o = optionsOf(parseConfig(JSON.stringify({ shortenLevel: 'low' })))
-  expect([o.jsonMinify, o.jsonTable, o.paths, o.logs, o.outline, o.structured]).toEqual([true, true, false, false, false, true])
+  expect([o.jsonMinify, o.jsonTable, o.paths, o.logs, o.structured]).toEqual([true, true, false, false, true])
   expect([o.skipFailed, o.skipFileViews, o.logFileViews, o.logGzip, o.logLines, o.diffContext, o.lineClip]).toEqual([true, true, true, true, 100, 2, 400])
   expect([o.commandFamilies, o.wrappers, o.minGain]).toEqual([COMMAND_FAMILIES, [], 10])
 })
