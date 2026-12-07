@@ -2,7 +2,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
-import { addSaved, AFTER_COMPACT, PRICE } from './saved'
+import { addBy, addSaved, AFTER_COMPACT, PRICE } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -34,7 +34,7 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 
 let last: number | undefined
 /** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a baseline compaction this request crossed, else 0; readback: the request only reads removed text back. */
-export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean }
+export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean; start?: { base: number; block: number; sections: number } }
 type Step = { messageCount: number; jumped: boolean; grown?: number; sent?: Sent }
 const steps = new Set<Step>()
 
@@ -112,7 +112,16 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const gain = back ? 0 : (sent?.removed ?? 0) * k * p, loss = back ? 0 : (sent?.over ?? 0) * k * p
     const extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
     const rewrite = extra * (w - PRICE.read), compact = (sent?.ceiling ?? 0) * (expired ? PRICE.read : PRICE.read + AFTER_COMPACT * (w - PRICE.read))
-    void addSaved($, { cost, gain, loss, rewrite, compact, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
+    let shared = 0
+    // Only a first request or one after expiry would write the start again without the switch.
+    if (sent?.start && (prev === undefined || expired)) {
+      const { base, block, sections } = sent.start
+      const blockRead = Math.min(block * k, Math.max(0, read - base * k)), parts = Math.min(blockRead, sections * k)
+      shared = blockRead * (w - PRICE.read)
+      void addBy($, 'shareStartParts', parts)
+      void addBy($, 'shareStartCache', blockRead - parts)
+    }
+    void addSaved($, { shared, cost, gain, loss, rewrite, compact, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (!jumped) return
     const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
     await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)

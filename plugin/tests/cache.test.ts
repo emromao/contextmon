@@ -207,6 +207,21 @@ for (const agent of [undefined, 'priced-sub']) {
   })
 }
 
+test('only the first live request credits shared start reads, split by section size', async () => {
+  resetCache()
+  const f = fake({ id: 'shared' })
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  for (const index of [0, 1]) {
+    await hook(f.$, { turnId: 't', index, model: 'm', messageCount: 1 }, (() => {
+      noteSent(undefined, { left: 50, removed: 0, over: 0, ceiling: 0, readback: false, start: { base: 30, block: 25, sections: 5 } })
+      return (async function* () { return { usage: { cache_read_input_tokens: 50 } } })()
+    }) as never).next()
+    await settle()
+  }
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-shared.json')!)).toMatchObject({ shared: 20 * (PRICE.write1h - PRICE.read), by: { shareStartParts: 5, shareStartCache: 15 } })
+})
+
 test('a request prices its 1 hour and its 5 minute writes apart', () => {
   const price = { in: 1, read: 0.25, write5m: 1.25, write1h: 2, out: 5 }
   // 10 in, 20 read, 30 written for 1 hour, 20 for 5 minutes, 2 out

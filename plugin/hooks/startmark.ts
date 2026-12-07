@@ -1,3 +1,4 @@
+import { bodyTokens } from './saved'
 import { blocksOf, bodyKind, parseBody, type Body } from './body'
 
 const MOVED = /^(?:# Output Style|# Language\b|Available agent types for the Agent tool:|The following skills are available)/
@@ -58,4 +59,14 @@ export function moveStartMark(text: string, sections = false): string | undefine
   delete source.cache_control
   if (sections) moveSections(body)
   return JSON.stringify(body)
+}
+
+export function startSizes(original: string, moved: string): { base: number; block: number; sections: number } | undefined {
+  const before = parseBody(original), after = parseBody(moved)
+  const first = after?.messages[0]?.content
+  if (!Array.isArray(before?.system) || !Array.isArray(after?.system) || !Array.isArray(first) || !first[0]) return undefined
+  const size = (part: unknown) => bodyTokens(JSON.stringify(part))
+  const tools = before.tools === undefined ? 0 : size(before.tools)
+  const base = tools + size(before.system)
+  return { base, block: Math.max(0, tools + size(after.system) + size(first[0]) - base), sections: after.system.length > before.system.length ? size(after.system.at(-1)) : 0 }
 }
