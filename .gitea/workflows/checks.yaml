@@ -51,7 +51,16 @@ jobs:
           # The job's own token: read access to this repo only.
           CLONE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WANT: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
         run: |
+          # The runner works in host mode, so it must run no fork code. A PR
+          # whose head is in another repository fails here, before any clone:
+          # a fork's branch can carry a name that exists in this repository.
+          if [ -z "${HEAD_REPO_ID:-}" ] || [ "$HEAD_REPO_ID" != "${BASE_REPO_ID:-}" ]; then
+            echo "PR head is in another repository (id '${HEAD_REPO_ID:-}', base '${BASE_REPO_ID:-}'): not checked" >&2
+            exit 1
+          fi
           # The token goes through GIT_ASKPASS and the environment, never argv.
           cat > askpass.sh <<'EOF'
           #!/bin/sh
@@ -59,8 +68,6 @@ jobs:
           EOF
           chmod 700 askpass.sh
           rm -rf repo
-          # A PR from a fork fails here, because its branch is absent in this
-          # repository: the runner works in host mode, so it runs no fork code.
           GIT_ASKPASS="$PWD/askpass.sh" git clone --branch "$GITHUB_HEAD_REF" --depth 50 \
             "${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}.git" repo
           # Check the exact commit the PR event names: the branch can move
@@ -110,9 +117,14 @@ jobs:
               "$registry/claude-code-types/$CLAUDE_VERSION/claude-code.d.ts" 60
             find "$cache" -mindepth 1 -maxdepth 1 -name 'mod-types-*' -mtime +30 -exec rm -rf {} +
           ) 9>"$cache/mod-types.lock"
-          echo "CLI_DIR=$cli" >> "$GITHUB_ENV"
+          # The tests get a per-run folder that holds the checked CLI alone: every
+          # job can write the kept folder, and a file beside the CLI would shadow
+          # a command of the tests.
+          mkdir -p "${SCRATCH:?}/bin"
+          ln -sf "$cli/claude" "$SCRATCH/bin/claude"
+          echo "CLI_DIR=$SCRATCH/bin" >> "$GITHUB_ENV"
           echo "TYPES_FILE=$types/claude-code.d.ts" >> "$GITHUB_ENV"
-          "$cli/claude" --version
+          "$SCRATCH/bin/claude" --version
 
       - name: tests — tools/test.sh
         working-directory: repo
