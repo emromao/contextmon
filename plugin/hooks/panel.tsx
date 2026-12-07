@@ -35,8 +35,7 @@ const VALUE_WIDTH = 6
 const LEVEL_NAME_WIDTH = Math.max(NAME_WIDTH + 2, ...['Pruning', 'Compact suggestion', 'Shorten tool output', 'Show advanced'].map(n => n.length))
 
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
-type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel' | 'shortenRepl' | 'shortenReplChars'>
-type NumberSetting = SettingKey & keyof typeof RANGES
+type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel'>
 
 /** What each setting does, in 1 line beside its control: ABOUT_MAX characters at most, so it fits a narrow pane. */
 export const ABOUT_MAX = 55
@@ -94,7 +93,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
 
-const PRESETS: Record<NumberSetting, readonly number[]> = {
+const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   cpcThresholdPct: [20, 30, 40],
   cpcTimeoutMin: [0, 5, 10, 20],
   cpcRemindPts: [5, 10, 20],
@@ -113,7 +112,7 @@ const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: str
 }
 
 /** The buttons of a whole-number key: its presets and the current value, ascending. */
-export function numberOptions(key: NumberSetting, current: number): { value: string; label: string }[] {
+export function numberOptions(key: keyof typeof RANGES, current: number): { value: string; label: string }[] {
   return [...new Set([...PRESETS[key], current])].sort((a, b) => a - b).map(n => ({ value: String(n), label: n === 0 ? ZERO_LABEL[key] ?? '0' : String(n) }))
 }
 
@@ -266,7 +265,7 @@ export function registerPanel(on: On): void {
     const choicesOf = (key: keyof Config): readonly { value: string; label: string }[] => {
       const value = v.cfg[key]
       const listed = CHOICES[key]
-      if (listed === undefined) return numberOptions(key as NumberSetting, value as number)
+      if (listed === undefined) return numberOptions(key as keyof typeof RANGES, value as number)
       // A value set in the file outside the list still shows as the current pick.
       return listed.some(c => c.value === String(value)) ? listed : [...listed, { value: String(value), label: String(value) }]
     }
