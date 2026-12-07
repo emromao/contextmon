@@ -1,7 +1,6 @@
 // Ported result router; modified for contextmon.
-import { type Limits, grepCut, isFileView, passesGain, within } from './cut'
+import { type Limits, isFileView, passesGain, within } from './cut'
 import { commandCut, FAILURE_SAFE, familyOf, type Family, peel, viewsFiles } from './commands'
-import { diffCut } from './diff'
 import { logCut } from './log'
 import type { ShortenOptions } from './options'
 import { pathsCut } from './paths'
@@ -12,7 +11,7 @@ import { structuredCut } from './structured'
 export type ShortenInput = { text: string; savedAt: string; limits: Limits; command?: string; isError: boolean; tool: string }
 
 /** The cut a result took, used for per-kind accounting. */
-export type Cut = 'grep' | 'json-min' | 'json-table' | 'structured-outline' | 'log' | 'diff' | 'paths' | `cmd:${Family}`
+export type Cut = 'json-min' | 'json-table' | 'log' | 'paths' | `cmd:${Family}`
 
 type Found = { text: string; cut: Cut }
 export type Step = { name: Cut | 'structured'; run: (gzipRatio?: number) => Found | undefined }
@@ -42,13 +41,10 @@ export function plan(input: ShortenInput, opts: ShortenOptions): Step[] {
     return command !== undefined && namesFile(inner ?? command) ? [] : [{ name: 'structured', run: () => structuredCut(shape, text, savedAt, limits, opts) }]
   }
   const byShape =
-    shape === 'diff' && opts.diffs ? [step('diff', () => diffCut(text, savedAt, limits, opts))]
-    : shape === 'log' && opts.logs ? [log]
+    shape === 'log' && opts.logs ? [log]
     : shape === 'paths' && opts.paths ? [step('paths', () => pathsCut(text, savedAt, limits))]
     : []
-  const steps = [...filter, ...byShape]
-  if (opts.grep && shape === 'grep') steps.push(step('grep', () => grepCut(text.split('\n').filter(line => line !== ''), savedAt, limits, opts)))
-  return steps
+  return [...filter, ...byShape]
 }
 
 /** First planned cut that meets the minimum gain wins. */

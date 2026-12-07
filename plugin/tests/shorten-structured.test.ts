@@ -67,28 +67,6 @@ function decodeTable(text: string): unknown[] {
   return rows.map(cells => Object.fromEntries(keys.map((key, i) => [key, cells[i]])))
 }
 
-// The keys and the string values (4 chars or more, never part of a key) of a structured text.
-function keysAndValues(shape: Shape, text: string): { keys: string[]; values: string[] } {
-  const keys: string[] = []
-  const values: string[] = []
-  if (shape === 'json') {
-    const walk = (v: unknown): void => {
-      if (typeof v === 'string') values.push(v)
-      else if (Array.isArray(v)) v.forEach(walk)
-      else if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) keys.push(k), walk(x)
-    }
-    walk(JSON.parse(jsonBody(text)!.body))
-  } else {
-    for (const line of text.split('\n')) {
-      const m = /^\s*(?:- )?([^:=\s]+)\s*(?::\s|=)\s*(.*)$/.exec(line)
-      if (m === null) continue
-      keys.push(m[1]!)
-      values.push(m[2]!.replace(/^["'[]+|["',\]]+$/g, ''))
-    }
-  }
-  return { keys, values: values.filter(v => v.length >= 4 && !keys.some(k => k.includes(v))) }
-}
-
 const STRUCTURED: Array<[string, Shape, string]> = [
   ['GRAFANA_DASHBOARD', 'json', F.GRAFANA_DASHBOARD], ['COMPACT_JSON', 'json', F.COMPACT_JSON], ['SNOW_RESULT', 'json', F.SNOW_RESULT],
   ['CURL_JSON_WITH_STATUS', 'json', F.CURL_JSON_WITH_STATUS], ['CURL_JSON_GLUED_STATUS', 'json', F.CURL_JSON_GLUED_STATUS],
@@ -97,13 +75,10 @@ const STRUCTURED: Array<[string, Shape, string]> = [
 ]
 
 describe('structuredCut: the property every structured fixture keeps', () => {
-  // CSV is left out: its cut shows whole rows by the spec's own rule (its own test below).
-  test('undefined, a lossless form, or a first line naming the saved file and no body line or value after it', () => {
+  test('undefined or a lossless form: the minified body, or a table whose first line names the saved file', () => {
     const optionSets = [OPTS, { ...OPTS, jsonTable: true }, { ...OPTS, jsonMinify: false }]
     for (const [name, shape, text] of STRUCTURED) {
       const body = shape === 'json' ? jsonBody(text)! : { prefix: '', body: text, suffix: '' }
-      const bodyLines = new Set(body.body.split('\n').map(line => line.trim()).filter(line => line !== ''))
-      const { values } = keysAndValues(shape, text)
       for (const limits of [TIGHT, BARS, { chars: 100000, lines: 5 }])
         for (const opts of optionSets) {
           const r = cut(shape, text, limits, opts)
@@ -116,17 +91,9 @@ describe('structuredCut: the property every structured fixture keeps', () => {
             expect(JSON.parse(jsonBody(r.text)!.body), where).toEqual(JSON.parse(body.body))
             continue
           }
-          const [first, ...rest] = r.text.split('\n')
-          expect(first!.includes(SAVED), where).toBe(true)
-          if (r.cut === 'json-table') {
-            expect(decodeTable(r.text), where).toEqual(JSON.parse(body.body))
-            continue
-          }
-          // The curl status or header lines around a JSON body are printed as they are.
-          for (const line of rest.filter(one => !body.prefix.includes(one) && !body.suffix.includes(one))) {
-            expect(bodyLines.has(line.trim()), `${where}: ${line}`).toBe(false)
-            expect(values.find(value => line.includes(value)), `${where}: ${line}`).toBeUndefined()
-          }
+          expect(r.cut, where).toBe('json-table')
+          expect(r.text.split('\n')[0]!.includes(SAVED), where).toBe(true)
+          expect(decodeTable(r.text), where).toEqual(JSON.parse(body.body))
         }
     }
   })
@@ -197,96 +164,13 @@ describe('structuredCut: JSON', () => {
   })
 })
 
-describe('structuredCut: YAML, TOML, INI, .env, XML', () => {
-  const SHORT = { chars: 1000, lines: 2 }
-  const check = (text: string, r: { text: string; cut: string }) => {
-    expect(r.cut).toBe('structured-outline')
-    const [first, ...rest] = r.text.split('\n')
-    expect(first!.includes(SAVED)).toBe(true)
-    const source = text.split('\n')
-    return rest.map(line => {
-      const [, n, key] = /^line (\d+): (.+)$/.exec(line)!
-      expect(source[Number(n) - 1]!.trimStart().startsWith(key!.trim().replace(/^(- )+/, '').replace(/>$/, '')), line).toBe(true)
-      return key!
-    })
-  }
-
-  test('YAML_MANIFEST over the bars: top-level keys and document markers with their line numbers, no value text', () => {
-    const keys = check(F.YAML_MANIFEST, cut('yaml', F.YAML_MANIFEST, SHORT)!)
-    const doc = (last: string) => ['apiVersion', 'kind', 'metadata', last]
-    expect(keys).toEqual([...doc('spec'), '---', ...doc('spec'), '---', ...doc('data')])
-  })
-
-  test('TOML_FILE over the bars: its sections with their line numbers', () => {
-    const keys = check(F.TOML_FILE, cut('toml', F.TOML_FILE, SHORT)!)
-    expect(keys).toEqual(['[project]', '[project.scripts]', '[build-system]', '[tool.ruff]', '[tool.pytest.ini_options]', '[[tool.mypy.overrides]]'])
-  })
-
-  test('ENV_FILE over the bars: its keys with their line numbers', () => {
-    const keys = check(F.ENV_FILE, cut('env', F.ENV_FILE, SHORT)!)
-    expect(keys.slice(0, 4)).toEqual(['APP_ENV', 'APP_PORT', 'LOG_LEVEL', 'DB_HOST'])
-    expect(keys.length).toBe(23)
-  })
-
-  test('INI keys before the first section, and an XML root with its child elements', () => {
-    const ini = ['debug = true', '[server]', 'host = example.com', 'port = 8080', '[paths]', 'data = /var/lib/app'].join('\n')
-    expect(check(ini, cut('ini', ini, SHORT)!)).toEqual(['debug', '[server]', '[paths]'])
-    const xml = [
-      '<?xml version="1.0"?>', '<!-- a <fake> comment -->', '<catalog id="7">', '  <book id="1"><title>Alpha</title></book>', '  <book id="2"/>',
-      '  <![CDATA[<raw>]]>', '  <shelf>', '    <slot/>', '  </shelf>', '</catalog>',
-    ].join('\n')
-    expect(check(xml, cut('xml', xml, SHORT)!)).toEqual(['<catalog>', '  <book>', '  <book>', '  <shelf>'])
-  })
-
-  test('long keys: the first key lines that fit the chars bar and a count, 60 lines at most, no line clipped', () => {
-    for (const [n, size] of [[60, 300], [200, 2]] as const) {
-      const yaml = range(n).map(i => `k${i}${'x'.repeat(size)}: v`).join('\n')
-      const r = cut('yaml', yaml, BARS)!
-      const keys = check(yaml, { ...r, text: r.text.replace(/\n… \d+ more entries$/, '') }).length
-      expect([r.text.length <= BARS.chars, r.text.split('\n').length <= 60, r.text.endsWith(`\n… ${n - keys} more entries`)]).toEqual([true, true, true])
-      expect(keys).toBeGreaterThanOrEqual(size === 2 ? 58 : 15)
-    }
-  })
-
-  test('a YAML text with no top-level key is no cut', () => {
-    expect(cut('yaml', '  indented: value\n'.repeat(40))).toBeUndefined()
-  })
-})
-
-describe('structuredCut: PEM, base64, CSV', () => {
-  test('PEM_BLOCK: one line with the kind, the size and the saved path', () => {
-    const r = cut('pem', F.PEM_BLOCK)!
-    const text = `[shortened: PEM CERTIFICATE (1 block), ${F.PEM_BLOCK.length} chars; the whole text is in ${SAVED}. Read the file; this line is not the data.]`
-    expect(r).toEqual({ text, cut: 'structured-outline' })
-    const chain = `${F.PEM_BLOCK}\n${F.PEM_BLOCK.replace(/CERTIFICATE/g, 'PRIVATE KEY')}`
-    expect(cut('pem', chain)!.text).toMatch(/^\[shortened: PEM CERTIFICATE, PRIVATE KEY \(2 blocks\), \d+ chars; /)
-  })
-
-  test('base64: one line with the size and the saved path', () => {
-    const b64 = F.PEM_BLOCK.split('\n').slice(1, -1).join('\n')
-    const r = cut('base64', b64)!
-    expect(r.text).toBe(`[shortened: base64, ${b64.length} chars on 19 lines; the whole text is in ${SAVED}. Read the file; this line is not the data.]`)
-  })
-
-  test('CSV_EXPORT: the header, rows 1-20, the last 5, the row count and the path, every row whole', () => {
-    const r = cut('csv', F.CSV_EXPORT, BARS)!
-    expect(r.cut).toBe('structured-outline')
-    const rows = F.CSV_EXPORT.split('\n')
-    const lines = r.text.split('\n')
-    expect(lines[0]).toBe(`[shortened: CSV, 200 rows: the header, rows 1–20 and 196–200 shown; all 200 rows in ${SAVED}]`)
-    expect(lines.slice(1)).toEqual([rows[0], ...rows.slice(1, 21), '… rows 21–195 omitted', ...rows.slice(-5)])
-  })
-
-  test('CSV: a quoted field over two lines and a 900-char row stay whole; 25 rows or fewer is no cut', () => {
-    const wide = `${'x'.repeat(900)},y,z`
-    const csv = ['a,b,c', '"one\ntwo",2,3', wide, ...range(40).map(i => `${i},${i},${i}`)].join('\n')
-    const lines = cut('csv', csv, { chars: 500, lines: 20 })!.text.split('\n')
-    expect(lines.slice(1, 5)).toEqual(['a,b,c', '"one', 'two",2,3', wide])
-    expect(lines[0]).toContain('42 rows')
-    expect(cut('csv', ['a,b,c', ...range(25).map(i => `${'v'.repeat(40)},${i},${i}`)].join('\n'))).toBeUndefined()
-  })
-})
-
-test('structuredCut gives no outline with outline off', () => {
-  expect(structuredCut('yaml', F.YAML_MANIFEST.repeat(10), SAVED, BARS, F.opts({ outline: false }))).toBeUndefined()
+test('structuredCut: YAML, TOML, INI, .env, XML, PEM, base64 and CSV pass whole at any bars', () => {
+  const ini = ['debug = true', '[server]', 'host = example.com', 'port = 8080', '[paths]', 'data = /var/lib/app'].join('\n')
+  const xml = ['<?xml version="1.0"?>', '<catalog id="7">', '  <book id="1"><title>Alpha</title></book>', '  <book id="2"/>', '</catalog>'].join('\n')
+  const cases: Array<[Shape, string]> = [
+    ['yaml', F.YAML_MANIFEST.repeat(10)], ['toml', F.TOML_FILE], ['env', F.ENV_FILE], ['ini', ini], ['xml', xml],
+    ['pem', F.PEM_BLOCK], ['base64', F.PEM_BLOCK.split('\n').slice(1, -1).join('\n')], ['csv', F.CSV_EXPORT],
+  ]
+  for (const [shape, text] of cases)
+    for (const limits of [{ chars: 1000, lines: 2 }, TIGHT, BARS]) expect([shape, cut(shape, text, limits)]).toEqual([shape, undefined])
 })

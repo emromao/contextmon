@@ -13,12 +13,12 @@ const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'termin
 test('seven-day shorten shares use baseline cost and group command kinds', () => {
   const total = { sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, compact: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
-  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), log: tally(6) } }
   const entryShare = (n: number) => Math.round(n * PRICE.write1h / 10) + '%'
   const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }
   expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '6%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: entryShare(7) })
   expect(switchShares({ ...cfg, pruneImages: true }, { ...week, by: { pruneImages: 1 }, main: { ...total, gain: 1100 } }).pruneImages).toBe('~99%')
-  expect(switchShares(cfg, week)).toMatchObject({ shortenCommands: entryShare(120), shortenPaths: '0%', shortenGrep: '—', shortenJson: entryShare(4), shortenLevel: entryShare(130) })
+  expect(switchShares(cfg, week)).toMatchObject({ shortenCommands: entryShare(120), shortenPaths: '0%', shortenLogs: '—', shortenJson: entryShare(4), shortenLevel: entryShare(130) })
   expect(switchShares(cfg, { ...week, days: 0 }).shortenLevel).toBe('—')
   expect(switchShares(DEFAULTS, week).shortenLevel).toBe('—')
 })
@@ -130,7 +130,7 @@ test('pane shows and saves the three levels', async ($, on) => {
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toMatchObject({ ...SHORTEN_LEVELS.high, shortenLevel: 'high', future: 1 })
   expect((await ui.find({ key: 'level-shorten:high' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
-  await ui.press({ key: 'shortenGrep' })
+  await ui.press({ key: 'shortenLogs' })
   await settle()
   expect((await ui.find({ key: 'level-shorten:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
   await ui.press({ key: 'pruneImages' })

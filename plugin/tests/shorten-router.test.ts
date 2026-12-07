@@ -6,7 +6,6 @@ import { logCut } from '../hooks/shorten/log'
 import type { ShortenOptions } from '../hooks/shorten/options'
 import { plan, routeSteps, gzipWanted, type ShortenInput } from '../hooks/shorten/router'
 import { isStructured, shapeOf } from '../hooks/shorten/shape'
-import { type Limits, grepCut, passesGain, within } from '../hooks/shorten/cut'
 import * as F from './shorten-fixtures'
 
 const DIR = '/h/.claude/projects/-w/s/tool-results'
@@ -14,26 +13,19 @@ const SAVED = `${DIR}/shortened-1.txt`
 const BARS = { chars: 6000, lines: 120 }
 const SMALL = { chars: 2000, lines: 40 }
 const ALL_ON = F.opts()
-const OPTS = F.opts({ commands: false, logs: false, diffs: false, paths: false, jsonTable: false })
+const OPTS = F.opts({ commands: false, logs: false, paths: false, jsonTable: false })
 const rows = (over: Partial<ShortenOptions>) => ({ ...OPTS, ...over })
 const route = (i: ShortenInput, o: ShortenOptions, ratio?: number) => routeSteps(i, o, plan(i, o), ratio)
 const wantsGzip = (i: ShortenInput, o: ShortenOptions) => gzipWanted(plan(i, o), o)
 
-/** Round 1's cut, the route's last step alone: the grep cut for grep -n text, when minGain% smaller; any other text passes whole. */
-function roundOne(text: string, limits: Limits): string | undefined {
-  if (text.trimStart().startsWith('<persisted-output>') || within(text, limits)) return undefined
-  const lines = text.split('\n')
-  const slim = shapeOf(text) === 'grep' ? grepCut(lines.filter(line => line !== ''), SAVED, limits, OPTS) : undefined
-  return slim !== undefined && passesGain(slim, text, OPTS.minGain) ? slim : undefined
-}
 const input = (text: string, more: Partial<ShortenInput> = {}): ShortenInput => ({ text, savedAt: SAVED, limits: BARS, isError: false, tool: 'Bash', ...more })
 const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 
 const FIXTURES = Object.entries(F).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-// The structured fixtures: with the Structured row on (its default) they pass whole or take a structured cut, never round 1's.
+// The structured fixtures: with the Structured row on (its default) they pass whole or take a structured cut, never a line cut.
 // ENV_FILE is not one: only a reader's .env file name makes it structured.
 const STRUCTURED = ['GRAFANA_DASHBOARD', 'COMPACT_JSON', 'SNOW_RESULT', 'CURL_JSON_WITH_STATUS', 'CURL_JSON_GLUED_STATUS', 'CURL_I_JSON', 'CURL_IL_JSON', 'YAML_MANIFEST', 'TOML_FILE', 'PEM_BLOCK', 'CSV_EXPORT']
-const STRUCTURED_CUTS = ['json-min', 'json-table', 'structured-outline']
+const STRUCTURED_CUTS = ['json-min', 'json-table']
 const ERROR_LINE = /\b(error|errors|failed|fatal|unreachable)\b/i
 
 // A log of distinct error lines (no digit outside the clock, so none folds): with logLines at 1000 and a wide chars
@@ -42,7 +34,7 @@ const word = (i: number) => String.fromCharCode(97 + (i % 26), 97 + Math.floor(i
 const UNIQUE_LOG = range(150).map(i => `2026-11-05T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z ERROR worker ${word(i)} failed stage ${word(i + 7)} of batch ${word(i + 3)}`).join('\n')
 const NEW_FILE_DIFF = ['diff --git a/new.txt b/new.txt', 'new file mode 100644', 'index 0000000..1111111', '--- /dev/null', '+++ b/new.txt', '@@ -0,0 +1,3000 @@', ...range(3000).map(i => `+line ${i}`)].join('\n')
 
-describe('round 1 parity', () => {
+describe('with only the structured cuts on', () => {
   test('an unshaped long text passes whole', () => {
     expect(route(input(F.ANSIBLE_RUN, { limits: SMALL }), OPTS)).toBeUndefined()
   })
@@ -55,7 +47,7 @@ describe('round 1 parity', () => {
     expect(FIXTURES.length).toBeGreaterThan(STRUCTURED.length + 10)
   })
 
-  test('with only the grep and structured cuts every fixture but the structured ones gives round 1 byte for byte', () => {
+  test('every fixture but the structured ones passes whole', () => {
     for (const limits of [BARS, SMALL]) {
       for (const [name, text] of FIXTURES) {
         const got = route(input(text, { limits }), OPTS)
@@ -63,26 +55,22 @@ describe('round 1 parity', () => {
           if (got !== undefined) expect(STRUCTURED_CUTS).toContain(got.cut)
           continue
         }
-        expect(got?.text).toBe(roundOne(text, limits))
-        if (got !== undefined) expect(got.cut).toBe('grep')
+        expect([name, got]).toEqual([name, undefined])
       }
     }
   })
 
-  test('a long grep -n result takes the grep cut, byte for byte round 1', () => {
+  test('a long grep -n result passes whole, with every row on too', () => {
     const hits = range(400).map(i => `src/file${i % 20}.ts:${i + 1}:const value${i} = compute(${i})`).join('\n')
     expect(shapeOf(hits)).toBe('grep')
-    const got = route(input(hits), OPTS)
-    expect(got?.cut).toBe('grep')
-    expect(got!.text).toBe(roundOne(hits, BARS)!)
-    expect(route(input(hits), rows({ grep: false }))).toBeUndefined()
+    for (const opts of [OPTS, ALL_ON]) expect(route(input(hits), opts)).toBeUndefined()
   })
 
-  test('with the Structured row off too, every fixture gives round 1', () => {
-    for (const [, text] of FIXTURES) expect(route(input(text, { limits: SMALL }), rows({ structured: false }))?.text).toBe(roundOne(text, SMALL))
+  test('with the Structured row off too, every fixture passes whole', () => {
+    for (const [name, text] of FIXTURES) expect([name, route(input(text, { limits: SMALL }), rows({ structured: false }))]).toEqual([name, undefined])
   })
 
-  test('a failed result, a file view and a persisted preview pass whole as in round 1; within the bars passes', () => {
+  test('a failed result, a file view and a persisted preview pass whole; within the bars passes', () => {
     for (const [, text] of FIXTURES) {
       expect(route(input(text, { limits: SMALL, isError: true }), OPTS)).toBeUndefined()
       expect(route(input(text, { limits: SMALL, command: 'cat out.txt' }), OPTS)).toBeUndefined()
@@ -122,10 +110,10 @@ describe('1. a failed result reaches only its failure-safe filter', () => {
   })
 
   test('a failure-safe filter that declines passes the result whole', () => {
-    // git push output with no progress line: the git-net drop-list drops nothing. The same text takes the diff cut when the call passes.
+    // git push output with no progress line: the git-net drop-list drops nothing. The same text takes the log cut when the call passes.
     const push = { limits: SMALL, command: 'git push origin main' }
-    expect(route(input(F.GIT_DIFF_40_FILES, push), ALL_ON)?.cut).toBe('diff')
-    expect(route(input(F.GIT_DIFF_40_FILES, { ...push, isError: true }), ALL_ON)).toBeUndefined()
+    expect(route(input(F.JOURNALCTL, push), ALL_ON)?.cut).toBe('log')
+    expect(route(input(F.JOURNALCTL, { ...push, isError: true }), ALL_ON)).toBeUndefined()
   })
 
   test('every fixture failed, with every row on, takes no cut but a failure-safe filter', () => {
@@ -154,13 +142,13 @@ describe('2. a file view passes whole, but a log-shaped one takes the log cut wi
   })
 
   test('a file view inside cd &&, A=B or sudo passes whole too', () => {
-    for (const command of ['cd /x && cat out.txt', 'LC_ALL=C sed -n 1,400p out.txt', 'sudo cat /etc/out.txt']) expect(route(view(F.GIT_DIFF_40_FILES, command), ALL_ON)).toBeUndefined()
+    for (const command of ['cd /x && cat out.txt', 'LC_ALL=C sed -n 1,400p out.txt', 'sudo cat /etc/out.txt']) expect(route(view(F.GLOB_LIST, command), ALL_ON)).toBeUndefined()
   })
 
   test('a line of several file views passes whole too, with cd, echo or a pipe between them', () => {
-    for (const command of ['cd /x; sed -n 1,400p a.txt; echo ---; sed -n 1,400p b.txt', 'cat out.txt | head -400', 'cd /x && cat a.txt && nl -ba b.txt', '/bin/cat out.txt']) expect(route(view(F.GIT_DIFF_40_FILES, command), ALL_ON)).toBeUndefined()
+    for (const command of ['cd /x; sed -n 1,400p a.txt; echo ---; sed -n 1,400p b.txt', 'cat out.txt | head -400', 'cd /x && cat a.txt && nl -ba b.txt', '/bin/cat out.txt']) expect(route(view(F.GLOB_LIST, command), ALL_ON)).toBeUndefined()
     // A program beside the views prints its own output, and echo alone views no file.
-    for (const command of ['cd /x; cat a.txt; ./worker --run', 'echo ---; ./worker --run', 'cd /x; echo ---']) expect(route(view(F.GIT_DIFF_40_FILES, command), ALL_ON)?.cut).toBe('diff')
+    for (const command of ['cd /x; cat a.txt; ./worker --run', 'echo ---; ./worker --run', 'cd /x; echo ---']) expect(route(view(F.GLOB_LIST, command), ALL_ON)?.cut).toBe('paths')
   })
 
   test('a log cut that declines passes whole, on a file view and out of a program', () => {
@@ -195,7 +183,7 @@ describe('3. structured data, before any command filter', () => {
 
   test('structured output of a command with a filter takes the structured rule, not the filter', () => {
     expect(route(input(F.COMPACT_JSON, { command: 'git show HEAD:dashboards/api.json' }), ALL_ON)).toBeUndefined()
-    expect(route(input(F.YAML_MANIFEST, { limits: SMALL, command: 'kubectl logs deploy/web' }), ALL_ON)?.cut).toBe('structured-outline')
+    expect(route(input(F.YAML_MANIFEST, { limits: SMALL, command: 'kubectl logs deploy/web' }), ALL_ON)).toBeUndefined()
   })
 
   test('structured output of a command that names a file passes whole, wrappers peeled first', () => {
@@ -206,10 +194,10 @@ describe('3. structured data, before any command filter', () => {
   })
 
   test('a structured cut that is not minGain smaller passes whole', () => {
-    // Measured: the outline is 36% smaller than these 200 short keys.
-    const keys = { ...input(['---', ...range(200).map(i => `k${i}: 1`)].join('\n')), limits: { chars: 100000, lines: 120 } }
-    expect(route(keys, rows({ minGain: 30 }))?.cut).toBe('structured-outline')
-    expect(route(keys, rows({ minGain: 40 }))).toBeUndefined()
+    // A pretty JSON loses its whitespace only: a gain above 10% and far below 90%.
+    const pretty = input(JSON.stringify(range(40).map(i => ({ id: i, name: `item ${i}`, tags: [i % 5] })), null, 2), { limits: SMALL })
+    expect(route(pretty, rows({ minGain: 10 }))?.cut).toBe('json-min')
+    expect(route(pretty, rows({ minGain: 90 }))).toBeUndefined()
   })
 
   test('a structured fixture takes no cut but a structured one, at any minGain and with every row on', () => {
@@ -263,7 +251,7 @@ describe('4. command filters, 5. shapes, 6. minGain last', () => {
   test('a family missing from Command families gets no filter', () => {
     const log = (opts: ShortenOptions) => route(input(F.GIT_LOG, { command: 'git log -n 40' }), opts)
     expect(log(rows({ commands: true }))?.cut).toBe('cmd:git-log')
-    expect(log(rows({ commands: true, commandFamilies: ['pytest', 'lint'] }))?.text).toBe(roundOne(F.GIT_LOG, BARS))
+    expect(log(rows({ commands: true, commandFamilies: ['pytest', 'lint'] }))).toBeUndefined()
     expect(log(rows({ commands: true, commandFamilies: [] }))).toBeUndefined()
   })
 
@@ -274,20 +262,16 @@ describe('4. command filters, 5. shapes, 6. minGain last', () => {
 
   test('each shape takes its cut with its row on', () => {
     expect(route(input(F.JSON_LINES), ALL_ON)?.cut).toBe('log')
-    expect(route(input(F.GIT_DIFF_40_FILES), ALL_ON)?.cut).toBe('diff')
     expect(route(input(F.MARKDOWN_PAGE, { tool: 'WebFetch' }), ALL_ON)).toBeUndefined()
     expect(route(input(F.GLOB_LIST, { tool: 'Glob' }), ALL_ON)?.cut).toBe('paths')
     expect(route(input(F.JSON_LINES), OPTS)).toBeUndefined()
   })
 
-  test('the 40-file diff keeps its diff cut over the bars when it beats minGain; the 3000-line new file passes whole', () => {
-    const diffs = rows({ diffs: true })
-    const got = route(input(F.GIT_DIFF_40_FILES), diffs)
-    expect(got?.cut).toBe('diff')
-    // Measured: the cut stays over the lines bar (every header kept) and is at least 10% smaller.
-    expect(got!.text.split('\n').length).toBeGreaterThan(BARS.lines)
-    expect(got!.text.length).toBeLessThanOrEqual(F.GIT_DIFF_40_FILES.length * 0.9)
-    expect(route(input(NEW_FILE_DIFF), diffs)).toBeUndefined()
+  test('a diff passes whole by its shape; git diff takes its command filter with Commands on', () => {
+    for (const text of [F.GIT_DIFF_40_FILES, NEW_FILE_DIFF]) expect(route(input(text), ALL_ON)).toBeUndefined()
+    expect(route(input(F.GIT_DIFF_40_FILES, { command: './worker --patch' }), ALL_ON)).toBeUndefined()
+    expect(route(input(F.GIT_DIFF_40_FILES, { command: 'git diff' }), rows({ commands: true }))?.cut).toBe('cmd:git-diff')
+    expect(route(input(NEW_FILE_DIFF, { command: 'git diff' }), rows({ commands: true }))).toBeUndefined()
   })
 
   test('minGain is the last check: a cut not N% smaller passes whole', () => {
