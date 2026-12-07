@@ -7,6 +7,7 @@ import { sessionTtl } from './cache'
 import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, levelOf, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
+import { notInEffect } from './noeffect'
 import { clearOff, openPanel } from './panel'
 import { loadState, type Flag, type PruneState } from './prunestate'
 import type { Ttl } from './rules'
@@ -57,6 +58,12 @@ export function registerCommand(on: On): void {
       await $.command.register({ name: 'contextmon', description: 'Settings for compact suggestions, pruning and shortening tool output; on, off, prune', argumentHint: '[on|off|prune [n|inside|dry|release]]' })
     } catch (err) {
       logError($, `contextmon: could not register the command: ${message(err)}`)
+    }
+    try {
+      const lines = await notInEffect($, await readConfig($))
+      if (lines.length) await $.ui.toast('contextmon: not in effect: ' + lines.join('; '))
+    } catch (err) {
+      logError($, `contextmon: could not check settings: ${message(err)}`)
     }
     return next(e)
   })
