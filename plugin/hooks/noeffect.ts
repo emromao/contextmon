@@ -9,7 +9,7 @@ export async function ineffectiveHints($: EngineInterface, config: Config): Prom
   const enabled = keys.filter(key => config[key])
   if (!enabled.length) return {}
   // shortcut: only the base DISABLE_PROMPT_CACHING name; the per-model names (DISABLE_PROMPT_CACHING_OPUS and others) also turn caching off, add them when a user sets one.
-  const value = await $.env.get('DISABLE_PROMPT_CACHING')
+  const value = await $.env.get('DISABLE_PROMPT_CACHING').catch(() => undefined)
   if (!value || value === '0' || value === 'false') return {}
   let scope = 'user settings or shell'
   for (const source of ['flag', 'local', 'project'] as const) {
