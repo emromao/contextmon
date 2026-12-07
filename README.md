@@ -27,7 +27,7 @@ Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforc
 
 Switch shares estimate input tokens over 7 days, not cost. `pruneEnabled` shows the share removed in the Saved table, and 0% for a net loss; `pruneSubagents` shows the subagents’ part. A `~` share splits the main session’s part according to how many tokens each jump kind or cut removed. The entry switches count each removed token once. Switches that remove no text show no share.
 
-From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; from 0.4.20 pruneSubagents is off by default and off in every level. A config file that sets a key keeps its value.
+From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; pruneSubagents is off by default, and from 0.4.42 the levels high and max turn it on. A config file that sets a key keeps its value.
 
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
@@ -82,13 +82,15 @@ The pane matches each row against its current settings. The defaults are Pruning
 
 **Pruning**
 
-| Level | Prune | Jump (tokens) | Turns kept | Idle | Inside turn | Subagents | Cuts enabled | Entry rules enabled | Cache settings enabled |
+| Level | Prune | Jump (tokens) | Turns kept | Idle | Inside turn | Break-even, subagents, batch rule | Cuts enabled | Entry rules enabled | Cache settings enabled |
 |---|---|---:|---:|---|---|---|---|---|---|
 | off | off | unchanged | unchanged | off | off | off | none | none | none |
 | low | on | 20000 | 2 | on | off | off | none | none | none |
 | medium | on | 5000 | 0 | on | on | off | none | none | none |
-| high | on | 5000 | 0 | on | on | off | images, agent results, skills, restored files | repeats, skills | both |
-| max | on | 2500 | 0 | on | on | off | all six | repeats, skills | both |
+| high | on | 5000 | 0 | on | on | on | images, agent results, skills, repeats, restored files | repeats | both |
+| max | on | 2500 | 0 | on | on | on | all six | repeats, skills | both |
+
+"Break-even, subagents, batch rule" is `pruneBreakEven`, `pruneSubagents` and `subBatchRule`. No level turns on `pruneSubSilent`, `pruneSubClear` or `pruneSubNotes`.
 
 **Compact suggestion**
 
@@ -97,7 +99,7 @@ The pane matches each row against its current settings. The defaults are Pruning
 | off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 |
 | low | on | 30 | 10 | nothing | 10 | 20 | 3 |
 | medium | on | 25 | 5 | compact | 10 | 20 | 3 |
-| high | on | 20 | 5 | compact | 10 | 18 | 5 |
+| high | on | 15 | 5 | compact | 10 | 18 | 5 |
 | max | on | 15 | 2 | compact | 5 | 10 | 10 |
 
 **Shorten tool output**
@@ -105,8 +107,8 @@ The pane matches each row against its current settings. The defaults are Pruning
 | Level | Cuts enabled | Character / line limits |
 |---|---|---|
 | off | none | unchanged |
-| low | JSON whitespace, JSON tables, paths | 6000 / 120 |
-| medium | low plus logs, diffs, grep and data outlines | 6000 / 120 |
+| low | JSON whitespace, JSON tables | 6000 / 120 |
+| medium | low plus paths, logs, diffs, grep and data outlines | 6000 / 120 |
 | high | medium plus generic and command-specific cuts | 6000 / 120 |
 | max | same as high | 4000 / 80 |
 

@@ -25,7 +25,13 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
 
 test('experimental settings are off by default', () => {
   expect(EXPERIMENTAL).toContain('pruneSubagents')
-  for (const level of ['medium', 'high', 'max'] as const) expect(PRUNE_LEVELS[level].pruneSubagents).toBe(false)
+  for (const level of ['off', 'low', 'medium'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: false, pruneBreakEven: false, subBatchRule: false, pruneRepeats: false })
+  for (const level of ['high', 'max'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: true, pruneBreakEven: true, subBatchRule: true, pruneRepeats: true })
+  for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false })
+  expect(PRUNE_LEVELS.high).toMatchObject({ entrySkills: false, pruneRepeatParts: false })
+  expect(PRUNE_LEVELS.max).toMatchObject({ entrySkills: true, pruneRepeatParts: true })
+  expect(SHORTEN_LEVELS.low).toMatchObject({ shortenJson: true, shortenJsonTable: true, shortenPaths: false })
+  expect(SHORTEN_LEVELS.medium.shortenPaths).toBe(true)
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
@@ -138,9 +144,9 @@ test('a bad shortenLevel reads as off; bars are range-checked', () => {
   const cfg = parseConfig(JSON.stringify({ shortenLevel: 'loud', shortenMinChars: 10 }))
   expect([cfg.shortenLevel, cfg.shortenMinChars]).toEqual(['off', 6000])
 })
-test('shorten levels: low lossless, medium adds shapes, high adds generic and commands, max lowers bars', () => {
+test('shorten levels: low keeps every value, medium adds paths and shapes, high adds generic and commands, max lowers bars', () => {
   const on = (l: Level) => SHORTEN_SWITCHES.filter(k => SHORTEN_LEVELS[l][k] === true)
-  expect(on('low')).toEqual(['shortenJson', 'shortenJsonTable', 'shortenPaths'])
+  expect(on('low')).toEqual(['shortenJson', 'shortenJsonTable'])
   expect(on('medium')).toEqual(['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline'])
   expect(on('high')).toEqual([...SHORTEN_SWITCHES])
   expect([SHORTEN_LEVELS.max.shortenMinChars, SHORTEN_LEVELS.max.shortenMinLines]).toEqual([4000, 80])

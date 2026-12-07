@@ -44,10 +44,11 @@ const pruneOff = {
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
-const pruneHigh = { ...pruneMedium, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRestored: true, entryRepeats: true, entrySkills: true, shareStartCache: true, shareStartParts: true }
+// high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max.
+const pruneHigh = { ...pruneMedium, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeats: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
-  max: { ...pruneHigh, pruneThreshold: 2500, pruneRepeats: true, pruneRepeatParts: true },
+  max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true },
 }
 export const COMPACT_LEVELS: LevelTable = {
   off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowPts: 0 },
@@ -61,8 +62,9 @@ const shortenOff = {
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false,
   shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
 }
-const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenPaths: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 }
-const shortenMedium = { ...shortenLow, shortenLogs: true, shortenDiffs: true, shortenGrep: true, shortenOutline: true }
+// low holds the cuts that keep every value; the paths cut drops names over the bars, so it starts at medium.
+const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 }
+const shortenMedium = { ...shortenLow, shortenPaths: true, shortenLogs: true, shortenDiffs: true, shortenGrep: true, shortenOutline: true }
 const shortenHigh = { ...shortenMedium, shortenGeneric: true, shortenCommands: true }
 export const SHORTEN_LEVELS: LevelTable = {
   off: shortenOff, low: shortenLow, medium: shortenMedium, high: shortenHigh,
