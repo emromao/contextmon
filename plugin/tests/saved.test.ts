@@ -48,7 +48,7 @@ test('weighted rows price total, main and sub against their own baseline', () =>
   const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, compact: 2, rerun: 4, steps: 2 }
   expect([netSaved(main), baseCost(main)]).toEqual([10, 100])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 11).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost after cmon','Cost without cmon','Net saved','  Text removed','  Cache rewrites','  Compactions avoided','  Fetched again','Tokens removed','Subagent results cut','Requests priced'])
+  expect(rows.slice(1, 11).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Cache rewrites','  Compactions avoided','  Fetched again','Tokens removed','Subagent results cut','Requests priced'])
   expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['10','(5.3%)'],['10','(10%)'],['0','(0%)']])
 })
 test('a pane cached without the compact field has no compaction credit', () => {
@@ -86,7 +86,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   expect(savedTable(s)[0]).toContain('7 days (2)')
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(12, 14)).toEqual(['Main session','Cost after cmon       │ —                     │ —                     │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(12, 14)).toEqual(['Main session','Cost before cmon      │ —                     │ —                     │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })

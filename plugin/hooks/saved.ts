@@ -24,7 +24,7 @@ export const PRICE = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 } as co
 export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) + (t.compact ?? 0) - (t.rerun ?? 0)
 // The gate's saving (held) is already in the real cost: adding it would count it twice.
 export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0)
-/** The modelled cost without cmon. */
+/** The modelled cost before cmon. */
 export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
@@ -285,8 +285,8 @@ export function savedTable(spans: unknown): string[] {
     return [
       // Only the first table names the spans.
       spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
+      row('Cost before cmon', t => short(baseCost(t)).padStart(11)),
       row('Cost after cmon', t => short(t.cost ?? 0).padStart(11)),
-      row('Cost without cmon', t => short(baseCost(t)).padStart(11)),
       weighted('Net saved', netSaved),
       weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
       weighted('  Cache rewrites', t => (t.shared ?? 0) - (t.rewrite ?? 0)),
