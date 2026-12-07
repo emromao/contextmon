@@ -69,6 +69,15 @@ describe('round 1 parity', () => {
     }
   })
 
+  test('a long grep -n result takes the grep cut, byte for byte round 1', () => {
+    const hits = range(400).map(i => `src/file${i % 20}.ts:${i + 1}:const value${i} = compute(${i})`).join('\n')
+    expect(shapeOf(hits)).toBe('grep')
+    const got = route(input(hits), OPTS)
+    expect(got?.cut).toBe('grep')
+    expect(got!.text).toBe(roundOne(hits, BARS)!)
+    expect(route(input(hits), rows({ grep: false }))).toBeUndefined()
+  })
+
   test('with the Structured row off too, every fixture gives round 1', () => {
     for (const [, text] of FIXTURES) expect(route(input(text, { limits: SMALL }), rows({ structured: false }))?.text).toBe(roundOne(text, SMALL))
   })
@@ -113,8 +122,10 @@ describe('1. a failed result reaches only its failure-safe filter', () => {
   })
 
   test('a failure-safe filter that declines passes the result whole', () => {
-    // git push output with no progress line: the git-net drop-list drops nothing.
-    expect(route(input(F.KUBECTL_DESCRIBE, { limits: SMALL, isError: true, command: 'git push origin main' }), ALL_ON)).toBeUndefined()
+    // git push output with no progress line: the git-net drop-list drops nothing. The same text takes the diff cut when the call passes.
+    const push = { limits: SMALL, command: 'git push origin main' }
+    expect(route(input(F.GIT_DIFF_40_FILES, push), ALL_ON)?.cut).toBe('diff')
+    expect(route(input(F.GIT_DIFF_40_FILES, { ...push, isError: true }), ALL_ON)).toBeUndefined()
   })
 
   test('every fixture failed, with every row on, takes no cut but a failure-safe filter', () => {
@@ -217,6 +228,7 @@ describe('3. structured data, before any command filter', () => {
     const systemctl = [F.SYSTEMCTL_STATUS, ...F.JOURNALCTL.split('\n').slice(3, 120)].join('\n')
     const cases: Array<[string, string]> = [[F.ANSIBLE_RUN, 'ansible-playbook -i hosts site.yml'], [kubectl, 'kubectl describe pod web'], [systemctl, 'systemctl status app']]
     for (const [text, command] of cases) {
+      expect(isStructured(shapeOf(text, command))).toBe(false)
       expect(route(input(text, { limits: SMALL, command }), OPTS)).toBeUndefined()
     }
     expect(route(input(F.ANSIBLE_RUN, { limits: SMALL, command: 'ansible-playbook site.yml' }), rows({ commands: true }))?.cut).toBe('cmd:ansible')
