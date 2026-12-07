@@ -100,8 +100,8 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
 }
 
 const measured = new Map<string, { raw: number; compactions: number }>()
-// The first run of the pick that pruneBreakEven refused last in each session: 1 event for each new first run.
-const heldBack = new Map<string, number>()
+// The first call of the pick that pruneBreakEven refused last in each session: 1 event for each new first run.
+const heldBack = new Map<string, string>()
 const streamKey = (id: string, agent?: string) => `${id}:${agent ?? ''}`
 // shortcut: a request the hook does not rewrite leaves raw stale, so the next jump's extra write reads low; track every request when that matters.
 function growth(id: string, agent: string | undefined, text: string): number | undefined {
@@ -603,18 +603,23 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             why = '-'
             runs = picked.runs
             rule = picked.reason
-            const grown = growth(id, agent, text)
             // An expired cache writes all again with or without the jump. With no measured request the new part of this one is unknown, so the jump runs.
-            if (config.pruneBreakEven && canMark && !idleGap && grown !== undefined) {
+            const grown = config.pruneBreakEven && canMark && !idleGap ? growth(id, agent, text) : undefined
+            if (grown !== undefined) {
               const dryPlan = planJump(messages, runs, { file: (await pruneDir($)) + '/p0.md', name: 'p0', sessionId: id, iso: '' })
-              const notes = estimateChars(dryPlan.runs.reduce((n, run) => n + run.note.length, 0))
-              const removed = Math.max(0, dryPlan.tokens - notes)
-              // shortcut: the cuts of the jump (images, repeats, skills) and the text a run keeps count as written again, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
-              const again = Math.max(0, estimate(messages, { start: runs[0]!.start, end: messages.length }) - dryPlan.tokens - grown) + notes
+              // Measured on the body the jump sends, from its first changed message: the notes and the text a run keeps are written again.
+              const after = replace(messages, runs.map((span, i) => ({ span, run: dryPlan.runs[i]! }))).messages
+              let same = 0
+              while (same < after.length && after[same] === messages[same]) same++
+              const kept = estimate(after, { start: same, end: after.length })
+              const removed = Math.max(0, estimate(messages, { start: same, end: messages.length }) - kept)
+              // shortcut: the cuts of the jump (images, repeats, skills) are not priced, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
+              const again = Math.max(0, kept - grown)
               if (!paysBack(removed, again)) {
                 why = `breakeven:${removed}/${again}`
-                if (heldBack.get(id) !== runs[0]!.start) void logEvent($, 'prune-skip', removed, 'break-even')
-                heldBack.set(id, runs[0]!.start)
+                const first = dryPlan.runs[0]!.first
+                if (heldBack.get(id) !== first) void logEvent($, 'prune-skip', removed, 'break-even')
+                heldBack.set(id, first)
                 runs = undefined
               }
             }

@@ -55,7 +55,8 @@ export const BREAK_EVEN_REQUESTS = 97
 
 /** True when a jump on a live cache pays back: the reads it saves on this request and on the next BREAK_EVEN_REQUESTS cover the write of the text after its first run. Both sizes in estimated tokens. */
 export function paysBack(removed: number, rewritten: number): boolean {
-  return PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS) >= (PRICE.write1h - PRICE.read) * rewritten
+  // The last factor lets the exact break-even point pass: float rounding puts it a hair below.
+  return PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS) >= (PRICE.write1h - PRICE.read) * rewritten * (1 - 1e-9)
 }
 
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }

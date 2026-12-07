@@ -98,4 +98,7 @@ test('paysBack: a jump on a live cache pays back up to 2 tokens written again fo
   expect(paysBack(1000, 2001)).toBe(false)
   expect(paysBack(0, 0)).toBe(true)
   expect(paysBack(0, 1)).toBe(false)
+  // The exact break-even point passes, whatever the float rounding of the 2 sides.
+  expect(paysBack(119, 238)).toBe(true)
+  expect(paysBack(119, 239)).toBe(false)
 })

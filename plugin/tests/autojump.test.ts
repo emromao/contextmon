@@ -410,3 +410,21 @@ fetchTest('B5 pruneBreakEven logs 1 skip while the same first run waits', async 
   expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
   expect(f.files.has(P1)).toBe(false)
 })
+
+fetchTest('B6 pruneBreakEven logs a skip again when another call stands where the refused first run stood', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costly))
+  await send(f, bodyOf(costlyEnd))
+  await send(f, bodyOf(costlyEnd.map(m => m === costly[1] ? tool('t9') : m === costly[2] ? res('t9') : m)))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even', 'break-even'])
+})
+
+fetchTest('B7 pruneBreakEven counts the text that a run keeps as written again', async f => {
+  config(f, { pruneBreakEven: true, pruneInsideTurn: false })
+  const keeps = [u('p'), a('before the run'), tool('t1'), res('t1', 'z'.repeat(40000))]
+  await send(f, bodyOf(keeps))
+  expect(f.rows).toEqual([])
+  await send(f, bodyOf([...keeps, a('done'), u('next')]))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
+  expect(f.files.has(P1)).toBe(false)
+})
