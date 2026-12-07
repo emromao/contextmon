@@ -6,14 +6,14 @@ export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'prun
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
 const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
 
-export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneSubClear', 'pruneSubNotes', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
+export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
 
 export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[number], boolean> & {
   cpcEnabled: boolean; cpcThresholdPct: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindPts: number; cpcUrgencyPts: number; cpcWorkflowPts: number
-  pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean; pruneSubClear: boolean; pruneSubNotes: boolean
+  pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
   scratchpadAlias: boolean
@@ -27,7 +27,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
 export const DEFAULTS: Config = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
   cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5,
-  pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false,
+  pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
   scratchpadAlias: false,
@@ -39,7 +39,7 @@ export const DEFAULTS: Config = {
 export type LevelTable = Record<Level, Partial<Config>>
 
 const pruneOff = {
-  pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false,
+  pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
   shareStartCache: false, shareStartParts: false, subBatchRule: false, scratchpadAlias: false,

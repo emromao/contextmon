@@ -35,6 +35,7 @@ export function engine(
     pct?: number
     agents?: unknown[]
     marks?: Map<string, unknown>
+    env?: Record<string, string>
     config?: Partial<Config>
     configText?: string
     cacheLines?: string
@@ -74,7 +75,7 @@ export function engine(
   // No surface in a test: the command answers with the status text.
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'no surface in a test' } }) as never)
   on('ui.panes', () => ({ value: [] }) as never)
-  on('env.get', (_, e) => ({ value: (e as { name?: string }).name === 'HOME' ? '/h' : undefined }) as never)
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/h' : o.env?.[e.name] }) as never)
   on('session.id', () => {
     if (s.idFails) throw new Error('session id failed')
     return { value: s.id } as never
