@@ -136,7 +136,7 @@ test('shorten is off by default and its level reads off', () => {
 })
 test('shortenLevel fills only the shorten keys the file lacks', () => {
   const cfg = parseConfig(JSON.stringify({ shortenLevel: 'high', shortenGrep: false }))
-  expect([cfg.shortenGeneric, cfg.shortenCommands, cfg.shortenGrep]).toEqual([true, true, false])
+  expect([cfg.shortenCommands, cfg.shortenGrep]).toEqual([true, false])
   expect(levelOf(cfg, SHORTEN_LEVELS)).toBe('custom')
   expect(levelOf(parseConfig(JSON.stringify({ shortenLevel: 'high' })), SHORTEN_LEVELS)).toBe('high')
 })
@@ -144,7 +144,7 @@ test('a bad shortenLevel reads as off; bars are range-checked', () => {
   const cfg = parseConfig(JSON.stringify({ shortenLevel: 'loud', shortenMinChars: 10 }))
   expect([cfg.shortenLevel, cfg.shortenMinChars]).toEqual(['off', 6000])
 })
-test('shorten levels: low keeps every value, medium adds paths and shapes, high adds generic and commands, max lowers bars', () => {
+test('shorten levels: low keeps every value, medium adds paths and shapes, high adds commands, max lowers bars', () => {
   const on = (l: Level) => SHORTEN_SWITCHES.filter(k => SHORTEN_LEVELS[l][k] === true)
   expect(on('low')).toEqual(['shortenJson', 'shortenJsonTable'])
   expect(on('medium')).toEqual(['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline'])

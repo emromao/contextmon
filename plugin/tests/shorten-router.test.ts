@@ -6,7 +6,7 @@ import { logCut } from '../hooks/shorten/log'
 import type { ShortenOptions } from '../hooks/shorten/options'
 import { plan, routeSteps, gzipWanted, type ShortenInput } from '../hooks/shorten/router'
 import { isStructured, shapeOf } from '../hooks/shorten/shape'
-import { type Limits, genericCut, grepCut, passesGain, within } from '../hooks/shorten/cut'
+import { type Limits, grepCut, passesGain, within } from '../hooks/shorten/cut'
 import * as F from './shorten-fixtures'
 
 const DIR = '/h/.claude/projects/-w/s/tool-results'
@@ -19,11 +19,11 @@ const rows = (over: Partial<ShortenOptions>) => ({ ...OPTS, ...over })
 const route = (i: ShortenInput, o: ShortenOptions, ratio?: number) => routeSteps(i, o, plan(i, o), ratio)
 const wantsGzip = (i: ShortenInput, o: ShortenOptions) => gzipWanted(plan(i, o), o)
 
-/** Round 1's cut, the route's last step alone: the grep cut for grep -n text, else the generic cut, when minGain% smaller. */
+/** Round 1's cut, the route's last step alone: the grep cut for grep -n text, when minGain% smaller; any other text passes whole. */
 function roundOne(text: string, limits: Limits): string | undefined {
   if (text.trimStart().startsWith('<persisted-output>') || within(text, limits)) return undefined
   const lines = text.split('\n')
-  const slim = shapeOf(text) === 'grep' ? grepCut(lines.filter(line => line !== ''), SAVED, limits, OPTS) : genericCut(lines, SAVED, OPTS)
+  const slim = shapeOf(text) === 'grep' ? grepCut(lines.filter(line => line !== ''), SAVED, limits, OPTS) : undefined
   return slim !== undefined && passesGain(slim, text, OPTS.minGain) ? slim : undefined
 }
 const input = (text: string, more: Partial<ShortenInput> = {}): ShortenInput => ({ text, savedAt: SAVED, limits: BARS, isError: false, tool: 'Bash', ...more })
@@ -37,14 +37,14 @@ const STRUCTURED_CUTS = ['json-min', 'json-table', 'structured-outline']
 const ERROR_LINE = /\b(error|errors|failed|fatal|unreachable)\b/i
 
 // A log of distinct error lines (no digit outside the clock, so none folds): with logLines at 1000 and a wide chars
-// bar the log cut keeps every one and declines; the generic cut (head, tail, 40 error lines) passes minGain.
+// bar the log cut keeps every one and declines, so the text passes whole.
 const word = (i: number) => String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26) % 26, 97 + Math.floor(i / 676))
 const UNIQUE_LOG = range(150).map(i => `2026-11-05T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z ERROR worker ${word(i)} failed stage ${word(i + 7)} of batch ${word(i + 3)}`).join('\n')
 const NEW_FILE_DIFF = ['diff --git a/new.txt b/new.txt', 'new file mode 100644', 'index 0000000..1111111', '--- /dev/null', '+++ b/new.txt', '@@ -0,0 +1,3000 @@', ...range(3000).map(i => `+line ${i}`)].join('\n')
 
 describe('round 1 parity', () => {
-  test('generic off: an unshaped long text passes whole', () => {
-    expect(route(input(F.ANSIBLE_RUN, { limits: SMALL }), rows({ generic: false }))).toBeUndefined()
+  test('an unshaped long text passes whole', () => {
+    expect(route(input(F.ANSIBLE_RUN, { limits: SMALL }), OPTS)).toBeUndefined()
   })
 
   test('a Read passes whole even with a log shape', () => {
@@ -55,8 +55,7 @@ describe('round 1 parity', () => {
     expect(FIXTURES.length).toBeGreaterThan(STRUCTURED.length + 10)
   })
 
-  test('with only the generic, grep and structured cuts every fixture but the structured ones gives round 1 byte for byte', () => {
-    let cut = 0
+  test('with only the grep and structured cuts every fixture but the structured ones gives round 1 byte for byte', () => {
     for (const limits of [BARS, SMALL]) {
       for (const [name, text] of FIXTURES) {
         const got = route(input(text, { limits }), OPTS)
@@ -65,13 +64,18 @@ describe('round 1 parity', () => {
           continue
         }
         expect(got?.text).toBe(roundOne(text, limits))
-        if (got !== undefined) {
-          expect(['generic', 'grep']).toContain(got.cut)
-          cut++
-        }
+        if (got !== undefined) expect(got.cut).toBe('grep')
       }
     }
-    expect(cut).toBeGreaterThan(15)
+  })
+
+  test('a long grep -n result takes the grep cut, byte for byte round 1', () => {
+    const hits = range(400).map(i => `src/file${i % 20}.ts:${i + 1}:const value${i} = compute(${i})`).join('\n')
+    expect(shapeOf(hits)).toBe('grep')
+    const got = route(input(hits), OPTS)
+    expect(got?.cut).toBe('grep')
+    expect(got!.text).toBe(roundOne(hits, BARS)!)
+    expect(route(input(hits), rows({ grep: false }))).toBeUndefined()
   })
 
   test('with the Structured row off too, every fixture gives round 1', () => {
@@ -113,13 +117,15 @@ describe('1. a failed result reaches only its failure-safe filter', () => {
     for (const line of F.ANSIBLE_RUN.split('\n').filter(l => ERROR_LINE.test(l))) expect(got!.text.split('\n')).toContain(line)
   })
 
-  test('a failed journalctl passes whole: logs is not failure-safe, and no log, structured or generic cut runs', () => {
+  test('a failed journalctl passes whole: logs is not failure-safe, and no log or structured cut runs', () => {
     expect(route(input(F.JOURNALCTL, { isError: true, command: 'journalctl -u app --no-pager' }), ALL_ON)).toBeUndefined()
   })
 
-  test('a failure-safe filter that declines passes the result whole, never the generic cut', () => {
-    // git push output with no progress line: the git-net drop-list drops nothing.
-    expect(route(input(F.KUBECTL_DESCRIBE, { limits: SMALL, isError: true, command: 'git push origin main' }), ALL_ON)).toBeUndefined()
+  test('a failure-safe filter that declines passes the result whole', () => {
+    // git push output with no progress line: the git-net drop-list drops nothing. The same text takes the diff cut when the call passes.
+    const push = { limits: SMALL, command: 'git push origin main' }
+    expect(route(input(F.GIT_DIFF_40_FILES, push), ALL_ON)?.cut).toBe('diff')
+    expect(route(input(F.GIT_DIFF_40_FILES, { ...push, isError: true }), ALL_ON)).toBeUndefined()
   })
 
   test('every fixture failed, with every row on, takes no cut but a failure-safe filter', () => {
@@ -148,21 +154,21 @@ describe('2. a file view passes whole, but a log-shaped one takes the log cut wi
   })
 
   test('a file view inside cd &&, A=B or sudo passes whole too', () => {
-    for (const command of ['cd /x && cat out.txt', 'LC_ALL=C sed -n 1,400p out.txt', 'sudo cat /etc/out.txt']) expect(route(view(F.ANSIBLE_RUN, command), ALL_ON)).toBeUndefined()
+    for (const command of ['cd /x && cat out.txt', 'LC_ALL=C sed -n 1,400p out.txt', 'sudo cat /etc/out.txt']) expect(route(view(F.GIT_DIFF_40_FILES, command), ALL_ON)).toBeUndefined()
   })
 
   test('a line of several file views passes whole too, with cd, echo or a pipe between them', () => {
-    for (const command of ['cd /x; sed -n 1,400p a.txt; echo ---; sed -n 1,400p b.txt', 'cat out.txt | head -400', 'cd /x && cat a.txt && nl -ba b.txt', '/bin/cat out.txt']) expect(route(view(F.ANSIBLE_RUN, command), ALL_ON)).toBeUndefined()
+    for (const command of ['cd /x; sed -n 1,400p a.txt; echo ---; sed -n 1,400p b.txt', 'cat out.txt | head -400', 'cd /x && cat a.txt && nl -ba b.txt', '/bin/cat out.txt']) expect(route(view(F.GIT_DIFF_40_FILES, command), ALL_ON)).toBeUndefined()
     // A program beside the views prints its own output, and echo alone views no file.
-    for (const command of ['cd /x; cat a.txt; ./worker --run', 'echo ---; ./worker --run', 'cd /x; echo ---']) expect(route(view(F.ANSIBLE_RUN, command), ALL_ON)).toBeDefined()
+    for (const command of ['cd /x; cat a.txt; ./worker --run', 'echo ---; ./worker --run', 'cd /x; echo ---']) expect(route(view(F.GIT_DIFF_40_FILES, command), ALL_ON)?.cut).toBe('diff')
   })
 
-  test('a log cut that declines on a file view passes whole; the same log out of a program gets the generic cut', () => {
+  test('a log cut that declines passes whole, on a file view and out of a program', () => {
     const big = rows({ logs: true, logLines: 1000 })
     expect(shapeOf(UNIQUE_LOG)).toBe('log')
     const wide = { chars: 100000, lines: 120 }
     expect(route({ ...view(UNIQUE_LOG), limits: wide }, big)).toBeUndefined()
-    expect(route(input(UNIQUE_LOG, { limits: wide, command: './worker --run' }), big)?.cut).toBe('generic')
+    expect(route(input(UNIQUE_LOG, { limits: wide, command: './worker --run' }), big)).toBeUndefined()
   })
 
 })
@@ -180,7 +186,7 @@ describe('3. structured data, before any command filter', () => {
     expect(route(input(`HTTP/2 200\n${pretty}`, { limits: SMALL, command: "curl -s -w '\\n%{http_code}' https://h/api/search" }), OPTS)?.cut).toBe('json-min')
   })
 
-  test('a huge nested one-line JSON from curl passes whole, never generic', () => {
+  test('a huge nested one-line JSON from curl passes whole', () => {
     const nest = (d: number): unknown => (d === 0 ? range(40).map(i => ({ id: i, name: `item ${i}`, tags: ['a', 'b'] })) : { level: d, child: nest(d - 1), list: range(30) })
     const text = JSON.stringify({ data: range(20).map(() => nest(6)) })
     expect(text.split('\n').length).toBe(1)
@@ -199,12 +205,11 @@ describe('3. structured data, before any command filter', () => {
     expect(route(input(F.GRAFANA_DASHBOARD, { limits: SMALL, command: 'curl -s https://h/api/dashboards/uid/x' }), ALL_ON)).toBeUndefined()
   })
 
-  test('a structured cut that is not minGain smaller passes whole, never the generic cut', () => {
-    // Measured: the outline is 36% smaller than these 200 short keys, the generic cut 52%.
+  test('a structured cut that is not minGain smaller passes whole', () => {
+    // Measured: the outline is 36% smaller than these 200 short keys.
     const keys = { ...input(['---', ...range(200).map(i => `k${i}: 1`)].join('\n')), limits: { chars: 100000, lines: 120 } }
     expect(route(keys, rows({ minGain: 30 }))?.cut).toBe('structured-outline')
     expect(route(keys, rows({ minGain: 40 }))).toBeUndefined()
-    expect(route(keys, rows({ minGain: 40, structured: false }))?.cut).toBe('generic')
   })
 
   test('a structured fixture takes no cut but a structured one, at any minGain and with every row on', () => {
@@ -216,16 +221,15 @@ describe('3. structured data, before any command filter', () => {
     }
   })
 
-  test('ansible, kubectl describe and systemctl status are no YAML: the generic cut or their filter (Review Focus 2)', () => {
-    // Grown past the generic cut's 80 lines: more events, more journal lines under the status.
+  test('ansible, kubectl describe and systemctl status are no YAML: they pass whole or take their filter (Review Focus 2)', () => {
+    // Grown past the bars: more events, more journal lines under the status.
     const events = range(100).map(i => `  Warning  BackOff    ${i + 3}m                kubelet            Back-off restarting failed container web (attempt ${i + 2})`)
     const kubectl = `${F.KUBECTL_DESCRIBE.trimEnd()}\n${events.join('\n')}`
     const systemctl = [F.SYSTEMCTL_STATUS, ...F.JOURNALCTL.split('\n').slice(3, 120)].join('\n')
     const cases: Array<[string, string]> = [[F.ANSIBLE_RUN, 'ansible-playbook -i hosts site.yml'], [kubectl, 'kubectl describe pod web'], [systemctl, 'systemctl status app']]
     for (const [text, command] of cases) {
-      const got = route(input(text, { limits: SMALL, command }), OPTS)
-      expect(got?.cut).toBe('generic')
-      expect(got!.text).toBe(roundOne(text, SMALL)!)
+      expect(isStructured(shapeOf(text, command))).toBe(false)
+      expect(route(input(text, { limits: SMALL, command }), OPTS)).toBeUndefined()
     }
     expect(route(input(F.ANSIBLE_RUN, { limits: SMALL, command: 'ansible-playbook site.yml' }), rows({ commands: true }))?.cut).toBe('cmd:ansible')
   })
@@ -255,12 +259,12 @@ describe('a read of a saved tool result passes whole, whatever its shape (Review
   })
 })
 
-describe('4. command filters, 5. shapes, 6. the generic cut, 7. minGain last', () => {
+describe('4. command filters, 5. shapes, 6. minGain last', () => {
   test('a family missing from Command families gets no filter', () => {
     const log = (opts: ShortenOptions) => route(input(F.GIT_LOG, { command: 'git log -n 40' }), opts)
     expect(log(rows({ commands: true }))?.cut).toBe('cmd:git-log')
     expect(log(rows({ commands: true, commandFamilies: ['pytest', 'lint'] }))?.text).toBe(roundOne(F.GIT_LOG, BARS))
-    expect(log(rows({ commands: true, commandFamilies: [] }))?.cut).toBe('generic')
+    expect(log(rows({ commands: true, commandFamilies: [] }))).toBeUndefined()
   })
 
   test('a filter that declines falls through to the shape cut', () => {
@@ -273,29 +277,21 @@ describe('4. command filters, 5. shapes, 6. the generic cut, 7. minGain last', (
     expect(route(input(F.GIT_DIFF_40_FILES), ALL_ON)?.cut).toBe('diff')
     expect(route(input(F.MARKDOWN_PAGE, { tool: 'WebFetch' }), ALL_ON)).toBeUndefined()
     expect(route(input(F.GLOB_LIST, { tool: 'Glob' }), ALL_ON)?.cut).toBe('paths')
-    expect(route(input(F.JSON_LINES), OPTS)?.cut).toBe('generic')
+    expect(route(input(F.JSON_LINES), OPTS)).toBeUndefined()
   })
 
-  test('the 40-file diff keeps its diff cut over the bars when it beats minGain; the 3000-line new file gets the generic cut', () => {
+  test('the 40-file diff keeps its diff cut over the bars when it beats minGain; the 3000-line new file passes whole', () => {
     const diffs = rows({ diffs: true })
     const got = route(input(F.GIT_DIFF_40_FILES), diffs)
     expect(got?.cut).toBe('diff')
     // Measured: the cut stays over the lines bar (every header kept) and is at least 10% smaller.
     expect(got!.text.split('\n').length).toBeGreaterThan(BARS.lines)
     expect(got!.text.length).toBeLessThanOrEqual(F.GIT_DIFF_40_FILES.length * 0.9)
-    const big = route(input(NEW_FILE_DIFF), diffs)
-    expect(big?.cut).toBe('generic')
-    expect(big!.text).toBe(roundOne(NEW_FILE_DIFF, BARS)!)
-  })
-
-  test('a doc page gets the generic cut', () => {
-    const page = range(150).flatMap(i => ['', `## Section ${i}`, `Text of section ${i}.`]).join('\n')
-    expect(route(input(page, { tool: 'WebFetch' }), ALL_ON)?.cut).toBe('generic')
+    expect(route(input(NEW_FILE_DIFF), diffs)).toBeUndefined()
   })
 
   test('minGain is the last check: a cut not N% smaller passes whole', () => {
-    expect(route(input(F.ANSIBLE_RUN, { limits: SMALL }), rows({ minGain: 0 }))?.cut).toBe('generic')
-    expect(route(input(F.ANSIBLE_RUN, { limits: SMALL }), rows({ minGain: 90 }))).toBeUndefined()
+    expect(route(input(F.ANSIBLE_RUN, { limits: SMALL, command: 'ansible-playbook site.yml' }), rows({ minGain: 0, commands: true }))?.cut).toBe('cmd:ansible')
     expect(route(input(F.ANSIBLE_RUN, { limits: SMALL, command: 'ansible-playbook site.yml' }), rows({ minGain: 90, commands: true }))).toBeUndefined()
   })
 
