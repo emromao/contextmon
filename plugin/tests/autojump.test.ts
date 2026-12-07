@@ -363,3 +363,80 @@ for (const [name, head, riders] of [
     expect(f.rows.map(row => row.reason)).toEqual(['inside', 'inside', 'inside', 'inside'])
   })
 }
+
+const prose = a('y'.repeat(30000))
+const large = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(8000) }] })
+// The run of t1 sits before 30,000 characters of prose that a jump writes again; the 2 runs hold about 3,200 tokens.
+const costly = [u('p'), tool('t1'), res('t1'), prose, u('q'), tool('t2'), large('t2')]
+const costlyEnd = [...costly, a('done'), u('next')]
+
+for (const gate of [true, false]) {
+  fetchTest(`B1 pruneBreakEven ${gate ? 'on refuses' : 'off runs'} a turn-end jump that writes over 2 times the removed text again`, async f => {
+    config(f, { pruneBreakEven: gate })
+    await send(f, bodyOf(costly))
+    expect(f.rows).toEqual([])
+    await send(f, bodyOf(costlyEnd))
+    expect(f.files.has(P1)).toBe(!gate)
+    expect(f.rows.map(row => [row.event, row.reason])).toEqual([gate ? ['prune-skip', 'break-even'] : ['prune', 'turn-end']])
+  })
+}
+
+fetchTest('B2 pruneBreakEven lets a jump run that pays back', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(fresh.slice(0, -2)))
+  await send(f)
+  expect(f.rows.map(row => row.reason)).toEqual(['turn-end'])
+})
+
+fetchTest('B3 pruneBreakEven leaves a jump alone when no earlier request was measured', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costlyEnd))
+  expect(f.rows.map(row => row.reason)).toEqual(['turn-end'])
+})
+
+fetchTest('B4 pruneBreakEven: the idle jump takes the runs that the gate refused', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costly))
+  f.clock.ms += 3_660_001
+  await send(f, bodyOf(costlyEnd))
+  expect(f.rows.map(row => row.reason)).toEqual(['idle'])
+})
+
+fetchTest('B5 pruneBreakEven logs 1 skip while the same first run waits', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costly))
+  await send(f, bodyOf(costlyEnd))
+  await send(f, bodyOf([...costlyEnd, tool('t3'), res('t3'), tool('t4'), res('t4')]))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('B6 pruneBreakEven logs a skip again when another call stands where the refused first run stood', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costly))
+  await send(f, bodyOf(costlyEnd))
+  await send(f, bodyOf(costlyEnd.map(m => m === costly[1] ? tool('t9') : m === costly[2] ? res('t9') : m)))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even', 'break-even'])
+})
+
+fetchTest('B7 pruneBreakEven counts the text that a run keeps as written again', async f => {
+  config(f, { pruneBreakEven: true, pruneInsideTurn: false })
+  const keeps = [u('p'), a('before the run'), tool('t1'), res('t1', 'z'.repeat(40000))]
+  await send(f, bodyOf(keeps))
+  expect(f.rows).toEqual([])
+  await send(f, bodyOf([...keeps, a('done'), u('next')]))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('B8 pruneBreakEven counts the first call that the note keeps in place as written again', async f => {
+  config(f, { pruneBreakEven: true, pruneInsideTurn: false })
+  // The run starts at the first assistant message, so its call stays: about 23,000 tokens written again for about 6,000 removed.
+  const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'z'.repeat(16000) }] }
+  const stays = [u('p'), tool('t1', 'c'.repeat(60000)), result]
+  await send(f, bodyOf(stays))
+  expect(f.rows).toEqual([])
+  await send(f, bodyOf([...stays, a('done'), u('next')]))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
+  expect(f.files.has(P1)).toBe(false)
+})

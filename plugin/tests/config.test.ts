@@ -29,7 +29,7 @@ test('experimental settings are off by default', () => {
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
-const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
+const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
 
 test('prune settings: defaults, bounds and invalid values', () => {
   expect(parseConfig(undefined)).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS })
