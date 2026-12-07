@@ -25,11 +25,13 @@ function world(more: Record<string, Node> = {}): Map<string, Node> {
 }
 
 /** id, mkdir, ls and ln answered from `w`, as GNU coreutils does; `lines`: ls lines that win over the model. */
-function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> = {}) {
+function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> = {}, idExit = 0) {
   return (argv: readonly string[]) => {
     const [cmd, ...args] = argv
     const path = args.at(-1)!
-    if (cmd === 'id') return { stdout: uid + '\n' }
+    if (cmd === 'id') return { exitCode: idExit, stdout: uid + '\n' }
+    // GNU readlink: the immediate target of a link; exit 1 for anything else.
+    if (cmd === 'readlink') return w.get(path)?.type === 'l' ? { stdout: w.get(path)!.linkTo + '\n' } : { exitCode: 1 }
     if (cmd === 'ls') {
       if (lines[path]) return { stdout: lines[path] + '\n' }
       const n = w.get(path)
@@ -41,19 +43,18 @@ function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> =
       w.set(path, cmd === 'mkdir' ? dir('rwx------', uid) : link(args.at(-2)!, uid))
       return { exitCode: 0 }
     }
-    return undefined
+    return { exitCode: 127 }
   }
 }
 
-function setup(o: { w?: Map<string, Node>; config?: Record<string, unknown>; settings?: unknown; target?: string | null; uid?: string; lines?: Record<string, string> } = {}) {
+function setup(o: { w?: Map<string, Node>; config?: Record<string, unknown>; settings?: unknown; target?: string | null; uid?: string; lines?: Record<string, string>; idExit?: number } = {}) {
   const w = o.w ?? world()
   const files: Record<string, string> = { [CONFIG]: JSON.stringify(o.config ?? { scratchpadAlias: true }) }
   if (o.settings !== null) files[SETTINGS] = typeof o.settings === 'string' ? o.settings : JSON.stringify(o.settings ?? BYPASS)
   const t = fake({
     files,
     info: o.target === null ? {} : { scratchpadDir: o.target ?? TARGET },
-    answer: answer(w, o.uid, o.lines),
-    stat: path => (w.get(path)?.type === 'l' ? { kind: 'dir', size: 0, mtimeMs: 0, isLink: true, realPath: w.get(path)!.linkTo } : undefined),
+    answer: answer(w, o.uid, o.lines, o.idExit),
   })
   return { ...t, w, links: (root = '/tmp/s1000') => [...w.keys()].filter(p => p.startsWith(root + '/')).sort() }
 }
@@ -75,8 +76,8 @@ test('subagent_start_names_the_same_alias_to_the_subagent', async () => {
 
 test('a_resumed_session_finds_its_link_again', async () => {
   const t = setup()
-  const first = await aliasLine(t.$, start(), false)
-  expect(await aliasLine(t.$, start(), false)).toBe(first)
+  expect(await aliasLine(t.$, start(), false)).toBe(SESSION_TEXT)
+  expect(await aliasLine(t.$, start(), false)).toBe(SESSION_TEXT)
   expect(t.links()).toEqual(['/tmp/s1000/0a1b'])
 })
 
@@ -246,7 +247,33 @@ test('no free name after 8 characters gets no alias', async () => {
   const taken = Object.fromEntries([4, 5, 6, 7, 8].map(n => ['/tmp/s1000/' + SID.slice(0, n), link('/tmp/other')]))
   const t = setup({ w: world({ '/tmp/s1000': dir(), ...taken }) })
   expect(await aliasLine(t.$, start(), false)).toBeUndefined()
-  expect(t.runs.filter(argv => argv[0] === 'ln').length).toBe(5)
+  expect(t.runs.filter(argv => argv[0] === 'ln')).toEqual([])
+})
+
+test('a_real_folder_at_the_name_gets_no_ln_and_the_next_name', async () => {
+  const t = setup({ w: world({ '/tmp/s1000': dir(), '/tmp/s1000/0a1b': dir() }) })
+  expect(await aliasLine(t.$, start(), false)).toContain('/tmp/s1000/0a1b2/<file>')
+  expect(t.runs.filter(argv => argv[0] === 'ln' && argv.at(-1) === '/tmp/s1000/0a1b')).toEqual([])
+  expect(t.w.get('/tmp/s1000/0a1b2')).toEqual(link(TARGET))
+})
+
+test('a_link_that_reaches_the_scratchpad_through_another_link_is_refused', async () => {
+  const t = setup({ w: world({ '/tmp/s1000': dir(), '/tmp/mid': link(TARGET), '/tmp/s1000/0a1b': link('/tmp/mid') }) })
+  expect(await aliasLine(t.$, start(), false)).toContain('/tmp/s1000/0a1b2/<file>')
+  expect(t.w.get('/tmp/s1000/0a1b')).toEqual(link('/tmp/mid'))
+})
+
+test('a_link_whose_own_target_is_the_scratchpad_is_reused_with_no_ln', async () => {
+  const t = setup({ w: world({ '/tmp/s1000': dir(), '/tmp/s1000/0a1b': link(TARGET) }) })
+  expect(await aliasLine(t.$, start(), false)).toBe(SESSION_TEXT)
+  expect(t.runs.filter(argv => argv[0] === 'ln')).toEqual([])
+})
+
+test('a_failed_id_gets_nothing_whatever_it_printed', async () => {
+  const t = setup({ idExit: 1 })
+  expect(await aliasLine(t.$, start(), false)).toBeUndefined()
+  expect(t.runs.filter(argv => argv[0] === 'mkdir' || argv[0] === 'ln')).toEqual([])
+  expect(t.toasts).toEqual([])
 })
 
 test('the setting off makes nothing and runs no command', async () => {
@@ -266,7 +293,6 @@ test('ln always carries -n', async () => {
   await aliasLine(u.$, start({ session_id: SAME_START }), false)
   expect([...t.runs, ...u.runs].filter(argv => argv[0] === 'ln')).toEqual([
     ['ln', '-sn', '--', TARGET, '/tmp/s1000/0a1b'],
-    ['ln', '-sn', '--', other, '/tmp/s1000/0a1b'],
     ['ln', '-sn', '--', other, '/tmp/s1000/0a1b9'],
   ])
 })
@@ -296,11 +322,6 @@ function beneath(on: On, w: Map<string, Node>, bottom: Record<string, unknown>, 
   on('session.info', () => {
     if (infoFails) throw new Error('info failed')
     return { value: { transcriptPath: '', scratchpadDir: TARGET } } as never
-  })
-  on('fs.stat', (_, e) => {
-    const n = w.get(e.path)
-    if (n?.type !== 'l') throw new Error('stat failed')
-    return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: true, realPath: n.linkTo } } as never
   })
   return toasts
 }

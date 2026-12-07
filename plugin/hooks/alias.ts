@@ -65,7 +65,8 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
   if (typeof sid !== 'string' || !SESSION_ID.test(sid) || typeof target !== 'string' || target === '') return undefined
   // A write through the link passes in bypassPermissions mode only.
   if ((e.permission_mode || (await defaultMode($))) !== 'bypassPermissions') return undefined
-  const uid = (await run($, ['id', '-u']))?.stdout.trim() ?? ''
+  const id = await run($, ['id', '-u'])
+  const uid = id?.exitCode === 0 ? id.stdout.trim() : ''
   if (!/^\d+$/.test(uid)) return undefined
   const segs = target.split('/')
   const known = segs.length >= 6 && segs[0] === '' && segs.slice(1).every(s => s !== '' && s !== '.' && s !== '..')
@@ -92,10 +93,11 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
   }
   for (let n = 4; n <= 8; n++) {
     const alias = `${root}/${sid.slice(0, n)}`
-    // -n: an existing link to a folder is not followed, so nothing is made inside it.
-    if ((await run($, ['ln', '-sn', '--', target, alias]))?.exitCode === 0) return aliasText(alias, forSubagent)
-    const st = await $.fs.stat(alias, { resolve: true }).catch(() => undefined)
-    if (st?.isLink && st.realPath === target) return aliasText(alias, forSubagent)
+    // ln only where nothing is, with -n: GNU ln puts the link inside a folder, or a link to one, at the path.
+    const there = await folder($, alias)
+    if (there === undefined) await run($, ['ln', '-sn', '--', target, alias])
+    const r = await run($, ['readlink', '--', alias])
+    if (r?.exitCode === 0 && r.stdout.replace(/\n$/, '') === target) return aliasText(alias, forSubagent)
   }
   return undefined
 }
