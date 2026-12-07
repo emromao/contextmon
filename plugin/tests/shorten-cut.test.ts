@@ -140,7 +140,7 @@ test('within checks both limits', () => {
 
 test('optionsOf maps the switches and fixes the unsafe modes', () => {
   const o = optionsOf(parseConfig(JSON.stringify({ shortenLevel: 'low' })))
-  expect([o.jsonMinify, o.jsonTable, o.paths, o.logs, o.generic, o.outline, o.structured]).toEqual([true, true, true, false, false, false, true])
+  expect([o.jsonMinify, o.jsonTable, o.paths, o.logs, o.generic, o.outline, o.structured]).toEqual([true, true, false, false, false, false, true])
   expect([o.skipFailed, o.skipFileViews, o.keepErrors, o.logFileViews, o.logGzip, o.logLines, o.diffContext, o.lineClip]).toEqual([true, true, true, true, true, 100, 2, 400])
   expect([o.commandFamilies, o.wrappers, o.minGain]).toEqual([COMMAND_FAMILIES, [], 10])
 })
