@@ -156,3 +156,19 @@ test('pane hides the settings until advanced is shown; the custom level shows th
   expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(false)
   expect(await ui.find({ key: 'pruneEnabled' })).toBeUndefined()
 })
+
+test('the cache warning replaces the enabled row description until switched off', async ($, on) => {
+  engine(on, { env: { DISABLE_PROMPT_CACHING: '1' }, config: { showAdvanced: true, shareStartParts: true } })
+  await bind($)
+  const ui = await mount($)
+  await settle()
+  const text = (value: string) => ui.find({ type: 'Text', text: value })
+  const note = 'not in effect: DISABLE_PROMPT_CACHING set in user settings or shell'
+  expect(await text(note)).toBeDefined()
+  expect(await text(ABOUT.shareStartParts)).toBeUndefined()
+  expect(await text(ABOUT.shareStartCache)).toBeDefined()
+  await ui.press({ key: 'shareStartParts' })
+  await settle()
+  expect(await text(note)).toBeUndefined()
+  expect(await text(ABOUT.shareStartParts)).toBeDefined()
+})

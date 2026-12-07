@@ -7,6 +7,7 @@ import type { PanelView, SavedSpan } from '../types'
 import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestsSeen } from './fetchflow'
+import { ineffectiveHints } from './noeffect'
 import { baseCost, netSaved, PRICE, readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
@@ -156,13 +157,13 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
 
 // Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
 let inField = false
-const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-5' })
+const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-6' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
 export async function refresh($: EngineInterface, keepOpen = true): Promise<void> {
   const [cfg, saved] = await Promise.all([readConfig($), readSaved($)])
-  const next: PanelView = { cfg, seen: requestsSeen(await $.session.id()).all, time: hookTime(), ...(saved === undefined ? {} : { saved }) }
+  const next: PanelView = { cfg, hints: await ineffectiveHints($, cfg), seen: requestsSeen(await $.session.id()).all, time: hookTime(), ...(saved === undefined ? {} : { saved }) }
   await update($, view, prev => keepOpen && prev?.open !== undefined ? { ...next, open: prev.open } : next)
 }
 
@@ -394,7 +395,7 @@ export function registerPanel(on: On): void {
                   <Box flexShrink={0}><Text>{key.padEnd(NAME_WIDTH)}</Text></Box>
                   <Box width={CONTROL_WIDTH} flexShrink={0}>{control(key)}</Box>
                   {shares[key] !== undefined ? field(shares[key]) : null}
-                  <Box flexGrow={1}><Text dimColor>{ABOUT[key]}</Text></Box>
+                  <Box flexGrow={1}><Text dimColor>{v.hints[key] ? 'not in effect: ' + v.hints[key] : ABOUT[key]}</Text></Box>
                   {(EXPERIMENTAL as readonly string[]).includes(key) ? <Box flexShrink={0}><Text color={EXPERIMENTAL_FG}>Experimental</Text></Box> : null}
                 </Box>
                 {optionRows(key)}

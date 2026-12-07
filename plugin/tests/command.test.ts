@@ -167,3 +167,9 @@ test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
   expect(b.commands).toEqual([])
   expect(b.compacts).toEqual([])
 })
+
+test('session start warns once about ineffective settings', async ($, on) => {
+  const b = engine(on, { env: { DISABLE_PROMPT_CACHING: '1' }, config: { shareStartCache: true } })
+  await bind($)
+  expect(b.toasts).toEqual(['contextmon: not in effect: shareStartCache: DISABLE_PROMPT_CACHING set in user settings or shell'])
+})
