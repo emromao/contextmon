@@ -13,7 +13,7 @@ const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'termin
 test('seven-day shorten shares use baseline cost and group command kinds', () => {
   const total = { sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, compact: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
-  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), grep: tally(6) } }
+  const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), log: tally(6) } }
   const entryShare = (n: number) => Math.round(n * PRICE.write1h / 10) + '%'
   const cfg = { ...DEFAULTS, shortenCommands: true, shortenJson: true, shortenPaths: true }
   expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '6%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: entryShare(7) })

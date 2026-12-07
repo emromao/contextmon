@@ -271,6 +271,7 @@ describe('4. command filters, 5. shapes, 6. minGain last', () => {
     for (const text of [F.GIT_DIFF_40_FILES, NEW_FILE_DIFF]) expect(route(input(text), ALL_ON)).toBeUndefined()
     expect(route(input(F.GIT_DIFF_40_FILES, { command: './worker --patch' }), ALL_ON)).toBeUndefined()
     expect(route(input(F.GIT_DIFF_40_FILES, { command: 'git diff' }), rows({ commands: true }))?.cut).toBe('cmd:git-diff')
+    expect(route(input(NEW_FILE_DIFF, { command: 'git diff' }), rows({ commands: true }))).toBeUndefined()
   })
 
   test('minGain is the last check: a cut not N% smaller passes whole', () => {
