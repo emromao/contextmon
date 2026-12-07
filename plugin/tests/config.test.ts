@@ -27,7 +27,7 @@ test('experimental settings are off by default', () => {
   expect(EXPERIMENTAL).toContain('pruneSubagents')
   for (const level of ['off', 'low', 'medium'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: false, pruneBreakEven: false, subBatchRule: false, pruneRepeats: false })
   for (const level of ['high', 'max'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: true, pruneBreakEven: true, subBatchRule: true, pruneRepeats: true })
-  for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false })
+  for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubSilent: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ entrySkills: false, pruneRepeatParts: false })
   expect(PRUNE_LEVELS.max).toMatchObject({ entrySkills: true, pruneRepeatParts: true })
   expect(SHORTEN_LEVELS.low).toMatchObject({ shortenJson: true, shortenJsonTable: true, shortenPaths: false })
@@ -35,7 +35,7 @@ test('experimental settings are off by default', () => {
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
-const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneSubClear: false, pruneSubNotes: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
+const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
 
 test('prune settings: defaults, bounds and invalid values', () => {
   expect(parseConfig(undefined)).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS })

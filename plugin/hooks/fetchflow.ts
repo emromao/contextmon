@@ -7,8 +7,8 @@ import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planC
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
-import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, NOTE_MIN_CHARS, NOTE_MIN_TOKENS, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
-import { BATCH_TEXT, CHECK_TEXT, NOTES_TEXT, planJump, wrapNote } from './notes'
+import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
+import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
@@ -213,8 +213,6 @@ const SUB_INSIDE_LIMIT = 1
 /** The first call id of each subagent run whose limit was logged, so the skip row is written once. */
 const limitLogged = new Set<string>()
 
-/** Asks the API to clear old tool results of a subagent; undefined when the engine sent no context editing or already asks for it. */
-export const SUB_CLEAR = { type: 'clear_tool_uses_20250919', trigger: { type: 'input_tokens', value: SUB_FLOOR_TOKENS }, keep: { type: 'tool_uses', value: 6 }, clear_at_least: { type: 'input_tokens', value: 30_000 } }
 // Which subagents got the batch rule at their first request. A rule that comes or goes in the middle of a run changes the
 // start of every later request: the cache of the run is lost, and the API can refuse the thinking blocks after it.
 // shortcut: in memory, so a subagent that goes on after a restart goes on without the rule; store the set when that matters.
@@ -231,14 +229,6 @@ export function withBatchRule(text: string, agent: string | undefined, on: boole
   if (on && !body.messages.some(m => m.role === 'assistant')) batchRuled.add(agent)
   if (!batchRuled.has(agent)) return undefined
   return JSON.stringify({ ...body, messages: [{ ...first, content: [...blocksOf(first), { type: 'text', text: wrapNote(BATCH_TEXT) }] }, ...rest] })
-}
-
-function withClearing(body: Body): Body | undefined {
-  const editing = body.context_management
-  if (typeof editing !== 'object' || editing === null || Array.isArray(editing)) return undefined
-  const edits: unknown = (editing as { edits?: unknown }).edits
-  if (!Array.isArray(edits) || edits.some(e => e?.type === SUB_CLEAR.type)) return undefined
-  return { ...body, context_management: { ...editing, edits: [...edits, SUB_CLEAR] } }
 }
 
 function stopSub($: EngineInterface, id: string, reason: string): void {
@@ -268,9 +258,6 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const stored = replaceStored(body.messages, earlier)
   let copies = sumCopies(stored.replaced)
   let messages = stored.messages
-  // The standing rule sits in the first prompt on every request, so the cache of the start holds it.
-  const ruled = config.pruneSubNotes && messages[0]?.role === 'user'
-  if (ruled) messages[0] = { ...messages[0]!, content: [...blocksOf(messages[0]!), { type: 'text', text: wrapNote(NOTES_TEXT) }] }
   const textOf = (m: BodyMessage) => blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim()
   let warnedAt = -1
   const warnAt = (i: number) => {
@@ -299,9 +286,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   const from = last === undefined ? 0 : Math.max(0, body.messages.indexOf(messages[last.start]!))
   const enough = body.messages.slice(from).filter(m => m.role === 'assistant').length >= SUB_MIN_REQUESTS
     && bodyTokens(from > 0 ? JSON.stringify({ ...body, messages: body.messages.slice(from) }) : text) >= SUB_FLOOR_TOKENS
-  if (inside && !enough && !stored.notes.size && warnedAt < 0 && !ruled) return readback ? { readback: true as const } : undefined
+  if (inside && !enough && !stored.notes.size && warnedAt < 0) return readback ? { readback: true as const } : undefined
   const limitBy = messages.flatMap((m, i) => i >= start && m.role !== 'assistant' && own.has(stored.notes.get(m) ?? '') ? [stored.notes.get(m)!] : [])
-  const limited = !config.pruneSubNotes && limitBy.length >= SUB_INSIDE_LIMIT && inside
+  const limited = limitBy.length >= SUB_INSIDE_LIMIT && inside
   if (limited && !limitLogged.has(limitBy[0]!)) {
     if (limitLogged.size >= 1000) limitLogged.delete(limitLogged.values().next().value!)
     limitLogged.add(limitBy[0]!)
@@ -319,16 +306,6 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   else if (limited) picked = 'limit'
   else if (!inside) picked = autoPick(messages, turns, notes, jumpRules(config), false)
   else if (!config.pruneInsideTurn) picked = 'turn'
-  else if (config.pruneSubNotes) {
-    // A note written by the standing rule is the checkpoint: no request, no wait, and a jump after each note with enough behind it.
-    const noteAt = messages.findLastIndex((m, i) => i >= start && m.role === 'assistant' && textOf(m).length >= NOTE_MIN_CHARS)
-    const runs = noteAt < 0 ? 'under' : insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, noteAt)
-    if (typeof runs === 'string') picked = runs
-    else {
-      const removed = runs.flatMap(r => messages.slice(r.start, r.end).filter(m => !isRider(m)))
-      picked = estimate(removed, { start: 0, end: removed.length }) >= NOTE_MIN_TOKENS ? { runs, reason: 'notes' } : 'under'
-    }
-  }
   else if (warnedAt < start && !enough) picked = 'under'
   else {
     const warned = warnedAt >= start
@@ -354,9 +331,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
     if (!inside) picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
     else if (!fresh.pruneInsideTurn) picked = 'turn'
-    else if (picked.reason === 'notes') {
-      if (!fresh.pruneSubNotes) picked = 'under'
-    } else if (warnedAt < start) {
+    else if (warnedAt < start) {
       const at = messages.findLastIndex(m => !isRider(m))
       const id = resultId(messages[at]!)
       if (id !== undefined) {
@@ -383,7 +358,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     try {
       const next = await claimNext($, await ensureDir($))
       file = next.file
-      const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString(), ...(config.pruneSubNotes ? { keepText: NOTE_MIN_CHARS } : {}) })
+      const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -424,7 +399,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     mark = setMark(messages, markAt, stamp)
   }
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
-  const rewritten = sections !== messages || ruled || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
+  const rewritten = sections !== messages || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
   logError($, `contextmon: prune sub: messages=${body.messages.length} stored=${stored.notes.size}/${pool.runs.length} jump=${jump} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} why=${typeof picked === 'string' ? picked : '-'} rule=${typeof picked === 'string' ? '-' : picked.reason} chars=${chars}/${rewritten?.length ?? chars}`)
   if (rewritten === undefined) return readback ? { readback: true as const } : undefined
   return { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true, readback }
@@ -439,7 +414,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; clear?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -487,12 +462,6 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       const kind = bodyKind(body)
       if (dryOnly && kind !== 'main') return undefined
       if (kind === 'main') counts.main++
-      if (config.pruneEnabled && config.pruneSubClear && isSubagent(body)) {
-        // The API clears the results itself, so the thinking blocks stay valid; a jump on top would cut the same text twice.
-        const cleared = sub?.session === id && sub.off ? undefined : withClearing(body)
-        // shortcut: the Saved table counts nothing for it, because the body does not shrink; read applied_edits from the reply when the saving must show.
-        return cleared === undefined ? undefined : { body: JSON.stringify(cleared), pruned: false, sub: true as const, clear: true as const }
-      }
       if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
         const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map() })
         if (!pool.off) {
@@ -779,7 +748,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const body = faulty === '1' ? fault(r.body, text) : r.body
   const res = await send(body)
   const status = res.value?.status
-  if (status !== undefined && status < 400 && !r.clear) {
+  if (status !== undefined && status < 400) {
     await (async () => {
       // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
       let window = 0
@@ -937,7 +906,7 @@ export async function requestRelease($: EngineInterface): Promise<string> {
     const id = await sessionId($)
     if (!state.runs.length && !state.cuts?.length && tagged(names, id) === false && !(sub?.session === id && sub.runs.length)) {
       const config = await readConfig($)
-      if (!config.pruneEnabled || !(config.pruneRepeatParts || config.pruneSubClear)) return FETCH_TEXT.nothing
+      if (!config.pruneEnabled || !config.pruneRepeatParts) return FETCH_TEXT.nothing
     }
     const ok = await releaseNow($)
     return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
