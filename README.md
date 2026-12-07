@@ -268,6 +268,8 @@ Claude Code names a session's scratchpad `<temp>/claude-<uid>/<project slug>/<se
 - A scratchpad path of another shape gets no alias and, at a session start, a toast that Claude Code changed its scratchpad layout: the setting can then go off.
 - Old links stay until the temp folder is cleaned.
 
+The link needs an `ln` with `-T` (GNU coreutils or uutils). With another `ln` the option makes no alias.
+
 ## Data and privacy
 
 contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `rm`, `find`, `ls`, `head`, `tail`, `grep`, `gzip`, `wc`, `sed` and `mv`). The only network requests it rewrites are the engine’s own model requests.

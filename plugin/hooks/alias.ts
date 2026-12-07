@@ -93,9 +93,10 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
   }
   for (let n = 4; n <= 8; n++) {
     const alias = `${root}/${sid.slice(0, n)}`
-    // ln only where nothing is, with -n: GNU ln puts the link inside a folder, or a link to one, at the path.
+    // ln only where nothing is, with -T: without it GNU ln puts the link inside a folder at the path when the look failed.
+    // shortcut: -T is a GNU coreutils flag, an ln without it fails and there is no alias; use a symlink call when the mod API has one.
     const there = await folder($, alias)
-    if (there === undefined) await run($, ['ln', '-sn', '--', target, alias])
+    if (there === undefined) await run($, ['ln', '-snT', '--', target, alias])
     const r = await run($, ['readlink', '--', alias])
     if (r?.exitCode === 0 && r.stdout.replace(/\n$/, '') === target) return aliasText(alias, forSubagent)
   }

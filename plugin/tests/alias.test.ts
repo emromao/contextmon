@@ -24,8 +24,8 @@ function world(more: Record<string, Node> = {}): Map<string, Node> {
   return new Map(Object.entries({ '/': dir('rwxr-xr-x', '0'), '/tmp': dir('rwxrwxrwt', '0'), ...more }))
 }
 
-/** id, mkdir, ls and ln answered from `w`, as GNU coreutils does; `lines`: ls lines that win over the model. */
-function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> = {}, idExit = 0) {
+/** id, mkdir, ls and ln answered from `w`, as GNU coreutils does; `lines`: ls lines that win over the model; `lsFails`: paths where ls fails though the entry is there. */
+function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> = {}, idExit = 0, lsFails: string[] = []) {
   return (argv: readonly string[]) => {
     const [cmd, ...args] = argv
     const path = args.at(-1)!
@@ -33,12 +33,18 @@ function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> =
     // GNU readlink: the immediate target of a link; exit 1 for anything else.
     if (cmd === 'readlink') return w.get(path)?.type === 'l' ? { stdout: w.get(path)!.linkTo + '\n' } : { exitCode: 1 }
     if (cmd === 'ls') {
+      if (lsFails.includes(path)) return { exitCode: 2 }
       if (lines[path]) return { stdout: lines[path] + '\n' }
       const n = w.get(path)
       if (!n) return { exitCode: 2 }
       return { stdout: `${n.type}${n.perms} 2 ${n.uid} ${n.uid} 4096 Dec  7 13:38 ${path}${n.linkTo ? ' -> ' + n.linkTo : ''}\n` }
     }
     if (cmd === 'mkdir' || cmd === 'ln') {
+      // GNU ln without -T puts the link inside a folder at the path.
+      if (cmd === 'ln' && !args[0]!.includes('T') && w.get(path)?.type === 'd') {
+        w.set(`${path}/${args.at(-2)!.split('/').at(-1)}`, link(args.at(-2)!, uid))
+        return { exitCode: 0 }
+      }
       if (w.has(path) || lines[path] || w.get(path.slice(0, path.lastIndexOf('/')) || '/')?.type !== 'd') return { exitCode: 1 }
       w.set(path, cmd === 'mkdir' ? dir('rwx------', uid) : link(args.at(-2)!, uid))
       return { exitCode: 0 }
@@ -47,14 +53,14 @@ function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> =
   }
 }
 
-function setup(o: { w?: Map<string, Node>; config?: Record<string, unknown>; settings?: unknown; target?: string | null; uid?: string; lines?: Record<string, string>; idExit?: number } = {}) {
+function setup(o: { w?: Map<string, Node>; config?: Record<string, unknown>; settings?: unknown; target?: string | null; uid?: string; lines?: Record<string, string>; idExit?: number; lsFails?: string[] } = {}) {
   const w = o.w ?? world()
   const files: Record<string, string> = { [CONFIG]: JSON.stringify(o.config ?? { scratchpadAlias: true }) }
   if (o.settings !== null) files[SETTINGS] = typeof o.settings === 'string' ? o.settings : JSON.stringify(o.settings ?? BYPASS)
   const t = fake({
     files,
     info: o.target === null ? {} : { scratchpadDir: o.target ?? TARGET },
-    answer: answer(w, o.uid, o.lines, o.idExit),
+    answer: answer(w, o.uid, o.lines, o.idExit, o.lsFails),
   })
   return { ...t, w, links: (root = '/tmp/s1000') => [...w.keys()].filter(p => p.startsWith(root + '/')).sort() }
 }
@@ -257,6 +263,12 @@ test('a_real_folder_at_the_name_gets_no_ln_and_the_next_name', async () => {
   expect(t.w.get('/tmp/s1000/0a1b2')).toEqual(link(TARGET))
 })
 
+test('a_failed_look_at_a_taken_name_puts_no_link_inside_it', async () => {
+  const t = setup({ w: world({ '/tmp/s1000': dir(), '/tmp/s1000/0a1b': dir() }), lsFails: ['/tmp/s1000/0a1b'] })
+  expect(await aliasLine(t.$, start(), false)).toContain('/tmp/s1000/0a1b2/<file>')
+  expect(t.links()).toEqual(['/tmp/s1000/0a1b', '/tmp/s1000/0a1b2'])
+})
+
 test('a_link_that_reaches_the_scratchpad_through_another_link_is_refused', async () => {
   const t = setup({ w: world({ '/tmp/s1000': dir(), '/tmp/mid': link(TARGET), '/tmp/s1000/0a1b': link('/tmp/mid') }) })
   expect(await aliasLine(t.$, start(), false)).toContain('/tmp/s1000/0a1b2/<file>')
@@ -285,15 +297,15 @@ test('the setting off makes nothing and runs no command', async () => {
   }
 })
 
-test('ln always carries -n', async () => {
+test('ln always carries -n and -T', async () => {
   const t = setup()
   await aliasLine(t.$, start(), false)
   const other = `/tmp/claude-1000/-p/${SAME_START}/scratchpad`
   const u = setup({ w: t.w, target: other })
   await aliasLine(u.$, start({ session_id: SAME_START }), false)
   expect([...t.runs, ...u.runs].filter(argv => argv[0] === 'ln')).toEqual([
-    ['ln', '-sn', '--', TARGET, '/tmp/s1000/0a1b'],
-    ['ln', '-sn', '--', other, '/tmp/s1000/0a1b9'],
+    ['ln', '-snT', '--', TARGET, '/tmp/s1000/0a1b'],
+    ['ln', '-snT', '--', other, '/tmp/s1000/0a1b9'],
   ])
 })
 
