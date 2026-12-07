@@ -406,7 +406,12 @@ fetchTest('B5 pruneBreakEven logs 1 skip while the same first run waits', async 
   config(f, { pruneBreakEven: true })
   await send(f, bodyOf(costly))
   await send(f, bodyOf(costlyEnd))
+  await settle()
+  const held = (await readSaved(f.$))![0]!.total.held
+  expect(held > 0).toBe(true)
   await send(f, bodyOf([...costlyEnd, tool('t3'), res('t3'), tool('t4'), res('t4')]))
+  await settle()
+  expect((await readSaved(f.$))![0]!.total.held).toBe(held)
   expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
   expect(f.files.has(P1)).toBe(false)
 })

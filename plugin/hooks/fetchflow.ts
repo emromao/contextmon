@@ -7,13 +7,13 @@ import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planC
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
-import { autoPick, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
+import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
-import { moveStartMark } from './startmark'
+import { moveStartMark, startSizes } from './startmark'
 import { fault, readSwitches, resetSwitches } from './switches'
 
 export const FETCH_TEXT = {
@@ -589,7 +589,11 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               if (!paysBack(removed, again)) {
                 why = `breakeven:${removed}/${again}`
                 const first = dryPlan.runs[0]!.first
-                if (heldBack.get(id) !== first) void logEvent($, 'prune-skip', removed, 'break-even')
+                if (heldBack.get(id) !== first) {
+                  void logEvent($, 'prune-skip', removed, 'break-even')
+                  // The gate's own price model (paysBack).
+                  void addSaved($, { held: Math.max(0, (PRICE.write1h - PRICE.read) * again - PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS)) })
+                }
                 heldBack.set(id, first)
                 runs = undefined
               }
@@ -713,6 +717,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   // A failed config read must not fail a model request.
   const late = await (async () => settings?.config ?? await readSettings($, await $.clock.now()))().catch(() => undefined)
   const share = late?.shareStartCache ? { sections: late.shareStartParts } : undefined
+  let start: ReturnType<typeof startSizes>
   const send = async (rewritten?: string): Promise<R> => {
     const ruled = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true)
     const outgoing = ruled ?? rewritten
@@ -721,6 +726,10 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     checkAbort()
     const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
     const refused = first.value?.status
+    if (moved !== undefined && refused !== undefined && refused < 400) {
+      start = startSizes(outgoing ?? text, moved)
+      if (start) noteSent(agent, { left: bodyTokens(moved), removed: 0, over: 0, ceiling: 0, readback: false, start })
+    }
     if ((moved === undefined && ruled === undefined) || (refused !== 400 && refused !== 413 && refused !== 422)) return first
     if (ruled !== undefined) {
       // The batch rule must not fail a request: the body goes again 1 time without it, and the subagent goes on without the rule, so its later requests keep the start that passed.
@@ -738,7 +747,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   if (!('body' in r) && !('deny' in r)) {
     const res = await send()
     const status = res.value?.status
-    if (status !== undefined && status < 400) noteSent(agent, { left: 0, removed: 0, over: 0, ceiling: 0, readback: true })
+    if (status !== undefined && status < 400) noteSent(agent, { left: 0, removed: 0, over: 0, ceiling: 0, readback: true, start })
     return res
   }
   if ('deny' in r) {
@@ -766,7 +775,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       const left = bodyTokens(body)
       const diff = baseline(full, ceiling) - left
       const removed = Math.max(0, diff), over = Math.max(0, -diff)
-      noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0, readback: r.readback === true })
+      noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
       void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)
   }

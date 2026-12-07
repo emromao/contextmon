@@ -8,7 +8,7 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'compact'] as const
+const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'compact', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
@@ -20,9 +20,11 @@ const KEPT_DAYS = 30
  * Input and output keep the list ratio to a 1-hour write. The API list prices differ: a read 0.05, a 5-minute write 1.25. */
 export const PRICE = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 } as const
 
-/** Weighted tokens the prune saved: what the model session with no prune pays more. */
-export const netSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) + (t.compact ?? 0) - (t.rerun ?? 0)
-/** The modelled cost with no prune. */
+/** The prune alone, used for the prune switches' shares. */
+export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) + (t.compact ?? 0) - (t.rerun ?? 0)
+// The gate's saving (held) is already in the real cost: adding it would count it twice.
+export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0)
+/** The modelled cost without cmon. */
 export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
@@ -66,7 +68,7 @@ export function parseSaved(text: string): SavedFile {
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   if (o.v !== 3) return zero()
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact) })
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
     for (const [kind, value] of Object.entries(o.shorten)) {
@@ -80,7 +82,7 @@ export function parseSaved(text: string): SavedFile {
   return { v: 3, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, compact: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, compact: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -283,14 +285,14 @@ export function savedTable(spans: unknown): string[] {
     return [
       // Only the first table names the spans.
       spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
-      row('Cost with the prune', t => short(t.cost ?? 0).padStart(11)),
-      row('Cost with no prune', t => short(baseCost(t)).padStart(11)),
+      row('Cost after cmon', t => short(t.cost ?? 0).padStart(11)),
+      row('Cost without cmon', t => short(baseCost(t)).padStart(11)),
       weighted('Net saved', netSaved),
-      weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0)),
-      weighted('  Cache rewrites', t => -(t.rewrite ?? 0)),
+      weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
+      weighted('  Cache rewrites', t => (t.shared ?? 0) - (t.rewrite ?? 0)),
       weighted('  Compactions avoided', t => t.compact ?? 0),
       weighted('  Fetched again', t => -(t.rerun ?? 0)),
-      row('Tokens removed', t => signed(t.removed - t.over).padStart(11)),
+      row('Tokens removed', t => signed(t.removed - t.over + (t.aliasTokens ?? 0)).padStart(11)),
       ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
       row('Requests priced', t => String(t.steps ?? 0).padStart(11)),
     ]

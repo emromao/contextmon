@@ -1,8 +1,10 @@
 // The scratchpad alias: a short link to the session's scratchpad, named in 1 context line.
-import type { On } from 'claude-code'
+import type { HookFor, On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
-import { aliasLine } from '../hooks/alias'
+import { estimateChars } from '../hooks/body'
+import { addSaved, PRICE, readSaved } from '../hooks/saved'
+import { aliasLine, registerAlias } from '../hooks/alias'
 import { fake } from './fake'
 
 type Node = { type: 'd' | 'l'; perms: string; uid: string; linkTo?: string }
@@ -53,12 +55,12 @@ function answer(w: Map<string, Node>, uid = UID, lines: Record<string, string> =
   }
 }
 
-function setup(o: { w?: Map<string, Node>; config?: Record<string, unknown>; settings?: unknown; target?: string | null; uid?: string; lines?: Record<string, string>; idExit?: number; lsFails?: string[] } = {}) {
+function setup(o: { id?: string; w?: Map<string, Node>; config?: Record<string, unknown>; settings?: unknown; target?: string | null; uid?: string; lines?: Record<string, string>; idExit?: number; lsFails?: string[] } = {}) {
   const w = o.w ?? world()
   const files: Record<string, string> = { [CONFIG]: JSON.stringify(o.config ?? { scratchpadAlias: true }) }
   if (o.settings !== null) files[SETTINGS] = typeof o.settings === 'string' ? o.settings : JSON.stringify(o.settings ?? BYPASS)
   const t = fake({
-    files,
+    id: o.id, files,
     info: o.target === null ? {} : { scratchpadDir: o.target ?? TARGET },
     answer: answer(w, o.uid, o.lines, o.idExit, o.lsFails),
   })
@@ -71,6 +73,20 @@ test('session_start_links_the_scratchpad_and_names_the_alias', async () => {
   expect(await aliasLine(t.$, start(), false)).toBe(SESSION_TEXT)
   expect(t.w.get('/tmp/s1000/0a1b')).toEqual(link(TARGET))
   expect(t.w.get(TARGET)).toEqual(dir())
+})
+
+test('tool calls count repeated alias uses and starts book the line cost', async () => {
+  const t = setup({ id: 'alias-count' }), path = '/tmp/s1000/0a1b'
+  let hook!: HookFor<'tool.call'>
+  registerAlias(((event: string, fn: never) => { if (event === 'tool.call') hook = fn }) as On)
+  const before = (await readSaved(t.$))![0]!.total
+  await aliasLine(t.$, start(), false)
+  const input = { tool: 'Bash', tool_use_id: 't1', command: path + ' ' + path, agentId: 'sub' } as const
+  await hook(t.$, input, ((e: unknown) => { expect(e).toBe(input); return {} }) as never)
+  await addSaved(t.$, {})
+  const week = (await readSaved(t.$))![0]!, tokens = estimateChars(2 * (TARGET.length - path.length))
+  expect(week.total.aliasLine - before.aliasLine).toBe(estimateChars(SESSION_TEXT.length) * PRICE.write1h)
+  expect(week.sub).toMatchObject({ aliasTokens: tokens, alias: tokens * (PRICE.out + PRICE.write1h) })
 })
 
 test('subagent_start_names_the_same_alias_to_the_subagent', async () => {

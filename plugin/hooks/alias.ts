@@ -3,9 +3,15 @@
 // check ends in no alias, no text and no error.
 import type { EngineInterface, On } from 'claude-code'
 
+import { estimateChars } from './body'
+import { addSaved, PRICE } from './saved'
 import { claudeDir, readConfig, RUN } from './config'
 import { logError } from './events'
 
+// shortcut: tool.call has no session id; use the main start's id until the event supplies one.
+let current = ''
+// shortcut: later reads of the saved text and line are both omitted; a reload forgets the alias until the next start.
+const aliases = new Map<string, { path: string; savedChars: number }>()
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 // ls -ldn: type, permission string, owner uid.
 const LS = /^([a-z-])([rwxsStT-]{9})\S*\s+\d+\s+(\d+)\s/
@@ -59,6 +65,10 @@ async function ownDir($: EngineInterface, path: string, uid: string, closed: boo
 
 /** The context line for this start, or undefined when there is no alias. */
 export async function aliasLine($: EngineInterface, e: { session_id: string; permission_mode?: string }, forSubagent: boolean): Promise<string | undefined> {
+  if (!forSubagent) {
+    current = e.session_id
+    aliases.delete(current)
+  }
   if (!(await readConfig($)).scratchpadAlias) return undefined
   const sid = e.session_id
   const target = (await $.session.info()).scratchpadDir
@@ -98,7 +108,13 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
     const there = await folder($, alias)
     if (there === undefined) await run($, ['ln', '-snT', '--', target, alias])
     const r = await run($, ['readlink', '--', alias])
-    if (r?.exitCode === 0 && r.stdout.replace(/\n$/, '') === target) return aliasText(alias, forSubagent)
+    if (r?.exitCode === 0 && r.stdout.replace(/\n$/, '') === target) {
+      if (!aliases.has(sid) && aliases.size >= 200) aliases.delete(aliases.keys().next().value!)
+      aliases.set(sid, { path: alias, savedChars: target.length - alias.length })
+      const line = aliasText(alias, forSubagent)
+      void addSaved($, { aliasLine: estimateChars(line.length) * (forSubagent ? PRICE.write5m : PRICE.write1h) }, forSubagent)
+      return line
+    }
   }
   return undefined
 }
@@ -110,6 +126,20 @@ async function withLine<R extends { additionalContext?: string[] }>($: EngineInt
 }
 
 export function registerAlias(on: On): void {
+  on('tool.call', async ($, e, next) => {
+    try {
+      const alias = aliases.get(current)
+      if (alias) {
+        const { tool, tool_use_id, agentId, requestMeta, ...input } = e
+        const n = JSON.stringify(input).split(alias.path).length - 1
+        if (n) {
+          const tokens = estimateChars(n * alias.savedChars)
+          void addSaved($, { alias: tokens * (PRICE.out + PRICE.write1h), aliasTokens: tokens }, agentId !== undefined)
+        }
+      }
+    } catch (err) { logError($, `contextmon: counting scratchpad aliases: ${err}`) }
+    return next(e)
+  })
   // The matcher matches every start: entry.ts holds the mod's one SessionStart hook without a matcher.
   on('classic.SessionStart', { hook_event_name: 'SessionStart' }, async ($, e, next) => withLine($, e, false, await next(e)))
   on('classic.SubagentStart', async ($, e, next) => withLine($, e, true, await next(e)))

@@ -2,7 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import type { BodyMessage } from '../hooks/body'
 import { requestPrune } from '../hooks/fetchflow'
-import { moveStartMark } from '../hooks/startmark'
+import { bodyTokens } from '../hooks/saved'
+import { moveStartMark, startSizes } from '../hooks/startmark'
 import { settle } from './fake'
 import { a, answers, call, fetchTest, given, MARK, out, res, send, sent, sys, u } from './fetchhelp'
 
@@ -18,6 +19,16 @@ const SKILLS = 'The following skills are available:\n\n- one\n- two'
 const NOTE = 'hooks\n\n' + SECTIONS + '\n\n# MCP Server Instructions\n\nm1\n\n' + SKILLS + '\n\ndate'
 const NOTE_LEFT = 'hooks\n\n# MCP Server Instructions\n\nm1\n\ndate'
 const TOOLS = 'The following deferred tools are now available via ToolSearch.\nt1\n\nThe following MCP servers are still connecting:\nc7\n\nIf the request fits one of these servers, call ToolSearch.'
+
+test('startSizes measures the original prefix, added block and moved sections', () => {
+  const tools = [{ name: 'sample' }], original = request({ note: NOTE, extra: { tools } })
+  const size = (v: unknown) => bodyTokens(JSON.stringify(v))
+  for (const sections of [true, false]) {
+    const moved = moveStartMark(original, sections)!, b = JSON.parse(moved)
+    const base = size(tools) + size(SYSTEM)
+    expect(startSizes(original, moved)).toEqual({ base, block: size(tools) + size(b.system) + size(b.messages[0].content[0]) - base, sections: sections ? size(b.system.at(-1)) : 0 })
+  }
+})
 
 test('moveStartMark: the last unscoped system mark moves to the instruction block, the rest stays', () => {
   expect(JSON.parse(moveStartMark(request())!)).toEqual({

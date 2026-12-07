@@ -11,7 +11,7 @@ const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isI
 const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
 
 test('seven-day shorten shares use baseline cost and include historical kinds in the total', () => {
-  const total = { sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, compact: 0 }
+  const total = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, compact: 0 }
   const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
   const week = { span: 7, days: 1, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), log: tally(6) } }
   const entryShare = (n: number) => Math.round(n * PRICE.write1h / 10) + '%'
@@ -20,6 +20,9 @@ test('seven-day shorten shares use baseline cost and include historical kinds in
   expect(switchShares({ ...cfg, pruneImages: true }, { ...week, by: { pruneImages: 1 }, main: { ...total, gain: 1100 } }).pruneImages).toBe('~99%')
   expect(switchShares(cfg, week)).toMatchObject({ shortenJsonTable: '—', shortenJson: entryShare(4), shortenTotal: entryShare(130) })
   expect(switchShares(cfg, { ...week, days: 0 }).shortenTotal).toBe('—')
+  const switches = switchShares({ ...cfg, pruneBreakEven: true, scratchpadAlias: true, shareStartCache: true, shareStartParts: true }, { ...week, total: { ...total, held: 50, cost: 880, aliasLine: 40, shared: 60 }, by: { shareStartCache: 3, shareStartParts: 1 } })
+  expect(switches).toMatchObject({ pruneEnabled: '10%', pruneBreakEven: '~5%', scratchpadAlias: '-4%', shareStartCache: '~5%', shareStartParts: '~2%' })
+  expect(switches.subBatchRule).toBeUndefined()
   expect(switchShares(DEFAULTS, week).shortenTotal).toBe('—')
 })
 

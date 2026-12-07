@@ -8,7 +8,7 @@ import { type Config, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, wri
 import { logError } from './events'
 import { dropSettings, hookTime, requestsSeen } from './fetchflow'
 import { ineffectiveHints } from './noeffect'
-import { baseCost, netSaved, PRICE, readSaved, savedTable } from './saved'
+import { baseCost, pruneSaved, PRICE, readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
@@ -127,13 +127,18 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
     if (!week?.days || !on) return '—'
     // The field holds 4 characters, so a share with a prefix stops at 99.
     const pct = Math.min(prefix ? 99 : 100, base ? 100 * tokens / base : 0)
-    return prefix + (pct > 0 && pct < 0.5 ? '<1%' : Math.round(pct) + '%')
+    return prefix + (pct > 0 && pct < 0.5 ? '<1%' : pct < 0 && pct > -0.5 ? '-<1%' : Math.round(pct) + '%')
   }
   const shares: Partial<Record<keyof Config | 'shortenTotal', string>> = {}
-  const net = (t?: SavedSpan['total']) => t ? Math.max(0, netSaved(t)) : 0
+  const net = (t?: SavedSpan['total']) => t ? Math.max(0, pruneSaved(t)) : 0
   shares.pruneEnabled = share(cfg.pruneEnabled === true, net(week?.total))
   shares.pruneSubagents = share(cfg.pruneSubagents === true, net(week?.sub))
   const by = week?.by ?? {}
+  const total = week?.total
+  shares.pruneBreakEven = share(cfg.pruneBreakEven === true, total?.held ?? 0, '~')
+  shares.scratchpadAlias = share(cfg.scratchpadAlias === true, (total?.alias ?? 0) - (total?.aliasLine ?? 0))
+  const start = (by.shareStartCache ?? 0) + (by.shareStartParts ?? 0)
+  for (const key of ['shareStartCache', 'shareStartParts'] as const) shares[key] = share(cfg[key] === true, start ? (total?.shared ?? 0) * (by[key] ?? 0) / start : 0, '~')
   const weighted = ['pruneIdle', 'pruneInsideTurn', 'pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored'] as const
   const sum = weighted.reduce((s, key) => s + (by[key] ?? 0), by.pruneEnabled ?? 0)
   for (const key of weighted) shares[key] = share(cfg[key] === true, sum ? net(week?.main) * (by[key] ?? 0) / sum : 0, '~')
@@ -338,7 +343,7 @@ export function registerPanel(on: On): void {
             const inShort = all.slice(0, i + 1).some(l => l.startsWith('Shortened'))
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
-            const bad = line.startsWith('  Cache rewrites') || line.startsWith('  Fetched again')
+            const bad = line.startsWith('  Fetched again')
             if (head || line === ' ') return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
             // Each value cell is a read-only field; a row with a blank label names the columns, so it stays dim.
             const [label, ...cells] = line.split('│ ')
