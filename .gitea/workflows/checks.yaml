@@ -1,0 +1,160 @@
+# checks.yaml — contextmon's 2 checks on every PR: the tests (tools/test.sh)
+# and the type check (tsc, 0 errors), on the pinned Claude Code CLI. A failed
+# step fails the `checks / checks` job, the one status context of this repo.
+# The runner works in host mode and holds bash, git, curl, jq, python3, flock
+# and tsc 5.9.3. Its /tmp can be noexec, so each run gets a scratch dir under
+# ~/.cache. The CLI and its mod types come from the generic package registry
+# of the forge that runs this file, under the owner of the repository:
+#   claude-code/<version>/claude
+#   claude-code-types/<version>/claude-code.d.ts
+# The types file is the one the CLI unpacks when its plugin-authoring skill
+# loads; no command writes it, so a new pin needs both files uploaded first.
+name: checks
+
+on:
+  pull_request:
+
+# A new push to a PR cancels that PR's older run.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The pinned CLI. Change it together with the 2 digests, after both
+      # files are in the registry.
+      CLAUDE_VERSION: "2.1.337"
+      CLAUDE_SHA256: e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282
+      TYPES_SHA256: 721d766e05fc8cbe390fe41c6794e036d26fc7d719698104981379360f5a6fe2
+    steps:
+      - name: Per-run scratch dir
+        run: |
+          # Several jobs can share the runner's user, so nothing goes to a
+          # fixed path: what a step keeps outside the workspace goes in
+          # $SCRATCH, keyed by run, job and repository. TMPDIR goes there too.
+          # Dirs older than 2 h (a cancel can skip the removal step) are
+          # pruned here.
+          root="$HOME/.cache/ci-runs"
+          mkdir -p "$root"
+          find "$root" -mindepth 1 -maxdepth 1 -mmin +120 -exec rm -rf {} +
+          dir="$root/${GITHUB_RUN_ID:?}-${GITHUB_JOB:?}-${GITHUB_REPOSITORY##*/}"
+          rm -rf "$dir"
+          mkdir -p "$dir/tmp"
+          echo "SCRATCH=$dir" >> "$GITHUB_ENV"
+          echo "TMPDIR=$dir/tmp" >> "$GITHUB_ENV"
+
+      - name: Clone the PR head
+        env:
+          # The job's own token: read access to this repo only.
+          CLONE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WANT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The token goes through GIT_ASKPASS and the environment, never argv.
+          cat > askpass.sh <<'EOF'
+          #!/bin/sh
+          case "$1" in Username*) echo actions ;; *) echo "$CLONE_TOKEN" ;; esac
+          EOF
+          chmod 700 askpass.sh
+          rm -rf repo
+          GIT_ASKPASS="$PWD/askpass.sh" git clone --branch "$GITHUB_HEAD_REF" --depth 50 \
+            "${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}.git" repo
+          # Check the exact commit the PR event names: the branch can move
+          # between the event and this job.
+          if ! git -C repo checkout --quiet "$WANT"; then
+            GIT_ASKPASS="$PWD/askpass.sh" git -C repo fetch --depth 1 origin "$WANT"
+            git -C repo checkout --quiet "$WANT"
+          fi
+          rm -f askpass.sh
+          echo "Checking $(git -C repo rev-parse HEAD)"
+
+      - name: Fetch the CLI and its types
+        id: tools
+        run: |
+          # Kept per version in ~/.cache/ci-tools: fetched once under flock,
+          # digest-checked, .ok marks a finished fetch, and a version unused
+          # for 30 days is pruned. No run downloads a kept file again.
+          registry="${GITHUB_SERVER_URL%/}/api/packages/${GITHUB_REPOSITORY_OWNER:?}/generic"
+          cache="$HOME/.cache/ci-tools"
+          cli="$cache/claude-code-$CLAUDE_VERSION"
+          types="$cache/mod-types-$CLAUDE_VERSION"
+          mkdir -p "$cache"
+          (
+            flock 9
+            if [ ! -e "$cli/.ok" ]; then
+              rm -rf "$cli"
+              mkdir -p "$cli"
+              # About 330 MB: a stalled fetch ends the step here, not at the
+              # job's 30-minute limit.
+              curl -fsSL --max-time 300 -o "$cli/claude" \
+                "$registry/claude-code/$CLAUDE_VERSION/claude"
+              printf '%s  %s\n' "$CLAUDE_SHA256" "$cli/claude" | sha256sum -c -
+              chmod 755 "$cli/claude"
+              touch "$cli/.ok"
+            fi
+            touch "$cli"
+            find "$cache" -mindepth 1 -maxdepth 1 -name 'claude-code-*' -mtime +30 -exec rm -rf {} +
+          ) 9>"$cache/claude-code.lock"
+          (
+            flock 9
+            if [ ! -e "$types/.ok" ]; then
+              rm -rf "$types"
+              mkdir -p "$types"
+              curl -fsSL --max-time 60 -o "$types/claude-code.d.ts" \
+                "$registry/claude-code-types/$CLAUDE_VERSION/claude-code.d.ts"
+              printf '%s  %s\n' "$TYPES_SHA256" "$types/claude-code.d.ts" | sha256sum -c -
+              touch "$types/.ok"
+            fi
+            touch "$types"
+            find "$cache" -mindepth 1 -maxdepth 1 -name 'mod-types-*' -mtime +30 -exec rm -rf {} +
+          ) 9>"$cache/mod-types.lock"
+          echo "CLI_DIR=$cli" >> "$GITHUB_ENV"
+          echo "TYPES_FILE=$types/claude-code.d.ts" >> "$GITHUB_ENV"
+          "$cli/claude" --version
+
+      - name: tests — tools/test.sh
+        working-directory: repo
+        run: |
+          export PATH="$CLI_DIR:$PATH"
+          # plugin test runs 1 test file per CPU it can use, each a cold
+          # engine; on a runner that several jobs share, that pushes tests
+          # past the kit's time limit. It honours the CPU affinity: a random
+          # block of 4 CPUs gives 4 files at a time.
+          n=$(nproc)
+          if [ "$n" -gt 4 ]; then
+            start=$((RANDOM % (n / 4) * 4))
+            set -- taskset -c "$start-$((start + 3))"
+          fi
+          "$@" bash tools/test.sh
+
+      - name: types — tsc
+        # Runs after a failed test step too, so 1 run reports both checks.
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        working-directory: repo
+        run: |
+          command -v tsc >/dev/null || { echo "tsc is not on the runner" >&2; exit 1; }
+          # The engine writes plugin/.claude-plugin/types/ (gitignored) only
+          # for a loaded mod, so this tsconfig names the same options. The
+          # types file goes under "files": an "include" folder skips every
+          # path under a dot folder (~/.cache).
+          jq -n --arg types "$TYPES_FILE" --arg mod "$PWD/plugin" '{
+            compilerOptions: {target: "es2023", lib: ["es2023"], types: [], module: "esnext",
+              moduleResolution: "bundler", strict: true, noUncheckedIndexedAccess: true,
+              noEmit: true, skipLibCheck: true, jsx: "react", jsxFactory: "h",
+              jsxFragmentFactory: "Fragment"},
+            files: [$types],
+            include: [($mod + "/hooks"), ($mod + "/types"), ($mod + "/tests")]
+          }' > "$SCRATCH/tsconfig.json"
+          tsc --version
+          tsc -p "$SCRATCH/tsconfig.json"
+
+      - name: Remove this run's scratch dir
+        if: always()
+        run: |
+          # Only a non-empty path under ci-runs/ is removed, never the root.
+          case "${SCRATCH:-}" in
+            "$HOME"/.cache/ci-runs/?*) rm -rf "$SCRATCH" ;;
+            *) echo "no scratch dir to remove" ;;
+          esac
