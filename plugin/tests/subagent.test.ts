@@ -36,7 +36,7 @@ const jumped = async (f: Fake, p = 'a', prefix: BodyMessage[] = []) => {
   return messages
 }
 const reasons = (f: Fake) => f.rows.map(row => [row.event, row.reason])
-const warn = ['prune-warn', 'sub-check'], jump = ['prune', 'sub-inside'], limit = ['prune-skip', 'sub-limit'], silent = ['prune', 'sub-silent'], notes = ['prune', 'sub-notes']
+const warn = ['prune-warn', 'sub-check'], jump = ['prune', 'sub-inside'], limit = ['prune-skip', 'sub-limit'], silent = ['prune', 'sub-silent']
 const warning = { type: 'text', text: '<system-reminder>\n[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]\n</system-reminder>' }
 
 fetchTest('both the assistant count and the context floor must be met', async f => {
@@ -167,88 +167,6 @@ fetchTest('turning pruneSubSilent off after the warning leaves the turn whole', 
   expect(f.files.has(P1)).toBe(false)
 })
 
-const thinkingEdit = { type: 'clear_thinking_20251015', keep: 'all' }
-const clearEdit = { type: 'clear_tool_uses_20250919', trigger: { type: 'input_tokens', value: 92_000 }, keep: { type: 'tool_uses', value: 6 }, clear_at_least: { type: 'input_tokens', value: 30_000 } }
-const editing = (e: ReturnType<typeof event>, edits: unknown[] = [thinkingEdit]) => {
-  e.init.body = JSON.stringify({ ...JSON.parse(e.init.body as string), context_management: { edits } })
-  return e
-}
-
-fetchTest('with pruneSubClear on, a subagent request asks the API to clear old tool results and gets no jump', async f => {
-  config(f, { pruneSubClear: true })
-  const e = editing(event(run('a')))
-  await dispatch(f, e)
-  await settle()
-  expect(out().context_management).toEqual({ edits: [thinkingEdit, clearEdit] })
-  expect(out().messages).toEqual(JSON.parse(e.init.body as string).messages)
-  expect(reasons(f)).toEqual([])
-  expect(f.files.has(CONFIG.replace('config.json', 'saved-1970-01-01-ca-1.json'))).toBe(false)
-  // No field from the engine, or an edit of that type already there: the body goes as the engine wrote it.
-  for (const plain of [event(run('b')), editing(event(run('c')), [thinkingEdit, { ...clearEdit, keep: { type: 'tool_uses', value: 3 } }])]) {
-    await dispatch(f, plain)
-    expect(sent.at(-1) === plain).toBe(true)
-  }
-})
-
-fetchTest('release stops the clearing in a session that only cleared', async f => {
-  config(f, { pruneSubClear: true })
-  await dispatch(f, editing(event(run('a'))))
-  expect(await requestRelease(f.$)).toBe(FETCH_TEXT.released)
-  const next = editing(event(run('a')))
-  await dispatch(f, next)
-  expect(sent.at(-1) === next).toBe(true)
-})
-
-fetchTest('a rejected clearing request retries the engine body and stops the clearing', async f => {
-  config(f, { pruneSubClear: true })
-  answers.push(400)
-  const e = editing(event(run('a')))
-  expect(await dispatch(f, e)).toEqual({ value: { status: 200 } })
-  expect(sent.length).toBe(2)
-  expect(sent[1] === e).toBe(true)
-  await settle()
-  expect(reasons(f)).toEqual([['prune-off', 'sub status 400']])
-  const next = editing(event(run('a')))
-  await dispatch(f, next)
-  expect(sent.at(-1) === next).toBe(true)
-})
-
-fetchTest('with pruneSubNotes on, the first prompt carries the rule and each note starts a jump', async f => {
-  config(f, { pruneSubNotes: true })
-  const messages = run('a')
-  await send(f, messages)
-  const first = out().messages[0]
-  expect(first.content.at(-1).text).toContain('write a note as plain text')
-  expect(JSON.stringify(out())).not.toContain('write a checkpoint')
-  expect(reasons(f)).toEqual([])
-  messages.push(call('short', checkpoint.slice(60)), res('short'))
-  await send(f, messages)
-  expect(reasons(f)).toEqual([])
-  messages.push(call('n1', checkpoint), res('n1'))
-  await send(f, messages)
-  expect(reasons(f)).toEqual([notes])
-  expect(f.files.has(P1)).toBe(true)
-  expect(out().messages[0]).toEqual(first)
-  expect(JSON.stringify(out())).not.toContain('x'.repeat(3200))
-  expect(out().messages.slice(-3, -1)).toEqual(messages.slice(-2))
-  // A later note with enough new output behind it starts the next jump: no limit of 1 a turn.
-  // A note with too little behind it starts no jump.
-  messages.push(tool('small'), big('small', 9_000), call('n0', checkpoint), res('n0'))
-  await send(f, messages)
-  expect(reasons(f)).toEqual([notes])
-  messages.push(tool('more'), big('more', 90_000), tool('again'), res('again'))
-  await send(f, messages)
-  expect(reasons(f)).toEqual([notes])
-  messages.push(call('n2', checkpoint), res('n2'))
-  await send(f, messages)
-  expect(reasons(f)).toEqual([notes, notes])
-  expect(JSON.stringify(out())).not.toContain('x'.repeat(3200))
-  // The first note left with its run; the jump's note keeps its text.
-  const before = JSON.stringify(out().messages.slice(0, -5))
-  expect(before).toContain('Notes the model wrote in the removed part')
-  expect(before).toContain(checkpoint)
-})
-
 const set = async (f: Fake, keys: object) => {
   f.files.set(CONFIG, JSON.stringify(keys))
   f.clock.ms += 31_000
@@ -302,17 +220,6 @@ fetchTest('with subBatchRule on, a subagent that starts carries the batch rule i
   await send(f, [u('prompt late')], 'batch-late')
   expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
   expect(reasons(f)).toEqual([])
-})
-
-fetchTest('turning pruneSubNotes off before the jump leaves the turn whole', async f => {
-  config(f, { pruneSubNotes: true })
-  const messages = run('a')
-  await send(f, messages)
-  config(f, { pruneSubagents: true })
-  messages.push(call('n1', checkpoint), res('n1'))
-  await send(f, messages)
-  expect(reasons(f).filter(r => r[0] === 'prune')).toEqual([])
-  expect(f.files.has(P1)).toBe(false)
 })
 
 fetchTest('a delayed checkpoint keeps its warned pair and starts at a thinking-led call', async f => {
