@@ -1,7 +1,7 @@
-import { parseConfig } from '../hooks/config'
+import { DEFAULTS, SHORTEN_LEVELS } from '../hooks/config'
 import { optionsOf, type ShortenOptions } from '../hooks/shorten/options'
 
-export const opts = (over: Partial<ShortenOptions> = {}) => ({ ...optionsOf(parseConfig(JSON.stringify({ shortenLevel: 'high' }))), ...over })
+export const opts = (over: Partial<ShortenOptions> = {}) => ({ ...optionsOf({ ...DEFAULTS, ...SHORTEN_LEVELS.on }), ...over })
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 const two = (n: number) => String(n).padStart(2, '0')

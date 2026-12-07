@@ -6,10 +6,9 @@ import { logError, logEvent } from '../events'
 import { sessionId } from '../prunestate'
 import { addShortened } from '../saved'
 import { shortenTool, textOf } from './cut'
-import { gzipRatio } from './gzip'
 import { optionsOf } from './options'
 import { Recovery } from './recovery'
-import { gzipWanted, plan, routeSteps } from './router'
+import { plan, routeSteps } from './router'
 
 const commands = new Map<string, string>()
 const recovery = new Recovery()
@@ -46,7 +45,7 @@ async function shorten($: EngineInterface, e: SessionAppendInput) {
     const savedAt = dir + '/' + id + '.txt'
     const input = { text, savedAt, limits, command, tool: e.origin.tool, isError: block.is_error === true }
     const steps = plan(input, opts)
-    const cut = routeSteps(input, opts, steps, gzipWanted(steps, opts) ? await gzipRatio($, text) : undefined)
+    const cut = routeSteps(input, opts, steps)
     if (!cut) continue
     if (!cuts.length) {
       const made = await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], RUN)

@@ -16,9 +16,6 @@ export const textOf = (content: unknown): string | undefined => {
   return blocks.map(b => b.text as string).join('\n')
 }
 
-/** `line` cut to `max` characters with a mark; 0 keeps every line whole. The diet's cuts share it. */
-export const clip = (line: string, max: number) => (max > 0 && line.length > max ? `${line.slice(0, max)} [… line cut]` : line)
-
 /** Whether `text` is within both bars: the diet's cuts share this check. */
 export const within = (text: string, limits: Limits): boolean => text.split('\n').length <= limits.lines && text.length <= limits.chars
 

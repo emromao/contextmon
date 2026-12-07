@@ -2,7 +2,7 @@
 import { expect, test } from 'claude-code/testing'
 import { parseConfig } from '../hooks/config'
 import { isFileView, passesGain, shortenTool, textOf, within } from '../hooks/shorten/cut'
-import { COMMAND_FAMILIES, optionsOf } from '../hooks/shorten/options'
+import { optionsOf } from '../hooks/shorten/options'
 
 const lines = (n: number, special: Record<number, string> = {}) =>
   Array.from({ length: n }, (_, i) => special[i + 1] ?? `line ${i + 1}`).join('\n')
@@ -51,9 +51,7 @@ test('within checks both limits', () => {
   expect(within('x'.repeat(6001), LIMITS)).toBe(false)
 })
 
-test('optionsOf maps the switches and fixes the unsafe modes', () => {
-  const o = optionsOf(parseConfig(JSON.stringify({ shortenLevel: 'low' })))
-  expect([o.jsonMinify, o.jsonTable, o.paths, o.logs, o.structured]).toEqual([true, true, false, false, true])
-  expect([o.skipFailed, o.skipFileViews, o.logFileViews, o.logGzip, o.logLines, o.diffContext, o.lineClip]).toEqual([true, true, true, true, 100, 2, 400])
-  expect([o.commandFamilies, o.wrappers, o.minGain]).toEqual([COMMAND_FAMILIES, [], 10])
+test('optionsOf maps the JSON switches independently', () => {
+  const o = optionsOf(parseConfig('{"shortenJsonTable":true}'))
+  expect([o.jsonMinify, o.jsonTable, o.structured, o.wrappers, o.minGain]).toEqual([false, true, true, [], 10])
 })

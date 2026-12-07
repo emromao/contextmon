@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, type Level, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
@@ -30,8 +30,6 @@ test('experimental settings are off by default', () => {
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubSilent: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ entrySkills: false, pruneRepeatParts: false })
   expect(PRUNE_LEVELS.max).toMatchObject({ entrySkills: true, pruneRepeatParts: true })
-  expect(SHORTEN_LEVELS.low).toMatchObject({ shortenJson: true, shortenJsonTable: true, shortenPaths: false })
-  expect(SHORTEN_LEVELS.medium.shortenPaths).toBe(true)
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
@@ -50,7 +48,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 })
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { cpcEnabled: false, cpcThresholdPct: 35, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 50, cpcWorkflowPts: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.max, shortenLevel: 'medium' }
+  const all = { cpcEnabled: false, cpcThresholdPct: 35, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 50, cpcWorkflowPts: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdPct":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindPts":4,"cpcUrgencyPts":"20","cpcWorkflowPts":11}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdPct":20.6}').cpcThresholdPct).toBe(21)
@@ -100,7 +98,7 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
 })
 
 test('the levels set every setting; the pane state and the base level stay out of them', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'shortenLevel').sort())
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.on }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced').sort())
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
   expect(levelOf({ ...DEFAULTS, shareStartCache: true }, PRUNE_LEVELS)).toBe('custom')
@@ -131,24 +129,17 @@ test('writeKeys validates the batch before writing and keeps unknown keys', asyn
 test('shorten is off by default and its level reads off', () => {
   const cfg = parseConfig(undefined)
   expect(SHORTEN_SWITCHES.every(k => cfg[k] === false)).toBe(true)
-  expect([cfg.shortenMinChars, cfg.shortenMinLines, cfg.shortenMinGain, cfg.shortenLevel]).toEqual([6000, 120, 10, 'off'])
+  expect([cfg.shortenMinChars, cfg.shortenMinLines, cfg.shortenMinGain]).toEqual([6000, 120, 10])
   expect(levelOf(cfg, SHORTEN_LEVELS)).toBe('off')
 })
-test('shortenLevel fills only the shorten keys the file lacks', () => {
-  const cfg = parseConfig(JSON.stringify({ shortenLevel: 'high', shortenLogs: false }))
-  expect([cfg.shortenCommands, cfg.shortenLogs]).toEqual([true, false])
-  expect(levelOf(cfg, SHORTEN_LEVELS)).toBe('custom')
-  expect(levelOf(parseConfig(JSON.stringify({ shortenLevel: 'high' })), SHORTEN_LEVELS)).toBe('high')
+test('an old preset is ignored and preserved on write', () => {
+  const legacy = { ['shorten' + 'Level']: 'high' }
+  const text = JSON.stringify(legacy)
+  expect(parseConfig(text)).toMatchObject({ shortenJson: false, shortenJsonTable: false })
+  expect(JSON.parse(withKey(text, 'shortenJson', true))).toEqual({ ...legacy, shortenJson: true })
 })
-test('a bad shortenLevel reads as off; bars are range-checked', () => {
-  const cfg = parseConfig(JSON.stringify({ shortenLevel: 'loud', shortenMinChars: 10 }))
-  expect([cfg.shortenLevel, cfg.shortenMinChars]).toEqual(['off', 6000])
-})
-test('shorten levels: low keeps every value, medium adds paths and shapes, high adds commands, max lowers bars', () => {
-  const on = (l: Level) => SHORTEN_SWITCHES.filter(k => SHORTEN_LEVELS[l][k] === true)
-  expect(on('low')).toEqual(['shortenJson', 'shortenJsonTable'])
-  expect(on('medium')).toEqual(['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs'])
-  expect(on('high')).toEqual([...SHORTEN_SWITCHES])
-  expect([SHORTEN_LEVELS.max.shortenMinChars, SHORTEN_LEVELS.max.shortenMinLines]).toEqual([4000, 80])
-  expect(on('off')).toEqual([])
+test('both JSON switches and the preset bars read on; one switch reads custom', () => {
+  expect(levelOf({ ...DEFAULTS, ...SHORTEN_LEVELS.on }, SHORTEN_LEVELS)).toBe('on')
+  expect(levelOf({ ...DEFAULTS, shortenJson: true }, SHORTEN_LEVELS)).toBe('custom')
+  expect(parseConfig('{"shortenMinChars":10}').shortenMinChars).toBe(6000)
 })

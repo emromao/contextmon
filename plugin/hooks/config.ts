@@ -3,8 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored', 'pruneRepeatParts'] as const
 
-export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenCommands'] as const
-const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
+export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable'] as const
 
 export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
 
@@ -18,8 +17,6 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   shareStartCache: boolean; shareStartParts: boolean
   scratchpadAlias: boolean
   shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
-  // The base level: fills the shorten keys the file lacks.
-  shortenLevel: Level
   // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
   showAdvanced: boolean
 }
@@ -31,8 +28,8 @@ export const DEFAULTS: Config = {
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
   scratchpadAlias: false,
-  shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenCommands: false,
-  shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, shortenLevel: 'off',
+  shortenJson: false, shortenJsonTable: false,
+  shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10,
   showAdvanced: false,
 }
 
@@ -60,20 +57,13 @@ export const COMPACT_LEVELS: LevelTable = {
   max: { cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 10, cpcWorkflowPts: 10 },
 }
 
-const shortenOff = {
-  shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenCommands: false,
-}
-// low holds the cuts that keep every value; the paths cut drops names over the bars, so it starts at medium.
-const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 }
-const shortenMedium = { ...shortenLow, shortenPaths: true, shortenLogs: true }
-const shortenHigh = { ...shortenMedium, shortenCommands: true }
-export const SHORTEN_LEVELS: LevelTable = {
-  off: shortenOff, low: shortenLow, medium: shortenMedium, high: shortenHigh,
-  max: { ...shortenHigh, shortenMinChars: 4000, shortenMinLines: 80 },
+export const SHORTEN_LEVELS = {
+  off: { shortenJson: false, shortenJsonTable: false },
+  on: { shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 },
 }
 
-export function levelOf(cfg: Config, table: LevelTable): Level | 'custom' {
-  return LEVELS.find(level => Object.entries(table[level]).every(([key, value]) => cfg[key as keyof Config] === value)) ?? 'custom'
+export function levelOf(cfg: Config, table: Record<string, Partial<Config>>): string {
+  return Object.keys(table).find(level => Object.entries(table[level]!).every(([key, value]) => cfg[key as keyof Config] === value)) ?? 'custom'
 }
 
 /** The whole-number keys' ranges, both ends in. */
@@ -87,7 +77,6 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
     if (key === 'cpcOnTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
-    if (key === 'shortenLevel') return LEVELS.find(level => level === raw)
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]
     const n = Math.round(raw) || 0 // || 0: no -0
@@ -135,8 +124,6 @@ export function parseConfig(text: string | undefined): Config {
   const raw = objectOf(text) ?? {}
   const config: Record<string, unknown> = {}
   for (const key of Object.keys(DEFAULTS) as (keyof Config)[]) config[key] = checked(key, raw[key]) ?? DEFAULTS[key]
-  const base = SHORTEN_LEVELS[config.shortenLevel as Level]
-  for (const key of [...SHORTEN_SWITCHES, ...SHORTEN_BARS]) if (checked(key, raw[key]) === undefined) config[key] = base[key] ?? DEFAULTS[key]
   return config as Config
 }
 
