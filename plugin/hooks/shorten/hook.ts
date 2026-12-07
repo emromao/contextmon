@@ -9,11 +9,9 @@ import { shortenTool, textOf } from './cut'
 import { gzipRatio } from './gzip'
 import { optionsOf } from './options'
 import { Recovery } from './recovery'
-import { replCut } from './repl'
-import { type Cut, gzipWanted, plan, routeSteps } from './router'
+import { gzipWanted, plan, routeSteps } from './router'
 
 const commands = new Map<string, string>()
-const exempt = new Map<string, boolean>()
 const recovery = new Recovery()
 
 async function recovered($: EngineInterface, agent: string, text: string) {
@@ -34,12 +32,9 @@ async function shorten($: EngineInterface, e: SessionAppendInput) {
     commands.delete(id)
     return [{ block, i, id, command }]
   })
-  if (!results.length || e.origin.kind !== 'tool') return e
-  const tool = e.origin.tool
-  const repl = tool === 'REPL' || tool === 'Poll'
-  if (!repl && !shortenTool(tool)) return e
+  if (!results.length || e.origin.kind !== 'tool' || !shortenTool(e.origin.tool)) return e
   const cfg = await readConfig($)
-  if (repl ? !cfg.shortenRepl || exempt.get(agent) : !SHORTEN_SWITCHES.some(key => cfg[key])) return e
+  if (!SHORTEN_SWITCHES.some(key => cfg[key])) return e
   const opts = optionsOf(cfg)
   const limits = { chars: cfg.shortenMinChars, lines: cfg.shortenMinLines }
   const dir = `${await claudeDir($)}/contextmon/shorten/${await sessionId($)}`
@@ -49,15 +44,9 @@ async function shorten($: EngineInterface, e: SessionAppendInput) {
     const text = textOf(block.content)
     if (text === undefined) continue
     const savedAt = dir + '/' + id + '.txt'
-    let cut: { text: string; cut: Cut } | undefined
-    if (repl) {
-      const result = replCut(text, cfg.shortenReplChars, savedAt, tool === 'Poll')
-      if (result !== undefined) cut = { text: result, cut: 'repl' }
-    } else {
-      const input = { text, savedAt, limits, command, tool: e.origin.tool, isError: block.is_error === true }
-      const steps = plan(input, opts)
-      cut = routeSteps(input, opts, steps, gzipWanted(steps, opts) ? await gzipRatio($, text) : undefined)
-    }
+    const input = { text, savedAt, limits, command, tool: e.origin.tool, isError: block.is_error === true }
+    const steps = plan(input, opts)
+    const cut = routeSteps(input, opts, steps, gzipWanted(steps, opts) ? await gzipRatio($, text) : undefined)
     if (!cut) continue
     if (!cuts.length) {
       const made = await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], RUN)
@@ -86,14 +75,6 @@ export function registerShorten(on: On): void {
       if (commands.size > 500) commands.delete(commands.keys().next().value!)
     }
     await recovered($, e.agentId ?? 'main', e.command)
-    return next(e)
-  })
-  on('tool.call', { tool: 'REPL' }, async ($, e, next) => {
-    const agent = e.agentId ?? 'main'
-    // shortcut: the exemption ends at the agent's next REPL call, so a read-back delivered after it can take the cut again; count owed read-backs when the event log shows 1 file cut 2 times.
-    exempt.set(agent, /\/contextmon\/(shorten|prune)\//.test(e.code))
-    if (exempt.size > 500) exempt.delete(exempt.keys().next().value!)
-    await recovered($, agent, e.code)
     return next(e)
   })
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {

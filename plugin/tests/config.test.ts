@@ -44,7 +44,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 })
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { shortenRepl: true, shortenReplChars: 5000, cpcEnabled: false, cpcThresholdPct: 35, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 50, cpcWorkflowPts: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.max, shortenLevel: 'medium' }
+  const all = { cpcEnabled: false, cpcThresholdPct: 35, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 50, cpcWorkflowPts: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.max, shortenLevel: 'medium' }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdPct":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindPts":4,"cpcUrgencyPts":"20","cpcWorkflowPts":11}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdPct":20.6}').cpcThresholdPct).toBe(21)
@@ -93,8 +93,8 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
   expect(Object.fromEntries(t.files)).toEqual({ [CONFIG]: '{"other":1}' })
 })
 
-test('the levels set every setting; file-only keys, pane state and the base level stay out of them', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'shortenLevel', 'shortenRepl', 'shortenReplChars'].includes(k)).sort())
+test('the levels set every setting; the pane state and the base level stay out of them', () => {
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'shortenLevel').sort())
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
   expect(levelOf({ ...DEFAULTS, shareStartCache: true }, PRUNE_LEVELS)).toBe('custom')

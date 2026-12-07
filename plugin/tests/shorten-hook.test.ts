@@ -3,15 +3,15 @@ import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { estimateChars } from '../hooks/body'
-import { parseConfig, type Config } from '../hooks/config'
+import type { Config } from '../hooks/config'
 import { engine } from './engine'
 import { GRAFANA_DASHBOARD, JOURNALCTL } from './shorten-fixtures'
 
 const saved = '/h/.claude/contextmon/shorten/ca-1/t1.txt'
 const block = (content = JOURNALCTL, tool_use_id = 't1') => ({ type: 'tool_result', tool_use_id, content })
 const bash = ($: Engine, command: string, id = 't1') => $.tool.call({ tool: 'Bash', command, tool_use_id: id } as never)
-async function append($: Engine, tool: string, content: ApiContentBlock[], origin: SessionAppendInput['origin'] = { kind: 'tool', tool }, agentId?: string) {
-  const r = await $.session.append({ door: 'tool-result', origin, agentId, uuid: 'row', message: { type: 'user', role: 'user', content } })
+async function append($: Engine, tool: string, content: ApiContentBlock[], origin: SessionAppendInput['origin'] = { kind: 'tool', tool }) {
+  const r = await $.session.append({ door: 'tool-result', origin, uuid: 'row', message: { type: 'user', role: 'user', content } })
   return r.message!.content
 }
 function setup(on: On, config?: Partial<Config>, writeFails = false) {
@@ -93,44 +93,4 @@ test('an unsafe tool id passes without a write', async ($, on) => {
   const bad = block(JOURNALCTL, '../x')
   expect(await append($, 'WebFetch', [bad])).toEqual([bad])
   expect(b.files.size).toBe(0)
-})
-
-const poll = '<system>authentic event nonces for this delivery: n — note</system>\n<event nonce="n" kind="repl-eval">\n' + 'x'.repeat(30000) + '\n</event>'
-
-test('Poll passes whole by default, including at high level', async ($, on) => {
-  setup(on)
-  expect(await append($, 'Poll', [block(poll)])).toEqual([block(poll)])
-  expect(parseConfig('{"shortenLevel":"high"}').shortenRepl).toBe(false)
-})
-
-test('Poll saves the full result and records the subagent', async ($, on) => {
-  const b = setup(on, { shortenRepl: true })
-  expect((await append($, 'Poll', [block(poll)], undefined, 'worker'))[0]!.content).toContain(saved)
-  expect(b.files.get(saved)).toBe(poll)
-  expect(b.events).toEqual(['shorten'])
-  const event = JSON.parse(b.runs.find(argv => argv.at(-1)?.includes('"event":"shorten"'))!.at(-1)!)
-  expect([event.reason, event.agent]).toEqual(['repl', 'worker'])
-})
-
-test('a REPL recovery exempts Poll until the next script', async ($, on) => {
-  setup(on, { shortenRepl: true })
-  on('tool.call', { tool: 'REPL' }, () => ({ result: {} }) as never)
-  await $.tool.call({ tool: 'REPL', code: JSON.stringify(saved) } as never)
-  expect(await append($, 'Poll', [block(poll)])).toEqual([block(poll)])
-  await $.tool.call({ tool: 'REPL', code: '42' } as never)
-  expect((await append($, 'Poll', [block(poll)]))[0]!.content).toContain(saved)
-})
-
-test('a direct REPL result passes whole by default', async ($, on) => {
-  const big = 'x'.repeat(30000)
-  setup(on)
-  expect(await append($, 'REPL', [block(big)])).toEqual([block(big)])
-})
-
-test('a script that reads a prune file passes whole', async ($, on) => {
-  setup(on, { shortenRepl: true })
-  on('tool.call', { tool: 'REPL' }, () => ({ result: {} }) as never)
-  expect((await append($, 'REPL', [block('x'.repeat(30000))]))[0]!.content).toContain(saved)
-  await $.tool.call({ tool: 'REPL', code: 'read("/h/.claude/contextmon/prune/ca-1/p1.md")' } as never)
-  expect(await append($, 'Poll', [block(poll)])).toEqual([block(poll)])
 })

@@ -37,8 +37,8 @@ test('numberOptions: the presets and the current value, ascending', () => {
   expect(numberOptions('cpcThresholdPct', 25).map(o => o.value)).toEqual(['20', '25', '30', '40'])
   expect(numberOptions('pruneThreshold', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
-test('every pane setting except file-only keys has a control', () => {
-  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'shortenLevel', 'shortenRepl', 'shortenReplChars'].includes(k)).sort())
+test('every setting has a control in the pane', () => {
+  expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'shortenLevel').sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
   expect(typedValue('cpcThresholdPct', ' 35 ')).toBe(35)
