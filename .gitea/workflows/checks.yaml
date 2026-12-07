@@ -7,8 +7,8 @@
 # of the forge that runs this file, under the owner of the repository:
 #   claude-code/<version>/claude
 #   claude-code-types/<version>/claude-code.d.ts
-# The types file is the one the CLI unpacks when its plugin-authoring skill
-# loads; no command writes it, so a new pin needs both files uploaded first.
+# The types file is the claude-code.d.ts that the CLI unpacks for a mod
+# author; no command writes it, so a new pin needs both files uploaded first.
 name: checks
 
 on:
@@ -59,6 +59,8 @@ jobs:
           EOF
           chmod 700 askpass.sh
           rm -rf repo
+          # A PR from a fork fails here, because its branch is absent in this
+          # repository: the runner works in host mode, so it runs no fork code.
           GIT_ASKPASS="$PWD/askpass.sh" git clone --branch "$GITHUB_HEAD_REF" --depth 50 \
             "${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}.git" repo
           # Check the exact commit the PR event names: the branch can move
@@ -73,41 +75,39 @@ jobs:
       - name: Fetch the CLI and its types
         id: tools
         run: |
-          # Kept per version in ~/.cache/ci-tools: fetched once under flock,
-          # digest-checked, .ok marks a finished fetch, and a version unused
-          # for 30 days is pruned. No run downloads a kept file again.
+          # Kept per version in ~/.cache/ci-tools: fetched once under flock, and
+          # a version unused for 30 days is pruned. Every job of the runner's
+          # user can write there, so each run checks the digest again and
+          # fetches a file that fails it; .ok marks a finished fetch.
           registry="${GITHUB_SERVER_URL%/}/api/packages/${GITHUB_REPOSITORY_OWNER:?}/generic"
           cache="$HOME/.cache/ci-tools"
-          cli="$cache/claude-code-$CLAUDE_VERSION"
-          types="$cache/mod-types-$CLAUDE_VERSION"
+          cli="$cache/claude-code-${CLAUDE_VERSION:?}"
+          types="$cache/mod-types-${CLAUDE_VERSION:?}"
           mkdir -p "$cache"
+          # keep <dir> <file> <sha256> <url> <max seconds>
+          keep() {
+            local dir=$1 file=$2 sum=$3 url=$4 max_s=$5
+            if [ ! -e "$dir/.ok" ] || ! printf '%s  %s\n' "$sum" "$dir/$file" | sha256sum -c --status -; then
+              rm -rf "$dir"
+              mkdir -p "$dir"
+              curl -fsSL --max-time "$max_s" -o "$dir/$file" "$url"
+              printf '%s  %s\n' "$sum" "$dir/$file" | sha256sum -c -
+              touch "$dir/.ok"
+            fi
+            touch "$dir"
+          }
           (
             flock 9
-            if [ ! -e "$cli/.ok" ]; then
-              rm -rf "$cli"
-              mkdir -p "$cli"
-              # About 330 MB: a stalled fetch ends the step here, not at the
-              # job's 30-minute limit.
-              curl -fsSL --max-time 300 -o "$cli/claude" \
-                "$registry/claude-code/$CLAUDE_VERSION/claude"
-              printf '%s  %s\n' "$CLAUDE_SHA256" "$cli/claude" | sha256sum -c -
-              chmod 755 "$cli/claude"
-              touch "$cli/.ok"
-            fi
-            touch "$cli"
+            # About 330 MB: a stalled fetch ends the step here, not at the
+            # job's 30-minute limit.
+            keep "$cli" claude "$CLAUDE_SHA256" "$registry/claude-code/$CLAUDE_VERSION/claude" 300
+            chmod 755 "$cli/claude"
             find "$cache" -mindepth 1 -maxdepth 1 -name 'claude-code-*' -mtime +30 -exec rm -rf {} +
           ) 9>"$cache/claude-code.lock"
           (
             flock 9
-            if [ ! -e "$types/.ok" ]; then
-              rm -rf "$types"
-              mkdir -p "$types"
-              curl -fsSL --max-time 60 -o "$types/claude-code.d.ts" \
-                "$registry/claude-code-types/$CLAUDE_VERSION/claude-code.d.ts"
-              printf '%s  %s\n' "$TYPES_SHA256" "$types/claude-code.d.ts" | sha256sum -c -
-              touch "$types/.ok"
-            fi
-            touch "$types"
+            keep "$types" claude-code.d.ts "$TYPES_SHA256" \
+              "$registry/claude-code-types/$CLAUDE_VERSION/claude-code.d.ts" 60
             find "$cache" -mindepth 1 -maxdepth 1 -name 'mod-types-*' -mtime +30 -exec rm -rf {} +
           ) 9>"$cache/mod-types.lock"
           echo "CLI_DIR=$cli" >> "$GITHUB_ENV"
@@ -125,7 +125,10 @@ jobs:
           n=$(nproc)
           if [ "$n" -gt 4 ]; then
             start=$((RANDOM % (n / 4) * 4))
-            set -- taskset -c "$start-$((start + 3))"
+            # A runner with a CPU set of its own can refuse the block: then no pin.
+            if taskset -c "$start-$((start + 3))" true 2>/dev/null; then
+              set -- taskset -c "$start-$((start + 3))"
+            fi
           fi
           "$@" bash tools/test.sh
 
@@ -148,6 +151,13 @@ jobs:
             include: [($mod + "/hooks"), ($mod + "/types"), ($mod + "/tests")]
           }' > "$SCRATCH/tsconfig.json"
           tsc --version
+          # "files" alone satisfies tsc, so a moved source folder would pass with
+          # nothing checked: the file list must hold each source folder.
+          tsc -p "$SCRATCH/tsconfig.json" --listFilesOnly > "$SCRATCH/files.txt"
+          for d in hooks types tests; do
+            grep -qF "/plugin/$d/" "$SCRATCH/files.txt" \
+              || { echo "tsc reads no file under plugin/$d" >&2; exit 1; }
+          done
           tsc -p "$SCRATCH/tsconfig.json"
 
       - name: Remove this run's scratch dir
