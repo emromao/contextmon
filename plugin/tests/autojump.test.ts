@@ -428,3 +428,14 @@ fetchTest('B7 pruneBreakEven counts the text that a run keeps as written again',
   expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
   expect(f.files.has(P1)).toBe(false)
 })
+
+fetchTest('B8 pruneBreakEven counts the first call that the note keeps in place as written again', async f => {
+  config(f, { pruneBreakEven: true, pruneInsideTurn: false })
+  // The run starts at the first assistant message, so its call stays: about 23,000 tokens written again for about 6,000 removed.
+  const stays = [u('p'), tool('t1', 'c'.repeat(60000)), res('t1', 'z'.repeat(16000))]
+  await send(f, bodyOf(stays))
+  expect(f.rows).toEqual([])
+  await send(f, bodyOf([...stays, a('done'), u('next')]))
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
+  expect(f.files.has(P1)).toBe(false)
+})

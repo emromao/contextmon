@@ -611,8 +611,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               const after = replace(messages, runs.map((span, i) => ({ span, run: dryPlan.runs[i]! }))).messages
               let same = 0
               while (same < after.length && after[same] === messages[same]) same++
-              const kept = estimate(after, { start: same, end: after.length })
-              const removed = Math.max(0, estimate(messages, { start: same, end: messages.length }) - kept)
+              // The cache mark stands before the first run, so a call that the note keeps in place is written again too.
+              const from = Math.min(same, runs[0]!.start)
+              const kept = estimate(after, { start: from, end: after.length })
+              const removed = Math.max(0, estimate(messages, { start: from, end: messages.length }) - kept)
               // shortcut: the cuts of the jump (images, repeats, skills) are not priced, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
               const again = Math.max(0, kept - grown)
               if (!paysBack(removed, again)) {
