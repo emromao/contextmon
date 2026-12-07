@@ -1,5 +1,5 @@
 // Ported result router; modified for contextmon.
-import { type Limits, genericCut, grepCut, isFileView, passesGain, within } from './cut'
+import { type Limits, grepCut, isFileView, passesGain, within } from './cut'
 import { commandCut, FAILURE_SAFE, familyOf, type Family, peel, viewsFiles } from './commands'
 import { diffCut } from './diff'
 import { logCut } from './log'
@@ -12,7 +12,7 @@ import { structuredCut } from './structured'
 export type ShortenInput = { text: string; savedAt: string; limits: Limits; command?: string; isError: boolean; tool: string }
 
 /** The cut a result took, used for per-kind accounting. */
-export type Cut = 'generic' | 'grep' | 'json-min' | 'json-table' | 'structured-outline' | 'log' | 'diff' | 'paths' | `cmd:${Family}`
+export type Cut = 'grep' | 'json-min' | 'json-table' | 'structured-outline' | 'log' | 'diff' | 'paths' | `cmd:${Family}`
 
 type Found = { text: string; cut: Cut }
 export type Step = { name: Cut | 'structured'; run: (gzipRatio?: number) => Found | undefined }
@@ -48,7 +48,6 @@ export function plan(input: ShortenInput, opts: ShortenOptions): Step[] {
     : []
   const steps = [...filter, ...byShape]
   if (opts.grep && shape === 'grep') steps.push(step('grep', () => grepCut(text.split('\n').filter(line => line !== ''), savedAt, limits, opts)))
-  else if (opts.generic) steps.push(step('generic', () => genericCut(text.split('\n'), savedAt, opts)))
   return steps
 }
 

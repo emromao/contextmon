@@ -65,7 +65,6 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `shortenDiffs` | bool | false | Experimental. Keep changed lines with two lines of context |
 | `shortenGrep` | bool | false | Experimental. Keep hits from every file |
 | `shortenOutline` | bool | false | Experimental. Outline structured data such as JSON or YAML |
-| `shortenGeneric` | bool | false | Experimental. Keep the head, tail and selected error or warning lines |
 | `shortenCommands` | bool | false | Experimental. Use command-specific filters |
 | `shortenMinChars` | int | 6000 | 2000–100000: consider results longer than this many characters or over the line limit |
 | `shortenMinLines` | int | 120 | 40–2000: consider results longer than this many lines or over the character limit |
@@ -108,7 +107,7 @@ The pane matches each row against its current settings. The defaults are Pruning
 | off | none | unchanged |
 | low | JSON whitespace, JSON tables | 6000 / 120 |
 | medium | low plus paths, logs, diffs, grep and data outlines | 6000 / 120 |
-| high | medium plus generic and command-specific cuts | 6000 / 120 |
+| high | medium plus command-specific cuts | 6000 / 120 |
 | max | same as high | 4000 / 80 |
 
 Each active preset requires a 10% reduction.
@@ -117,7 +116,7 @@ Each active preset requires a 10% reduction.
 
 Unlike pruning, shortening changes what enters the transcript, including subagent results. It can shorten text from Bash, Grep, Glob, WebFetch and MCP tools other than read/write operations. The note points to a local file with the full text, which can include secrets. If the full text cannot be saved, the result stays whole.
 
-Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole, a line of several file views with `cd`, `echo` or `printf` between them included, except for recognizable logs when log shortening is on. Failed calls pass whole except for command filters that preserve failure details. The generic cut keeps the first 30 and last 50 lines and up to 40 error or warning lines from the middle.
+Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole, a line of several file views with `cd`, `echo` or `printf` between them included, except for recognizable logs when log shortening is on. Failed calls pass whole except for command filters that preserve failure details. A long result that no enabled cut matches passes whole.
 
 When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. The shorten switches show their share of 7-day baseline input; the level row sums all kinds. A dash means the switch is off or there are no data for the week. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
 
@@ -337,7 +336,7 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenGeneric`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
+- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenLevel`, `shortenJson`, `shortenJsonTable`, `shortenPaths`, `shortenLogs`, `shortenDiffs`, `shortenGrep`, `shortenOutline`, `shortenCommands`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.

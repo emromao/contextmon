@@ -75,7 +75,6 @@ export const ABOUT: Record<SettingKey, string> = {
   shortenDiffs: 'Keep changed lines and nearby context',
   shortenGrep: 'Keep the first search hits per file',
   shortenOutline: 'Outline data; Read stays whole',
-  shortenGeneric: 'Other long output keeps its head and tail',
   shortenCommands: 'Use filters specific to known commands',
   shortenMinChars: 'Characters an output needs before it is shortened',
   shortenMinLines: 'Lines an output needs before it is shortened',
@@ -125,7 +124,7 @@ export function typedValue(key: keyof typeof RANGES, text: string): number | und
 
 const SHORTEN_KIND = {
   shortenJson: 'json-min', shortenJsonTable: 'json-table', shortenPaths: 'paths', shortenLogs: 'log', shortenDiffs: 'diff',
-  shortenGrep: 'grep', shortenOutline: 'structured-outline', shortenGeneric: 'generic', shortenCommands: 'cmd:',
+  shortenGrep: 'grep', shortenOutline: 'structured-outline', shortenCommands: 'cmd:',
 } as const
 
 export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {

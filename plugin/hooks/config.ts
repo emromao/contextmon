@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored', 'pruneRepeatParts'] as const
 
-export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenGeneric', 'shortenCommands'] as const
+export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable', 'shortenPaths', 'shortenLogs', 'shortenDiffs', 'shortenGrep', 'shortenOutline', 'shortenCommands'] as const
 const SHORTEN_BARS = ['shortenMinChars', 'shortenMinLines', 'shortenMinGain'] as const
 
 export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
@@ -31,7 +31,7 @@ export const DEFAULTS: Config = {
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
   scratchpadAlias: false,
-  shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
+  shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false, shortenGrep: false, shortenOutline: false, shortenCommands: false,
   shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, shortenLevel: 'off',
   showAdvanced: false,
 }
@@ -62,12 +62,12 @@ export const COMPACT_LEVELS: LevelTable = {
 
 const shortenOff = {
   shortenJson: false, shortenJsonTable: false, shortenPaths: false, shortenLogs: false, shortenDiffs: false,
-  shortenGrep: false, shortenOutline: false, shortenGeneric: false, shortenCommands: false,
+  shortenGrep: false, shortenOutline: false, shortenCommands: false,
 }
 // low holds the cuts that keep every value; the paths cut drops names over the bars, so it starts at medium.
 const shortenLow = { ...shortenOff, shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 }
 const shortenMedium = { ...shortenLow, shortenPaths: true, shortenLogs: true, shortenDiffs: true, shortenGrep: true, shortenOutline: true }
-const shortenHigh = { ...shortenMedium, shortenGeneric: true, shortenCommands: true }
+const shortenHigh = { ...shortenMedium, shortenCommands: true }
 export const SHORTEN_LEVELS: LevelTable = {
   off: shortenOff, low: shortenLow, medium: shortenMedium, high: shortenHigh,
   max: { ...shortenHigh, shortenMinChars: 4000, shortenMinLines: 80 },
