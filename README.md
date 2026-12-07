@@ -108,7 +108,7 @@ Unlike pruning, shortening changes what enters the transcript, including subagen
 
 Read results, reads of saved output and existing `<persisted-output>` previews pass whole. Bash file views also pass whole, a line of several file views with `cd`, `echo` or `printf` between them included. Failed calls pass whole. A long result that no enabled cut matches passes whole.
 
-When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. The shorten switches show their share of 7-day baseline input; the level row sums all kinds. A dash means the switch is off or there are no data for the week. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
+When cuts have been recorded, the **Shortened** table shows estimated tokens saved, cut count and reads per cut kind over 1, 7 and 30 days. The shorten switches show their share of the 7-day cost with no prune, with each cut token counted as a 1-hour cache write; the level row sums all kinds. A dash means the switch is off or there are no data for the week. A read counts once when the same agent names the saved file in a Read or Bash call before its tenth subsequent tool result.
 
 ## Prune
 
