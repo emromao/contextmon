@@ -2,7 +2,7 @@
 
 ## headroom
 
-The diff cut, log cut and JSON table form are modified from headroom, commit 8d3e9e5.
+The JSON table form is modified from headroom, commit 8d3e9e5.
 
 ```
                                  Apache License

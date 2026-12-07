@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView, SavedSpan } from '../types'
-import { type Config, type Level, LEVELS, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
+import { type Config, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestsSeen } from './fetchflow'
 import { ineffectiveHints } from './noeffect'
@@ -36,7 +36,7 @@ const VALUE_WIDTH = 6
 const LEVEL_NAME_WIDTH = Math.max(NAME_WIDTH + 2, ...['Pruning', 'Compact suggestion', 'Shorten tool output', 'Show advanced'].map(n => n.length))
 
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
-type SettingKey = Exclude<keyof Config, 'showAdvanced' | 'shortenLevel'>
+type SettingKey = Exclude<keyof Config, 'showAdvanced'>
 
 /** What each setting does, in 1 line beside its control: ABOUT_MAX characters at most, so it fits a narrow pane. */
 export const ABOUT_MAX = 55
@@ -70,9 +70,6 @@ export const ABOUT: Record<SettingKey, string> = {
   scratchpadAlias: 'A short link stands in for the long scratchpad path',
   shortenJson: 'Minify JSON without losing values',
   shortenJsonTable: 'Show similar JSON objects as a table',
-  shortenPaths: 'A long path list keeps a count per folder',
-  shortenLogs: 'Keep errors and fold repeated log lines',
-  shortenCommands: 'Use filters specific to known commands',
   shortenMinChars: 'Characters an output needs before it is shortened',
   shortenMinLines: 'Lines an output needs before it is shortened',
   shortenMinGain: 'Percent an output must shrink, or it stays whole',
@@ -120,10 +117,10 @@ export function typedValue(key: keyof typeof RANGES, text: string): number | und
 }
 
 const SHORTEN_KIND = {
-  shortenJson: 'json-min', shortenJsonTable: 'json-table', shortenPaths: 'paths', shortenLogs: 'log', shortenCommands: 'cmd:',
+  shortenJson: 'json-min', shortenJsonTable: 'json-table',
 } as const
 
-export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
+export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config | 'shortenTotal', string>> {
   const kinds = Object.entries(week?.shorten ?? {})
   const base = week ? baseCost(week.total) : 0
   const share = (on: boolean, tokens: number, prefix = '') => {
@@ -132,7 +129,7 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
     const pct = Math.min(prefix ? 99 : 100, base ? 100 * tokens / base : 0)
     return prefix + (pct > 0 && pct < 0.5 ? '<1%' : Math.round(pct) + '%')
   }
-  const shares: Partial<Record<keyof Config, string>> = {}
+  const shares: Partial<Record<keyof Config | 'shortenTotal', string>> = {}
   const net = (t?: SavedSpan['total']) => t ? Math.max(0, netSaved(t)) : 0
   shares.pruneEnabled = share(cfg.pruneEnabled === true, net(week?.total))
   shares.pruneSubagents = share(cfg.pruneSubagents === true, net(week?.sub))
@@ -143,12 +140,10 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
   // shortcut: a token cut before it is sent counts 1 cache write; its later reads stay out, so the share is a lower bound.
   for (const key of ['entrySkills', 'entryRepeats'] as const) shares[key] = share(cfg[key] === true, (by[key] ?? 0) * PRICE.write1h)
   for (const key of SHORTEN_SWITCHES) {
-    const tokens = key === 'shortenCommands'
-      ? kinds.reduce((sum, [kind, t]) => sum + (kind.startsWith(SHORTEN_KIND[key]) ? t.tokens : 0), 0)
-      : week?.shorten?.[SHORTEN_KIND[key]]?.tokens ?? 0
+    const tokens = week?.shorten?.[SHORTEN_KIND[key]]?.tokens ?? 0
     shares[key] = share(cfg[key] === true, tokens * PRICE.write1h)
   }
-  shares.shortenLevel = share(SHORTEN_SWITCHES.some(key => cfg[key] === true), kinds.reduce((sum, [, t]) => sum + t.tokens, 0) * PRICE.write1h)
+  shares.shortenTotal = share(SHORTEN_SWITCHES.some(key => cfg[key] === true), kinds.reduce((sum, [, t]) => sum + t.tokens, 0) * PRICE.write1h)
   return shares
 }
 
@@ -192,12 +187,14 @@ const levelGroups = {
   shorten: { name: 'Shorten tool output', table: SHORTEN_LEVELS },
 }
 
-export async function saveLevel($: EngineInterface, which: keyof typeof levelGroups, level: Level): Promise<void> {
+export async function saveLevel($: EngineInterface, which: keyof typeof levelGroups, level: string): Promise<void> {
   const { name, table } = levelGroups[which]
   try {
-    await writeKeys($, which === 'shorten' ? { ...table[level], shortenLevel: level } : table[level])
+    const preset = (table as Record<string, Partial<Config>>)[level]
+    if (!preset) throw new Error('unknown level')
+    await writeKeys($, preset)
     dropSettings()
-    if (which === 'compact' && table[level].cpcEnabled) await clearOff($)
+    if (which === 'compact' && preset.cpcEnabled) await clearOff($)
   } catch (err) {
     $.ui.toast(`contextmon: could not save the ${name} level: ${message(err)}`)
   }
@@ -315,13 +312,13 @@ export function registerPanel(on: On): void {
       return (
         <Box flexDirection="row" gap={1}>
           <Text>{name.padEnd(LEVEL_NAME_WIDTH)}</Text>
-          {[...LEVELS, 'custom' as const].map(level => (level === 'custom' ? [<Text key={`gap-${which}`}> </Text>] : []).concat(framed(
+          {[...Object.keys(table), 'custom' as const].map(level => (level === 'custom' ? [<Text key={`gap-${which}`}> </Text>] : []).concat(framed(
             // custom is no preset: a press shows the settings, to change them by hand.
             <Button key={`level-${which}:${level}`} plain label={level} onPress={() => fire(level === 'custom' ? save($, 'showAdvanced', true) : saveLevel($, which, level))}>
               {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
             </Button>,
           )))}
-          {which === 'shorten' ? <Box flexDirection="row" gap={1}><Text dimColor>saved 7d</Text>{field(shares.shortenLevel ?? '—')}</Box> : null}
+          {which === 'shorten' ? <Box flexDirection="row" gap={1}><Text dimColor>saved 7d</Text>{field(shares.shortenTotal ?? '—')}</Box> : null}
         </Box>
       )
     }
