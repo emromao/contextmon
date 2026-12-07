@@ -48,7 +48,7 @@ test('parseConfig: good values are kept, a bad value reads as its default', () =
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdPct":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindPts":4,"cpcUrgencyPts":"20","cpcWorkflowPts":11}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdPct":20.6}').cpcThresholdPct).toBe(21)
-  expect(parseConfig('{"cpcThresholdPct":1e9}').cpcThresholdPct).toBe(20)
+  expect(parseConfig('{"cpcThresholdPct":1e9}').cpcThresholdPct).toBe(15)
 })
 
 test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses a bad value', () => {

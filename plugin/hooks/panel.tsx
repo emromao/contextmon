@@ -95,7 +95,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
-  cpcThresholdPct: [20, 30, 40],
+  cpcThresholdPct: [15, 20, 30, 40],
   cpcTimeoutMin: [0, 5, 10, 20],
   cpcRemindPts: [5, 10, 20],
   cpcUrgencyPts: [10, 20, 30],
