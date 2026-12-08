@@ -37,7 +37,8 @@ def classify(before, after, blobs):
     delta = new_text.count("[contextmon prune:") - old_text.count("[contextmon prune:")
     if delta:
         return ("contextmon cut" if delta > 0 else "contextmon cut undone"), k
-    if old.get("role") == "system" and len(old_text) < 400 and a[k] not in b:
+    # One row left and the rest of the old prefix moved up by one.
+    if b[k:len(a) - 1] == a[k + 1:]:
         return "row removed", k
     return "other change", k
 
@@ -99,7 +100,7 @@ def main():
     since = time() - days * 86400
     root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
     totals = {scope: defaultdict(lambda: [0, 0]) for scope in ("main", "sub")}
-    samples = defaultdict(list)
+    samples = {scope: defaultdict(list) for scope in totals}
     for path in sorted(root.rglob("*.jsonl")):
         if path.stat().st_mtime < since:
             continue
@@ -108,8 +109,8 @@ def main():
             pair = totals[scope][cause]
             pair[0] += 1
             pair[1] += tokens
-            if len(samples[cause]) < 3:
-                samples[cause].append(dict(scope=scope, **sample))
+            if len(samples[scope][cause]) < 3:
+                samples[scope][cause].append(sample)
     for classes in totals.values():
         for pair in classes.values():
             pair[1] = round(pair[1] * 1.96, 2)
