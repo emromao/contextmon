@@ -87,7 +87,7 @@ describe('jsonBody', () => {
   })
 
   test('undefined for text that is not JSON', () => {
-    for (const text of [F.JSON_LINES, F.ANSIBLE_RUN, F.KUBECTL_DESCRIBE, F.YAML_MANIFEST, '42', '{"a":1} 200 extra']) expect(jsonBody(text)).toBeUndefined()
+    for (const text of [F.JSON_LINES, F.ANSIBLE_RUN, F.KUBECTL_DESCRIBE, F.YAML_MANIFEST, '42', '{"a":1} 200 extra', 'HTTP/2 200\n\n'.repeat(60) + '{"a":1}']) expect(jsonBody(text)).toBeUndefined()
   })
 })
 
