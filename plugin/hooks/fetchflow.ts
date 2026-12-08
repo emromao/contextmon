@@ -775,8 +775,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       measured.set(key, { raw, compactions: count })
       // The prune alone: what this request left out of the engine's own body, with no model of a session without it.
       const left = bodyTokens(body)
-      const diff = full - left
-      const removed = Math.max(0, diff), over = Math.max(0, -diff)
+      // Over is only a body the prune made bigger than the engine's: copies lower removed, they never turn into a loss.
+      const removed = Math.max(0, full - left), over = Math.max(0, left - raw)
       noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
       void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)

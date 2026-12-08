@@ -9,7 +9,7 @@ export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 's
 /** sent, removed, over and agent count tokens; cost, gain, loss, rewrite, compact and rerun count weighted tokens; steps counts priced requests. */
 export type Saved = { held: number; alias: number; aliasLine: number; aliasTokens: number; shared: number; sent: number; removed: number; over: number; agent: number; rewrite: number; rerun: number; compact: number; cost: number; gain: number; loss: number; steps: number }
 export type ShortenTally = { count: number; before: number; after: number; tokens: number; recovered: number }
-export type SavedFile = Saved & { v?: 3; sub?: Saved; by?: Record<string, number>; shorten?: Record<string, ShortenTally> }
+export type SavedFile = Saved & { v?: 4; sub?: Saved; by?: Record<string, number>; shorten?: Record<string, ShortenTally> }
 // main and sub sum only the files with the split; split counts their days.
 export type SavedSpan = { span: number; days: number; total: Saved; split: number; main: Saved; sub: Saved; by: Record<string, number>; shorten: Record<string, ShortenTally> }
 export type PanelView = { hints: Record<string, string>; cfg: Record<string, boolean | number | string>; seen: number; time: { count: number; p95Ms: number }; open?: string; saved?: SavedSpan[] }

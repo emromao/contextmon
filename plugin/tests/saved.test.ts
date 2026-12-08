@@ -18,11 +18,11 @@ test('v2 files count no days or cuts and start fresh on the next write', async (
   expect((await readSaved(f.$))?.[0]).toMatchObject({ days: 0, shorten: {} })
   await addSaved(f.$, { sent: 3 })
   const day = JSON.parse(f.files.get(path)!)
-  expect(day).toMatchObject({ v: 3, sent: 3 })
+  expect(day).toMatchObject({ v: 4, sent: 3 })
   expect(day.shorten).toBeUndefined()
 })
 test('a failed rename leaves the old saved file whole', async () => {
-  const path = '/h/.claude/contextmon/saved-1970-01-01-rename.json', old = '{"v":3,"sent":7}'
+  const path = '/h/.claude/contextmon/saved-1970-01-01-rename.json', old = '{"v":4,"sent":7}'
   const f = fake({ id: 'rename', files: { [path]: old }, fails: ['rename'] })
   await addSaved(f.$, { sent: 3 })
   expect([...f.files]).toEqual([[path, old]])
@@ -33,7 +33,7 @@ test('bodyTokens: an image counts 1600, the rest by length', () => {
   expect(bodyTokens(image)).toBe(1600 + 1)
 })
 test('weighted rows price total, main and sub against their own baseline', () => {
-  const main = parseSaved('{"v":3,"cost":90,"gain":20,"loss":5,"rewrite":4,"compact":1,"rerun":2,"steps":1}')
+  const main = parseSaved('{"v":4,"cost":90,"gain":20,"loss":5,"rewrite":4,"compact":1,"rerun":2,"steps":1}')
   const measured = { ...main, held: 100, alias: 10, aliasLine: 3, aliasTokens: 2, shared: 6 }
   expect(netSaved(measured)).toBe(22)
   const measuredRows = savedTable([{ days: 1, total: measured }])
@@ -46,21 +46,21 @@ test('weighted rows price total, main and sub against their own baseline', () =>
   expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['8','(4.3%)'],['9','(9.1%)'],['0','(0%)']])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
-  expect(parseSaved('{"v":3,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 0, rerun: 0 })
-  expect(parseSaved('{"v":3,"sent":5,"removed":-1,"rerun":"x","compact":7}')).toEqual({ v: 3, ...switchZero, sent: 5, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 7, rewrite: 0, rerun: 0 })
+  expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 0, rerun: 0 })
+  expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x","compact":7}')).toEqual({ v: 4, ...switchZero, sent: 5, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 7, rewrite: 0, rerun: 0 })
 })
 test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days without removing old files', async () => {
   const dir = '/h/.claude/contextmon'
   const f = fake({ files: {
-    [dir + '/saved-1970-01-02-old.json']: '{"v":3,"sent":1000,"removed":1000}',
-    [dir + '/saved-1969-12-01-gone.json']: '{"v":3,"sent":1}',
+    [dir + '/saved-1970-01-02-old.json']: '{"v":4,"sent":1000,"removed":1000}',
+    [dir + '/saved-1969-12-01-gone.json']: '{"v":4,"sent":1}',
     [dir + '/config.json']: '{}',
   } })
   f.clock.ms = 10 * DAY
   await addSaved(f.$, { sent: 300, removed: 100, over: 0, agent: 20 })
   await addSaved(f.$, { rewrite: 50, rerun: 7 })
   await addSaved(f.$, { sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 10 }, true)
-  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ v: 3, ...switchZero, sent: 500, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 60, rerun: 7, sub: { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 10, rerun: 0 } })
+  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ v: 4, ...switchZero, sent: 500, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 60, rerun: 7, sub: { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 10, rerun: 0 } })
   f.clock.ms = 11 * DAY
   await addSaved(f.$, { sent: 100 })
   const s = await readSaved(f.$)
@@ -115,7 +115,7 @@ test('sweepOld removes saved files past 30 days in 1 call', async () => {
 test('readSaved reuses successful past reads but retries failures and rereads today', async () => {
   const dir = '/h/.claude/contextmon/saved-1970-01-'
   const past = dir + '01-cache.json', today = dir + '02-cache.json', retry = dir + '01-retry.json'
-  const f = fake({ files: { [past]: '{"v":3,"sent":1}', [today]: '{"v":3,"sent":2}', [retry]: '{"v":3,"sent":4}' } })
+  const f = fake({ files: { [past]: '{"v":4,"sent":1}', [today]: '{"v":4,"sent":2}', [retry]: '{"v":4,"sent":4}' } })
   f.clock.ms = DAY + 2 * 3_600_000
   const reads: string[] = [], read = f.$.fs.read
   f.$.fs.read = new Proxy(read, {
@@ -133,24 +133,24 @@ test('readSaved reuses successful past reads but retries failures and rereads to
 
 test('readSaved rereads the file of the day before in the first hour of a day, then keeps it', async () => {
   const path = '/h/.claude/contextmon/saved-1970-01-01-late.json'
-  const f = fake({ files: { [path]: '{"v":3,"sent":1}' } })
+  const f = fake({ files: { [path]: '{"v":4,"sent":1}' } })
   f.clock.ms = DAY + 60_000
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(1)
   // A write dated before midnight lands after the pane's first read.
-  f.files.set(path, '{"v":3,"sent":5}')
+  f.files.set(path, '{"v":4,"sent":5}')
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
   f.clock.ms = DAY + 2 * 3_600_000
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
-  f.files.set(path, '{"v":3,"sent":9}')
+  f.files.set(path, '{"v":4,"sent":9}')
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
 })
 
 test('parseSaved reads a missing or bad shorten as empty counts', () => {
-  expect(parseSaved('{"v":3,"sent":5}').shorten ?? {}).toEqual({})
-  expect(parseSaved('{"v":3,"shorten":{"log":{"count":-1,"tokens":"x"},"../x":{"count":3}}}').shorten).toEqual({ log: { count: 0, before: 0, after: 0, tokens: 0, recovered: 0 } })
+  expect(parseSaved('{"v":4,"sent":5}').shorten ?? {}).toEqual({})
+  expect(parseSaved('{"v":4,"shorten":{"log":{"count":-1,"tokens":"x"},"../x":{"count":3}}}').shorten).toEqual({ log: { count: 0, before: 0, after: 0, tokens: 0, recovered: 0 } })
 })
 test('by counts survive writes and sum across days, ignoring invalid keys', async () => {
-  const f = fake({ id: 'by', files: { '/h/.claude/contextmon/saved-1970-01-01-by.json': '{"v":3,"by":{"pruneIdle":7,"bad/key":100}}' } })
+  const f = fake({ id: 'by', files: { '/h/.claude/contextmon/saved-1970-01-01-by.json': '{"v":4,"by":{"pruneIdle":7,"bad/key":100}}' } })
   f.clock.ms = DAY
   await addBy(f.$, 'pruneIdle', 2)
   await addBy(f.$, 'bad/key', 9)
@@ -159,7 +159,7 @@ test('by counts survive writes and sum across days, ignoring invalid keys', asyn
   expect((await readSaved(f.$))?.map(s => s.by)).toEqual([{ pruneIdle: 5 }, { pruneIdle: 12 }, { pruneIdle: 12 }])
 })
 test('addShortened shares the day file and sums cuts and recoveries across spans', async () => {
-  const f = fake({ id: 'shorten', files: { '/h/.claude/contextmon/saved-1970-01-01-earlier.json': '{"v":3,"shorten":{"json-min":{"tokens":5000}}}' } })
+  const f = fake({ id: 'shorten', files: { '/h/.claude/contextmon/saved-1970-01-01-earlier.json': '{"v":4,"shorten":{"json-min":{"tokens":5000}}}' } })
   f.clock.ms = DAY
   const cut = { count: 1, before: 9000, after: 1000, tokens: 2000 }
   await Promise.all([addShortened(f.$, 'log', cut), addSaved(f.$, { sent: 10 }), addShortened(f.$, 'log', cut), addShortened(f.$, 'json-min', { count: 1 }), addShortened(f.$, 'log', { recovered: 1 }), addShortened(f.$, '../x', cut)])
