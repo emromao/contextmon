@@ -125,8 +125,7 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     }
     void addSaved($, { shared, cost, gain, loss, rewrite, compact, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (!jumped) return
-    const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
-    await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}` + (causes?.length ? ', miss ' + causes.join('+') : ''), agent)
+    await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}`, agent)
   } catch (error) {
     try { await logError($, String(error)) } catch { /* Debug output must not break the step. */ }
   }

@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
@@ -394,7 +394,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   let ahead: number | undefined
   if (canMark) {
     if (aheadAt !== undefined) {
-      if (marks >= 3) dropMark(messages)
+      if (marks >= 3) body = dropFirstMark(body, messages)
       ahead = setMark(messages, aheadAt, stamp)
     }
     mark = setMark(messages, markAt, stamp)
@@ -451,7 +451,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
       const dryOnly = !state.runs.length && !state.cuts?.length && !state.flag && !config.pruneEnabled
       if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
-      const body = parseBody(text)
+      let body = parseBody(text)
       if (!body) {
         if (dryOnly) return undefined
         await fail($, state, 'shape')
@@ -636,9 +636,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         }
         if (canMark && (stored.notes.size || jump || (flag && open) || (activeMain && config.pruneEnabled))) {
           // The next jump needs a cache entry before the first run that stays. Past the look-back from this jump's mark,
-          // only a mark of this request writes it. A request holds 4 marks, so the engine's last mark gives way.
+          // only a mark of this request writes it. A request holds 4 marks, so the first mark gives way.
           if (aheadAt !== undefined) {
-            if (marks >= 3) dropMark(messages)
+            if (marks >= 3) body = dropFirstMark(body, messages)
             ahead = setMark(messages, aheadAt, stamp)
           }
           mark = setMark(messages, markAt, stamp)
