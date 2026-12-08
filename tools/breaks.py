@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Classify cache breaks from consecutive request records.
-# Version: 1
+# Version: 2
 # Last Changed: 2026-12-08 UTC
 
 import argparse
@@ -86,7 +86,9 @@ def breaks(path, since):
                     if (cached and model == msg.get("model") and lost > 5000
                             and 0 <= ts - then <= (3600 if hour else 300)):
                         cause, k = classify(before, latest, blobs)
-                        yield cause, min(lost, write + inp), dict(file=path.stem[:8], time=row["timestamp"], k=k)
+                        # Lost tokens cost the write weight when rewritten, the input weight when the reply reports no write.
+                        extra = min(lost, write) * 1.96 + min(max(lost - write, 0), inp) * 0.96
+                        yield cause, extra, dict(file=path.stem[:8], time=row["timestamp"], k=k)
                 previous = read + write, read + write + inp, ts, msg.get("model"), latest
                 latest = None
 
@@ -113,7 +115,7 @@ def main():
                 samples[scope][cause].append(sample)
     for classes in totals.values():
         for pair in classes.values():
-            pair[1] = round(pair[1] * 1.96, 2)
+            pair[1] = round(pair[1], 2)
     print(json.dumps(dict(**totals, samples=samples), indent=2))
 
 
