@@ -192,3 +192,8 @@ test('only_earlier_plain_system_riders_leave_and_stored_choices_do_not_change', 
   expect(replaceStored(later, runs).messages).toEqual([...replaced, plain])
   expect(replaceStored(body, [{ first: 'a', last: 'b', note: 'N' }]).messages.slice(1, -1)).toEqual(riders)
 })
+
+test('only the displayed path changes in a short-link note', () => {
+  const note = (shown?: string) => planJump(FIRST, [RUN], { ...O, shown }).runs[0]!.note
+  expect(note('/tmp/s123/abcdef12p/p1.md')).toBe(note().replace(O.file, '/tmp/s123/abcdef12p/p1.md'))
+})

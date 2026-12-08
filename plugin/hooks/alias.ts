@@ -63,10 +63,42 @@ async function ownDir($: EngineInterface, path: string, uid: string, closed: boo
   return f?.type === 'd' && f.owner === uid && (!closed || f.perms.slice(3) === '------')
 }
 
+let pruneLink: { dir: string; alias: string } | undefined
+
+export function shownPrunePath(file: string): string {
+  return pruneLink && file.startsWith(pruneLink.dir + '/') ? pruneLink.alias + file.slice(pruneLink.dir.length) : file
+}
+
+async function linkTarget($: EngineInterface, path: string, target?: string): Promise<string | undefined> {
+  if (target !== undefined) await run($, ['ln', '-snT', '--', target, path])
+  const r = await run($, ['readlink', '--', path])
+  return r?.exitCode === 0 ? r.stdout.replace(/\n$/, '') : undefined
+}
+
+async function pruneLinks($: EngineInterface, root: string, uid: string, sid: string) {
+  const base = (await claudeDir($)) + '/contextmon', records = base + '/links'
+  if (!(await ownDir($, records, uid, true))) return
+  const name = sid.slice(0, 8) + 'p', alias = root + '/' + name, dir = base + '/prune/' + sid
+  // shortcut: a stale record reserves its name forever; a later prefix collision costs only the short path.
+  if (await linkTarget($, records + '/' + name, sid) === sid && await linkTarget($, alias, dir) === dir && current === sid) pruneLink = { dir, alias }
+  const state = await $.fs.read(dir + '/state.json').catch(() => '')
+  const seen = new Set([name])
+  for (const part of state.split(root + '/').slice(1)) {
+    const parent = /^([0-9a-f]{8}p)\//.exec(part)?.[1]
+    if (!parent || seen.has(parent)) continue
+    seen.add(parent)
+    const owner = await linkTarget($, records + '/' + parent)
+    if (!owner || !SESSION_ID.test(owner) || owner.slice(0, 8) + 'p' !== parent) continue
+    const target = base + '/prune/' + owner
+    if ((await folder($, target))?.type === 'd') await linkTarget($, root + '/' + parent, target)
+  }
+}
+
 /** The context line for this start, or undefined when there is no alias. */
 export async function aliasLine($: EngineInterface, e: { session_id: string; permission_mode?: string }, forSubagent: boolean): Promise<string | undefined> {
   if (!forSubagent) {
     current = e.session_id
+    pruneLink = undefined
     aliases.delete(current)
   }
   if (!(await readConfig($)).scratchpadAlias) return undefined
@@ -111,6 +143,7 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
     if (r?.exitCode === 0 && r.stdout.replace(/\n$/, '') === target) {
       if (!aliases.has(sid) && aliases.size >= 200) aliases.delete(aliases.keys().next().value!)
       aliases.set(sid, { path: alias, savedChars: target.length - alias.length })
+      if (!forSubagent) await pruneLinks($, root, uid, sid).catch((err: unknown) => logError($, `contextmon: prune links: ${err}`))
       const line = aliasText(alias, forSubagent)
       void addSaved($, { aliasLine: estimateChars(line.length) * (forSubagent ? PRICE.write5m : PRICE.write1h) }, forSubagent)
       return line

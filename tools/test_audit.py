@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Check the local run audit against temporary transcripts.
-# Version: 2
-# Last Changed: 2026-12-04 UTC
+# Version: 3
+# Last Changed: 2026-12-08 UTC
 
 import getpass
 import json
@@ -155,6 +155,14 @@ class AuditTest(unittest.TestCase):
         self.read("contextmon/prune/session/key")
         self.load()
         self.assertEqual(audit.c3(self.runs, self.ev)[0]["read_backs"], 1)
+
+    def test_prune_alias_paths(self):
+        self.path = self.path.with_name('abcdef12-session.jsonl')
+        self.read('/tmp/s123/abcdef12p/p1.md')
+        self.read('/tmp/s123/abcdef13p/p1.md')
+        counts = self.load()['readbacks']['counts']
+        self.assertEqual((counts['own_calls'], counts['foreign_calls']), (1, 1))
+        self.assertEqual(audit.c3(self.runs, self.ev)[0]['read_backs'], 1)
 
     def test_peers(self):
         self.event("prune")

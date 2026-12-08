@@ -4,7 +4,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { estimateChars } from '../hooks/body'
 import { addSaved, PRICE, readSaved } from '../hooks/saved'
-import { aliasLine, registerAlias } from '../hooks/alias'
+import { aliasLine, shownPrunePath, registerAlias } from '../hooks/alias'
 import { fake } from './fake'
 
 type Node = { type: 'd' | 'l'; perms: string; uid: string; linkTo?: string }
@@ -371,4 +371,36 @@ test('wiring: a failed aliasLine leaves the event result unchanged', async ($, o
   const r = await $.classic.SessionStart({ source: 'startup', session_id: SID, permission_mode: 'bypassPermissions' } as never)
   expect(r.additionalContext).toEqual(['kept'])
   expect(w.size).toBe(2)
+})
+
+const BASE = CONFIG.slice(0, CONFIG.lastIndexOf('/'))
+const DIR = BASE + '/prune/' + SID
+const NAME = SID.slice(0, 8) + 'p'
+const SHORT = '/tmp/s1000/' + NAME
+const RECORD = BASE + '/links/' + NAME
+
+test('only a verified main start shortens prune notes', async () => {
+  for (const mode of ['ok', 'off', 'default', 'sub', 'owner', 'taken']) {
+    const w = world({ [BASE]: dir(), [BASE + '/links']: dir(), '/tmp/s1000': dir() })
+    if (mode === 'owner') w.set(RECORD, link(SID.replace('1111', '2222')))
+    if (mode === 'taken') w.set(SHORT, link('/other'))
+    const t = setup({ id: SID, w, config: { scratchpadAlias: mode !== 'off' } })
+    await aliasLine(t.$, start({ permission_mode: mode === 'default' ? 'default' : 'bypassPermissions' }), mode === 'sub')
+    expect(w.get(SHORT)).toEqual(mode === 'ok' ? link(DIR) : mode === 'taken' ? link('/other') : undefined)
+    expect(shownPrunePath(DIR + '/p1.md')).toBe((mode === 'ok' ? SHORT : DIR) + '/p1.md')
+    if (mode === 'ok') expect(w.get(RECORD)).toEqual(link(SID))
+  }
+})
+
+test('fork restores only the recorded owner folder from state', async () => {
+  const parent = SAME_START, name = parent.slice(0, 8) + 'p', path = '/tmp/s1000/' + name
+  const target = BASE + '/prune/' + parent
+  const w = world({ [BASE]: dir(), [BASE + '/links']: dir(), [BASE + '/links/' + name]: link(parent), [target.replace('1111', '2222')]: dir() })
+  const t = setup({ id: SID, w })
+  t.files.set(DIR + '/state.json', JSON.stringify({ note: 'read ' + path + '/p1.md' }))
+  await aliasLine(t.$, start(), false)
+  expect(w.get(path)).toBeUndefined()
+  w.set(target, dir())
+  await aliasLine(t.$, start(), false)
+  expect(w.get(path)).toEqual(link(target))
 })
