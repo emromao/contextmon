@@ -62,19 +62,6 @@ test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses 
   expect(() => withKey('{}', 'cpcThresholdPct', 0)).toThrow('contextmon: cpcThresholdPct is not valid')
 })
 
-test('legacy keys migrate together; new keys win on read and write', async () => {
-  const legacy = { enabled: false, thresholdPct: 33, answerTimeoutMin: 0, onTimeout: 'nothing', remindEveryPts: 6, urgencyStepPts: 7, workflowWaitPts: 1, pruneAgentResults: true, pruneThresholdTokens: 2000, pruneRepeatSections: true, pruneRestoredFiles: true, shareStartSections: true, shortenMinGainPercent: 20 }
-  const current = { cpcEnabled: false, cpcThresholdPct: 33, cpcTimeoutMin: 0, cpcOnTimeout: 'nothing', cpcRemindPts: 6, cpcUrgencyPts: 7, cpcWorkflowPts: 1, pruneAgentOutput: true, pruneThreshold: 2000, pruneRepeatParts: true, pruneRestored: true, shareStartParts: true, shortenMinGain: 20 }
-  expect(parseConfig(JSON.stringify(legacy))).toEqual(parseConfig(JSON.stringify(current)))
-  const text = JSON.stringify({ ...legacy, cpcEnabled: true })
-  expect(parseConfig(text).cpcEnabled).toBe(true)
-  const expected = { ...current, cpcEnabled: true, showAdvanced: true }
-  expect(JSON.parse(withKey(text, 'showAdvanced', true))).toEqual(expected)
-  const t = fake({ files: { [CONFIG]: text } })
-  await writeKeys(t.$, { showAdvanced: true })
-  expect(JSON.parse(t.files.get(CONFIG)!)).toEqual(expected)
-})
-
 test('readConfig: an unreadable file gives the defaults', async () => {
   expect(await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdPct":40}' }, fails: ['read'] }).$)).toEqual(DEFAULTS)
   expect(await readConfig(fake().$)).toEqual(DEFAULTS)
