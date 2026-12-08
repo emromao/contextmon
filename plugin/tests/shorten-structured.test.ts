@@ -9,6 +9,7 @@ const SAVED = '/h/.claude/projects/-w/s/tool-results/shortened-1.txt'
 const OPTS = F.opts()
 const TIGHT = { chars: 300, lines: 10 }
 const BARS = { chars: 6000, lines: 120 }
+const MIN_NOTE = `[shortened: the JSON minified, its whitespace outside strings removed; the original is in ${SAVED}]`
 const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 const cut = (shape: Shape, text: string, limits = TIGHT, opts: ShortenOptions = OPTS) => structuredCut(shape, text, SAVED, limits, opts)
 
@@ -87,8 +88,8 @@ describe('structuredCut: the property every structured fixture keeps', () => {
           expect(r.text.includes('[… line cut]'), where).toBe(false)
           expect(cut(shape, text, limits, opts), where).toEqual(r)
           if (r.cut === 'json-min') {
-            expect(r.text, where).toBe(body.prefix + stripped(body.body) + body.suffix)
-            expect(JSON.parse(jsonBody(r.text)!.body), where).toEqual(JSON.parse(body.body))
+            expect(r.text, where).toBe(`${MIN_NOTE}\n${body.prefix}${stripped(body.body)}${body.suffix}`)
+            expect(JSON.parse(jsonBody(r.text.slice(MIN_NOTE.length + 1))!.body), where).toEqual(JSON.parse(body.body))
             continue
           }
           expect(r.cut, where).toBe('json-table')
@@ -112,22 +113,23 @@ describe('structuredCut: JSON', () => {
   test('GRAFANA_DASHBOARD within the bars after minify: json-min, the original minus its whitespace', () => {
     const r = cut('json', F.GRAFANA_DASHBOARD, BARS)!
     expect(F.GRAFANA_DASHBOARD.split('\n').length).toBeGreaterThan(BARS.lines)
-    expect(r).toEqual({ text: stripped(F.GRAFANA_DASHBOARD), cut: 'json-min' })
+    expect(r).toEqual({ text: `${MIN_NOTE}\n${stripped(F.GRAFANA_DASHBOARD)}`, cut: 'json-min' })
     // Without the minify the JSON has no cut that fits: it passes whole.
     expect(cut('json', F.GRAFANA_DASHBOARD, BARS, { ...OPTS, jsonMinify: false })).toBeUndefined()
   })
 
   test('minify never re-serializes: big integers, 1.50, duplicate keys and string spaces stay as they are', () => {
-    const text = '{\n  "id": 9223372036854775807,\n  "price": 1.50,\n  "name": "a  b \\" c\\n",\n  "dup": 1,\n  "dup": 2,\n  "list": [ 1e5 , -0.0 ]\n}'
+    // Wide indentation, so the minified form under its note is still minGain smaller.
+    const text = '{\n  "id": 9223372036854775807,\n  "price": 1.50,\n  "name": "a  b \\" c\\n",\n  "dup": 1,\n  "dup": 2,\n  "list": [ 1e5 , -0.0 ]\n}'.replace(/\n  /g, '\n' + ' '.repeat(80))
     const r = cut('json', text, { chars: 6000, lines: 3 })!
     expect(r.cut).toBe('json-min')
-    expect(r.text).toBe(stripped(text))
-    expect(r.text).toBe('{"id":9223372036854775807,"price":1.50,"name":"a  b \\" c\\n","dup":1,"dup":2,"list":[1e5,-0.0]}')
+    expect(r.text).toBe(`${MIN_NOTE}\n${stripped(text)}`)
+    expect(r.text.split('\n')[1]).toBe('{"id":9223372036854775807,"price":1.50,"name":"a  b \\" c\\n","dup":1,"dup":2,"list":[1e5,-0.0]}')
   })
 
   test('a curl status line before or after the body is kept verbatim around the minified body', () => {
-    expect(cut('json', `HTTP/2 200\n${F.GRAFANA_DASHBOARD}`, BARS)!.text).toBe(`HTTP/2 200\n${stripped(F.GRAFANA_DASHBOARD)}`)
-    expect(cut('json', `${F.GRAFANA_DASHBOARD}\n200`, BARS)!.text).toBe(`${stripped(F.GRAFANA_DASHBOARD)}\n200`)
+    expect(cut('json', `HTTP/2 200\n${F.GRAFANA_DASHBOARD}`, BARS)!.text).toBe(`${MIN_NOTE}\nHTTP/2 200\n${stripped(F.GRAFANA_DASHBOARD)}`)
+    expect(cut('json', `${F.GRAFANA_DASHBOARD}\n200`, BARS)!.text).toBe(`${MIN_NOTE}\n${stripped(F.GRAFANA_DASHBOARD)}\n200`)
   })
 
   test('jsonTable on SNOW_RESULT: a lossless [60]{…}: table, used only when 15% smaller than the minified JSON', () => {
