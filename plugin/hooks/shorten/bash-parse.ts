@@ -2,7 +2,7 @@
 // can match `rm -r` however it is spelled: in a chain, behind sudo, su or env,
 // inside $( ) or find -exec, run through ssh, docker, podman or kubectl exec, or in a
 // script fed to bash -c, eval, a heredoc or a pipe from a literal echo or printf. The parser is
-// unbash, vendored under ../vendor/unbash (see ../../../THIRD-PARTY.md). A parse error
+// unbash, vendored under ../vendor/unbash (see ../../THIRD-PARTY.md). A parse error
 // at any level gives undefined: the caller then lets the command run.
 import { forEachChild, parse } from '../vendor/unbash/parser.js'
 import type { Command, CommandArgument, CommandNode, SyntaxNode, Word, WordPart } from '../vendor/unbash/parser.js'

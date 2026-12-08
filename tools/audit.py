@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Audit local contextmon runs for pruning, recovery, cost and failures.
-# Version: 2
-# Last Changed: 2026-12-04 UTC
+# Version: 3
+# Last Changed: 2026-12-08 UTC
 
 import argparse
 import getpass
@@ -32,7 +32,7 @@ NONCE_TAG = re.compile(r'<event nonce="([^"]+)"[^>]*>')
 ANY_TAG = re.compile(r"<event\b[^>]*>")
 EVAL_ID = re.compile(r'\beval="(\d+)"')
 DISPATCHED = re.compile(r"^\(dispatched #(\d+)\)")
-PRUNE_REF = re.compile(r"contextmon/prune/([\w-]+)")
+PRUNE_REF = re.compile(r"contextmon/prune/([\w-]+)|/s\d+/([0-9a-f]{8})p/")
 LINE_PREFIX = re.compile(r"^\s*(?:\S*\.md[:-])?\d+[\t→:-]")
 CLASSES = ("after_compaction", "after_prune", "unmatched", "in_context")
 COUNTS = (
@@ -280,13 +280,14 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
                     continue
                 raw = json.dumps(args, ensure_ascii=False)
                 path_read = read_path(b.get("name"), args)
-                prune = f"/contextmon/prune/{session}" in raw
+                refs = PRUNE_REF.findall(raw)
+                matches = [full == session if full else session.startswith(prefix) for full, prefix in refs]
+                prune = any(matches)
                 shorten = f"/contextmon/shorten/{session}/" in raw
                 ident = b.get("id", "")
                 visible = not (synthetic and rec.get("isVirtual"))
-                sessions = set(PRUNE_REF.findall(raw))
-                if visible and sessions:
-                    own = sessions == {session}
+                if visible and matches:
+                    own = all(matches)
                     by_id[ident] = {"ts": ts, "name": b.get("name"), "input": norm(raw), "own": own, "out": None}
                     readbacks.append(by_id[ident])
                 if (

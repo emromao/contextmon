@@ -234,7 +234,7 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
     const root = await pruneRoot($)
     if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return
     const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${KEPT_DAYS}`], RUN)
-    const ids = found.stdout.split('\n').map(line => line.trim().split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
+    const ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
     if (!ids.length) return
     const tags = await tagsDir($)
     const names = await $.fs.exists(tags) ? (await $.fs.list(tags)).map(({ name }) => name) : []

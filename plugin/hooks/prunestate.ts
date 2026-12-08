@@ -86,13 +86,21 @@ export async function loadState($: EngineInterface): Promise<PruneState> {
     const id = await sessionId($)
     const cached = memory.get(id)
     if (cached) return cached
-    let read = await readState($, (await pruneRoot($)) + '/' + id + '/state.json')
-      .catch(() => null)
+    const dir = (await pruneRoot($)) + '/' + id
+    let read = await readState($, dir + '/state.json').catch(() => null)
     const unreadable = read === null
     if (!read) {
       try {
         const copy = (await $.state.get(KEPT)).value
-        if (copy && typeof copy === 'object' && copy.id === id) read = parseState(copy.state)
+        if (copy && typeof copy === 'object' && copy.id === id) {
+          read = parseState(copy.state)
+          // The folder left with its files (the 30-day sweep): what names them goes, so the full text is sent.
+          if ((read.runs.length || read.cuts?.length) && !await $.fs.exists(dir)) {
+            const cuts = read.cuts?.filter(c => c.run === undefined && (c.kind === 'file' || c.kind === 'repeat'))
+            read = { ...read, runs: [], cuts: cuts?.length ? cuts : undefined }
+            await $.state.set(KEPT, { id, state: read }, { lasts: 'transcript' })
+          }
+        }
       } catch { /* No usable copy. */ }
     }
     const state = memory.get(id) ?? read ?? (unreadable ? { runs: [], fails: 0, off: 'state' } : { runs: [], fails: 0 })

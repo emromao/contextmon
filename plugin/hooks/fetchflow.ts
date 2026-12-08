@@ -3,6 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { blocksOf, bodyKind, countMarks, dropMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
+import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sweepOld } from './saved'
@@ -175,10 +176,10 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
         }
       }
     }
-    const plan = planJump(messages, runs, { ...next, images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
+    const plan = planJump(messages, runs, { ...next, shown: shownPrunePath(next.file), images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
-    const archive = { file, fileText: plan.fileText, image }
+    const archive = { file: shownPrunePath(file), fileText: plan.fileText, image }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentOutput || config.pruneRepeats)
       ? await planCuts(done.messages, config, state.cuts ?? [], { start: cutStart, end: done.messages.indexOf(cutEnd) }, archive) : undefined
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
@@ -358,7 +359,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     try {
       const next = await claimNext($, await ensureDir($))
       file = next.file
-      const plan = planJump(messages, picked.runs, { ...next, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      const plan = planJump(messages, picked.runs, { ...next, shown: shownPrunePath(next.file), sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -575,7 +576,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             // An expired cache writes all again with or without the jump. With no measured request the new part of this one is unknown, so the jump runs.
             const grown = config.pruneBreakEven && canMark && !idleGap ? growth(id, agent, text) : undefined
             if (grown !== undefined) {
-              const dryPlan = planJump(messages, runs, { file: (await pruneDir($)) + '/p0.md', name: 'p0', sessionId: id, iso: '' })
+              const dryPlan = planJump(messages, runs, { file: shownPrunePath((await pruneDir($)) + '/p0.md'), name: 'p0', sessionId: id, iso: '' })
               // Measured on the body the jump sends, from its first changed message: the notes and the text a run keeps are written again.
               const after = replace(messages, runs.map((span, i) => ({ span, run: dryPlan.runs[i]! }))).messages
               let same = 0

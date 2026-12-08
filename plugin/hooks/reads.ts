@@ -32,7 +32,7 @@ export function copyTokens(original: readonly BodyMessage[], earlier: readonly S
   })
 }
 
-const isPruneRead = (input: unknown): boolean => JSON.stringify(input)?.includes('/contextmon/prune/') === true
+const isPruneRead = (input: unknown): boolean => /\/contextmon\/prune\/|\/s\d+\/[0-9a-f]{8}p\//.test(JSON.stringify(input))
 
 /** A request that exists only to read removed text back: every tool call of its newest assistant message, at least 1, is a prune read. */
 export function isReadBack(messages: readonly BodyMessage[]): boolean {

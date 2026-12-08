@@ -1,3 +1,4 @@
+import { shownPrunePath } from './alias'
 import type { EngineInterface } from 'claude-code'
 import type { StoredCut } from '../types'
 import { blocksOf, estimateChars, type Block, type BodyMessage, type Span } from './body'
@@ -156,7 +157,7 @@ export function imageWriter($: EngineInterface, file: string) {
     try {
       // A crash in this write leaves a partial file that no note names: the state is saved after it.
       await $.fs.write(path, { base64: image.data })
-      return path
+      return shownPrunePath(path)
     } catch { /* A failed archive leaves the block whole. */ }
   }
 }

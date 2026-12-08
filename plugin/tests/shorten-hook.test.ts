@@ -39,7 +39,7 @@ test('a JSON cut saves the full text and a Read counts recovery once', async ($,
   on('tool.call', { tool: 'Read' }, () => ({ result: {} }) as never)
   await bash($, 'npm test')
   const [cut] = await append($, 'Bash', [block()])
-  expect(cut!.content).toBe(JSON.stringify(JSON.parse(GRAFANA_DASHBOARD)))
+  expect(cut!.content).toBe(`[shortened: the JSON minified, its whitespace outside strings removed; the original is in ${saved}]\n${JSON.stringify(JSON.parse(GRAFANA_DASHBOARD))}`)
   expect(b.files.get(saved)).toBe(GRAFANA_DASHBOARD)
   expect(b.runs).toContainEqual(['mkdir', '-p', '-m', '700', '--', saved.slice(0, -7)])
   for (let i = 0; i < 2; i++) await $.tool.call({ tool: 'Read', file_path: saved } as never)

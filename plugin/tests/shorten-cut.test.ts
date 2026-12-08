@@ -1,4 +1,4 @@
-// Modified from MIT-licensed code (commit e4763cf), Copyright (c) 2026 Vedant Andhale; see ../../THIRD-PARTY.md.
+// Modified from MIT-licensed code (commit e4763cf), Copyright (c) 2026 Vedant Andhale; see ../THIRD-PARTY.md.
 import { expect, test } from 'claude-code/testing'
 import { parseConfig } from '../hooks/config'
 import { isFileView, passesGain, shortenTool, textOf, within } from '../hooks/shorten/cut'
