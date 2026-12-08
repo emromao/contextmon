@@ -26,7 +26,7 @@ test('startSizes measures the original prefix, added block and moved sections', 
   for (const sections of [true, false]) {
     const moved = moveStartMark(original, sections)!, b = JSON.parse(moved)
     const base = size(tools) + size(SYSTEM)
-    expect(startSizes(original, moved)).toEqual({ base, block: size(tools) + size(b.system) + size(b.messages[0].content[0]) - base, sections: sections ? size(b.system.at(-1)) : 0 })
+    expect(startSizes(original, moved)).toEqual({ base, block: size(tools) + size(b.system) + size(b.messages[0].content[0]) - base, sections: sections ? size(b.system.at(-1)) : 0, fresh: true })
   }
 })
 

@@ -34,7 +34,7 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 
 let last: number | undefined
 /** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a compaction the session with no prune made at this request, else 0; readback: the request only reads removed text back. */
-export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean; start?: { base: number; block: number; sections: number } }
+export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean; start?: { base: number; block: number; sections: number; fresh: boolean } }
 type Step = { messageCount: number; jumped: boolean; grown?: number; sent?: Sent }
 const steps = new Set<Step>()
 
@@ -115,8 +115,8 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     // A compaction reads the context it summarises; with a live cache it then writes the context it goes on with.
     const ceiling = sent?.ceiling ?? 0, compact = ceiling ? ceiling * PRICE.read + (expired ? 0 : COMPACT_RESTART * (w - PRICE.read)) : 0
     let shared = 0
-    // Only a first request or one after expiry would write the start again without the switch.
-    if (sent?.start && (prev === undefined || expired)) {
+    // Only a first request or one after expiry would write the start again without the switch; a plugin reload forgets the stream, so a body with an answer in it is no first request.
+    if (sent?.start && (prev === undefined ? sent.start.fresh : expired)) {
       const { base, block, sections } = sent.start
       const blockRead = Math.min(block * k, Math.max(0, read - base * k)), parts = Math.min(blockRead, sections * k)
       shared = blockRead * (w - PRICE.read)
