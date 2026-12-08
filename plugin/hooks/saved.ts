@@ -61,7 +61,7 @@ export function parseSaved(text: string): SavedFile {
   let raw: unknown
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
-  if (o.v !== 3) return zero()
+  if (o.v !== 4) return zero()
   const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
@@ -73,7 +73,7 @@ export function parseSaved(text: string): SavedFile {
   if (o.by && typeof o.by === 'object') {
     for (const [key, tokens] of Object.entries(o.by)) if (KEY.test(key)) by[key] = n(tokens)
   }
-  return { v: 3, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
+  return { v: 4, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
 const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, compact: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0 })
@@ -131,7 +131,7 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
         if (held.size >= 50) held.clear()
         held.set(path, totals)
       }
-      totals.v = 3
+      totals.v = 4
       update(totals)
       const temp = path + '.' + crypto.randomUUID() + '.tmp'
       try {
@@ -172,7 +172,7 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
           past.set(path, one)
         }
       }
-      if (one.v !== 3) continue
+      if (one.v !== 4) continue
       for (const [key, tokens] of Object.entries(one.by ?? {})) {
         spans.forEach((s, i) => { if (day >= firsts[i]!) countBy(s.by, key, tokens) })
       }
