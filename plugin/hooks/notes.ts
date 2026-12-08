@@ -143,7 +143,9 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
   const riders = removed.filter(isRider)
   const userText = riders.filter(m => m.role === 'user').flatMap(m => blocksOf(m).map(b => ({ type: 'text', text: b.text })))
   // shortcut: drop holds positions, so a rider that leaves an old run shifts them; store a content hash when that happens.
-  const system = riders.filter(m => m.role === 'system').filter((_, i) => !drop.includes(i))
+  // A dropped rider stays out only while its later copy is still in the body: a rewind can remove that copy.
+  const copyAfter = (m: BodyMessage) => messages.slice(messages.indexOf(m) + 1).some(x => x.role === 'system' && JSON.stringify(x) === JSON.stringify(m))
+  const system = riders.filter(m => m.role === 'system').filter((m, i) => !drop.includes(i) || !copyAfter(m))
   const words: Block[] = []
   for (const m of removed) {
     for (const b of blocksOf(m)) {

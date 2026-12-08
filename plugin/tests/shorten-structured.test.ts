@@ -174,3 +174,13 @@ test('structuredCut: YAML, TOML, INI, .env, XML, PEM, base64 and CSV pass whole 
   for (const [shape, text] of cases)
     for (const limits of [{ chars: 1000, lines: 2 }, TIGHT, BARS]) expect([shape, cut(shape, text, limits)]).toEqual([shape, undefined])
 })
+
+test('the table: a key with a line break is no 2 columns, and inner padding in a cell costs no quadratic scan', () => {
+  const opts = { ...OPTS, jsonTable: true, jsonMinify: true }
+  const rows = [...range(40).map(i => ({ a: i, b: i })), { 'a\nb': 3 }]
+  expect(cut('json', JSON.stringify(rows, null, 4), BARS, opts)?.text ?? '').not.toContain('undefined')
+  const padded = JSON.stringify([{ a: 'x' + ' '.repeat(60000) + 'y', b: 1 }, { a: 'z', b: 2 }], null, 4)
+  const startMs = Date.now()
+  cut('json', padded, TIGHT, opts)
+  expect(Date.now() - startMs).toBeLessThan(500)
+})

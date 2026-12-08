@@ -164,11 +164,26 @@ export async function writeKey($: EngineInterface, key: keyof Config, value: unk
   return writeKeys($, { [key]: value })
 }
 
-export async function writeKeys($: EngineInterface, values: Partial<Config>): Promise<void> {
+let saving: Promise<void> = Promise.resolve()
+
+/** One save at a time: 2 saves from the same old text would lose the first key. */
+export function writeKeys($: EngineInterface, values: Partial<Config>): Promise<void> {
+  return (saving = saving.catch(() => undefined).then(() => writeNow($, values)))
+}
+
+/** Whether the file exists and holds no JSON object: every setting then reads as its default. */
+export async function configBroken($: EngineInterface): Promise<boolean> {
+  const path = configPath(await claudeDir($))
+  return (await $.fs.exists(path)) && objectOf(await $.fs.read(path)) === undefined
+}
+
+async function writeNow($: EngineInterface, values: Partial<Config>): Promise<void> {
   const valid = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, requiredValue(key as keyof Config, value)]))
   const path = configPath(await claudeDir($))
   // A file that exists but cannot be read rejects here: starting from {} would drop its other keys.
   const text = (await $.fs.exists(path)) ? await $.fs.read(path) : undefined
+  // The same for a file that is no JSON object: a hand edit with a syntax error keeps its keys.
+  if (text !== undefined && objectOf(text) === undefined) throw new Error('contextmon: config.json is no JSON object; fix or remove the file')
   const next = JSON.stringify({ ...objectOf(text), ...valid }, null, 2) + '\n'
   const temp = `${path.slice(0, path.lastIndexOf('/'))}/.config.json.${crypto.randomUUID()}.tmp`
   try {
