@@ -54,9 +54,31 @@ export function candidates(messages: readonly BodyMessage[]) {
   }))
 }
 
+export const SEGMENT = 'repeat:row:'
+
+// A jump drops system rows and the body after it renumbers the later copies, so copies are counted on the engine body.
+function segmentCopies(origin: readonly BodyMessage[]) {
+  const counts = new Map<string, number>(), copies = new Map<BodyMessage, StoredCut[]>()
+  for (const m of origin) {
+    if (m.role !== 'system') continue
+    const cuts: StoredCut[] = []
+    for (const block of blocksOf(m)) {
+      if (block?.type !== 'text' || typeof block.text !== 'string') continue
+      for (const s of block.text.split('\n\n')) {
+        if (s.length < 40) continue
+        const key = SEGMENT + s.length + ':' + hashText(s), nth = counts.get(key) ?? 0
+        counts.set(key, nth + 1)
+        cuts.push({ kind: 'repeat', key, nth })
+      }
+    }
+    copies.set(m, cuts)
+  }
+  return copies
+}
+
 // System hook output is joined into paragraphs; only copies in a different, later message count.
-function systemRepeats(messages: BodyMessage[], select: (i: number, cut: StoredCut) => boolean) {
-  const latest = new Map<string, number>(), counts = new Map<string, number>()
+function systemRepeats(messages: BodyMessage[], origin: readonly BodyMessage[], select: (i: number, cut: StoredCut) => boolean) {
+  const latest = new Map<string, number>(), copies = segmentCopies(origin)
   const parts = messages.map((m, i) => m.role !== 'system' ? [] : blocksOf(m).map(block => {
     if (block?.type !== 'text' || typeof block.text !== 'string') return
     const segments = block.text.split('\n\n')
@@ -64,7 +86,10 @@ function systemRepeats(messages: BodyMessage[], select: (i: number, cut: StoredC
     return segments
   }))
   return messages.flatMap((m, i) => {
-    if (!parts[i]!.length) return []
+    // A row the engine did not send (a note) has no copy number and stays.
+    const numbered = copies.get(m)
+    if (!parts[i]!.length || !numbered) return []
+    let n = 0
     const removed: { cut: StoredCut; chars: number }[] = []
     let wouldDropMark = false
     const blocks = blocksOf(m).flatMap((block, j) => {
@@ -72,9 +97,7 @@ function systemRepeats(messages: BodyMessage[], select: (i: number, cut: StoredC
       if (!segments) return [block]
       const kept = segments.filter(s => {
         if (s.length < 40) return true
-        const key = 'repeat:segment:' + s.length + ':' + hashText(s), nth = counts.get(key) ?? 0
-        counts.set(key, nth + 1)
-        const cut = { kind: 'repeat' as const, key, nth }
+        const cut = numbered[n++]!
         if (latest.get(s)! <= i || !select(i, cut)) return true
         removed.push({ cut, chars: s.length }); return false
       })
@@ -98,7 +121,7 @@ export function agentCutChars(messages: readonly BodyMessage[], cuts: StoredCut[
   return chars
 }
 
-export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessage[] {
+export function applyCuts(messages: BodyMessage[], cuts: StoredCut[], origin: readonly BodyMessage[]): BodyMessage[] {
   if (!cuts.length) return messages
   let out = messages
   // Work backwards so deleting a block keeps earlier block indexes valid.
@@ -118,8 +141,8 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[]): BodyMessa
     if (out === messages) out = messages.slice()
     out[c.i] = { ...m, content: typeof m.content === 'string' ? String(blocks[0]!.text) : blocks }
   }
-  if (cuts.some(c => c.key.startsWith('repeat:segment:'))) {
-    const changes = systemRepeats(messages, (_, c) => cuts.some(x => x.key === c.key && x.nth === c.nth))
+  if (cuts.some(c => c.key.startsWith(SEGMENT))) {
+    const changes = systemRepeats(messages, origin, (_, c) => cuts.some(x => x.key === c.key && x.nth === c.nth))
     if (changes.length && out === messages) out = messages.slice()
     for (const { i, message } of changes.reverse()) out.splice(i, 1, ...(message ? [message] : []))
   }
@@ -162,14 +185,14 @@ export function imageWriter($: EngineInterface, file: string) {
   }
 }
 
-export async function planCuts(messages: BodyMessage[], config: Config, prior: StoredCut[], range: Span, jump?: { file: string; fileText: string; image: ReturnType<typeof imageWriter> }) {
+export async function planCuts(messages: BodyMessage[], config: Config, prior: StoredCut[], range: Span, jump?: { file: string; fileText: string; image: ReturnType<typeof imageWriter>; origin: readonly BodyMessage[] }) {
   const cuts: StoredCut[] = [], stats = new Map<StoredCut['kind'], { count: number; chars: number }>()
   let section = 0, line = jump?.fileText.split('\n').length ?? 0
   const all = candidates(messages)
   const remaining = messages.map(m => blocksOf(m).length)
   let firstChange = Infinity
   if (jump && config.pruneRepeats) {
-    const changes = systemRepeats(messages, (i, c) => i >= range.start && i < range.end && !prior.some(x => x.key === c.key && x.nth === c.nth))
+    const changes = systemRepeats(messages, jump.origin, (i, c) => i >= range.start && i < range.end && !prior.some(x => x.key === c.key && x.nth === c.nth))
     const stat = { count: 0, chars: 0 }
     for (const { i, removed } of changes) {
       firstChange = Math.min(firstChange, i)

@@ -31,6 +31,11 @@ test('a_reload_keeps_only_whole_call_token_counts', async () => {
   const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [], fails: 0, calls: { ab12cd34: 7, bad: 'x', fraction: 1.5, negative: -1 } }) } })
   expect(await loadState(f.$)).toEqual({ runs: [], fails: 0, calls: { ab12cd34: 7 } })
 })
+test('a_reload_drops_the_old_segment_repeat_cuts', async () => {
+  dropMemory()
+  const cuts = [{ kind: 'repeat', key: 'repeat:segment:50:abcd', nth: 2 }, { kind: 'repeat', key: 'repeat:row:50:abcd', nth: 2 }]
+  expect((await loadState(fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [], fails: 0, cuts }) } }).$)).cuts).toEqual([cuts[1]])
+})
 test('the_inside_flag_is_read', async () => {
   dropMemory()
   expect((await loadState(fake({ files: { [DIR + '/state.json']: '{"runs":[],"fails":0,"flag":{"inside":true}}' } }).$)).flag).toEqual({ inside: true })

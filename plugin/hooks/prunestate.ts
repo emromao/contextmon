@@ -57,7 +57,9 @@ function parseState(raw: unknown): PruneState {
   const state: PruneState = { runs: data.runs.filter(isRun), fails: whole(data.fails) ? data.fails : 0 }
   if (Array.isArray(data.cuts)) state.cuts = data.cuts.filter((cut): cut is StoredCut => cut && typeof cut.key === 'string' && whole(cut.nth)
     && ['image', 'agent', 'skill', 'repeat', 'file'].includes(cut.kind) && cut.key.startsWith(cut.kind + ':')
-    && (cut.kind === 'repeat' ? cut.note === undefined : typeof cut.note === 'string'))
+    && (cut.kind === 'repeat' ? cut.note === undefined : typeof cut.note === 'string')
+    // A segment cut of 0.4.61 and before counted copies after the jump: its number names another copy now.
+    && !cut.key.startsWith('repeat:segment:'))
   const flag = data.flag as { keep?: unknown; inside?: unknown } | null | undefined
   if (whole(flag?.keep) && flag.keep <= 10) state.flag = { keep: flag.keep }
   else if (flag?.inside === true) state.flag = { inside: true }
