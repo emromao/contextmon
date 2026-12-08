@@ -80,9 +80,11 @@ async function pruneLinks($: EngineInterface, root: string, uid: string, sid: st
   if (!(await ownDir($, records, uid, true))) return
   const name = sid.slice(0, 8) + 'p', alias = root + '/' + name, dir = base + '/prune/' + sid
   // shortcut: a stale record reserves its name forever; a later prefix collision costs only the short path.
+  // shortcut: records live per config dir but links per uid, so after a reboot a session of another config dir with the same 8 hex can take the link; add the config dir to the name if 2 config dirs share a uid.
   if (await linkTarget($, records + '/' + name, sid) === sid && await linkTarget($, alias, dir) === dir && current === sid) pruneLink = { dir, alias }
   const state = await $.fs.read(dir + '/state.json').catch(() => '')
-  const seen = new Set([name])
+  // The own name stays in the loop: a fork whose prefix matches its parent's remakes the parent's link; ln on an existing link is a no-op.
+  const seen = new Set<string>()
   for (const part of state.split(root + '/').slice(1)) {
     const parent = /^([0-9a-f]{8}p)\//.exec(part)?.[1]
     if (!parent || seen.has(parent)) continue
