@@ -109,7 +109,7 @@ test('registerCache: a main step sets lastRequestMs, a subagent step does not', 
   expect(inFlight[1]).toBe(0)
 })
 
-test('registerCache: the step of a jump logs what its request read from the cache, wrote and missed', async ($, on) => {
+test('registerCache: the step of a jump logs what its request read from the cache and wrote', async ($, on) => {
   const lines: string[] = []
   const usage = { input_tokens: 8, output_tokens: 67, cache_read_input_tokens: 21000, cache_creation_input_tokens: 41000, model: 'm' }
   let jumps = true
@@ -131,7 +131,7 @@ test('registerCache: the step of a jump logs what its request read from the cach
   const step = { turnId: 't1', index: 0, model: 'm', messageCount: 1 }
   for await (const _ of $.turn.step(step)) {}
   for (let i = 0; i < 500 && !lines.length; i++) await Promise.resolve()
-  expect(lines.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:01.000Z', session: 's1', event: 'prune-cache', tokens: 21000, reason: 'write 41000, extra 41000, miss messages_rewritten+unknown' }])
+  expect(lines.map(line => JSON.parse(line))).toEqual([{ ts: '1970-01-01T00:00:01.000Z', session: 's1', event: 'prune-cache', tokens: 21000, reason: 'write 41000, extra 41000' }])
   jumps = false
   for await (const _ of $.turn.step({ ...step, index: 1 })) {}
   for (let i = 0; i < 500; i++) await Promise.resolve()

@@ -1,7 +1,7 @@
 import { PRICE, readSaved } from '../hooks/saved'
 import { expect } from 'claude-code/testing'
 
-import { blocksOf, type BodyMessage } from '../hooks/body'
+import { blocksOf, countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { configPath } from '../hooks/config'
 import * as flow from '../hooks/fetchflow'
@@ -268,20 +268,25 @@ fetchTest("requestsSeen counts the session's requests", async f => {
 })
 
 const turn = (i: number) => [u('p' + i), tool('t' + i), big('t' + i), a('done ' + i)]
-for (const [turns, engineMarks, ahead, end] of [
-  [9, 3, true, false],
-  [9, 2, true, true],
-  [2, 3, false, true],
+for (const [turns, extra, ahead] of [
+  [9, 'system', true],
+  [9, 'start', true],
+  [9, 'none', true],
+  [2, 'system', false],
 ] as const) {
-  fetchTest(`a jump that keeps 1 of ${turns} turns, on a body with ${engineMarks} marks, marks the place the next jump reads up to`, async f => {
+  fetchTest(`a jump that keeps 1 of ${turns} turns, extra engine mark: ${extra}, marks the place the next jump reads up to`, async f => {
     config(f, { pruneKeepTurns: 1 })
     const body = JSON.parse(bodyOf([...Array.from({ length: turns }, (_, i) => turn(i + 1)).flat(), u('next')]))
-    if (engineMarks === 3) body.system.push({ type: 'text', text: 'more', cache_control: MARK })
+    if (extra === 'start') body.messages[0].content[0].cache_control = MARK
+    if (extra === 'system') body.system.push({ type: 'text', text: 'more', cache_control: MARK })
     await send(f, JSON.stringify(body))
     const messages: BodyMessage[] = out().messages
     const marked = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
     const stays = messages.findIndex(m => blocksOf(m).some(b => b.type === 'tool_use' && b.id === 't' + turns))
-    expect(marked).toEqual([0, ...(ahead ? [stays - 1] : []), ...(end ? [messages.length - 1] : [])])
+    expect(countMarks(out()) <= 4).toBe(true)
+    expect(out().system[0].cache_control).toEqual(ahead && extra !== 'none' ? undefined : MARK)
+    if (extra === 'system') expect(out().system[1].cache_control).toEqual(MARK)
+    expect(marked).toEqual([0, ...(ahead ? [stays - 1] : []), messages.length - 1])
   })
 }
 

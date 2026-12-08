@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+# Classify cache breaks from consecutive request records.
+# Version: 1
+# Last Changed: 2026-12-08 UTC
+
+import argparse
+import json
+import os
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+from time import time
+
+
+def content(message):
+    value = message.get("content", "")
+    if isinstance(value, str):
+        return value
+    return "\n".join(str(b.get("text", b.get("thinking", b.get("content", b.get("input", "")))))
+                     for b in value or [] if isinstance(b, dict))
+
+
+def classify(before, after, blobs):
+    if before is None or after is None:
+        return "no request record", None
+    a, shape, marks = before
+    b, next_shape, _ = after
+    # Appending new messages leaves the previous prefix unchanged.
+    k = next((i for i, h in enumerate(a) if i >= len(b) or b[i] != h), None)
+    if shape != next_shape:
+        return "system or tools changed", k
+    if k is None:
+        return ("no end mark" if a and len(a) - 1 not in marks else "same messages"), k
+    old = blobs.get(a[k], {})
+    old_text = content(old)
+    new_text = content(blobs.get(b[k], {})) if k < len(b) else ""
+    delta = new_text.count("[contextmon prune:") - old_text.count("[contextmon prune:")
+    if delta:
+        return ("contextmon cut" if delta > 0 else "contextmon cut undone"), k
+    if old.get("role") == "system" and len(old_text) < 400 and a[k] not in b:
+        return "row removed", k
+    return "other change", k
+
+
+def breaks(path, since):
+    requests, blobs, seen = {}, {}, set()
+    previous = latest = None
+    with path.open("rb") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(row, dict):
+                continue
+            kind = row.get("type")
+            if kind == "api-request-blob":
+                blobs[row["hash"]] = row["message"]
+            elif kind == "api-request":
+                keep = row.get("keep") or 0
+                base = requests.get(row.get("base"))
+                latest = None
+                if not keep or base is not None:
+                    hashes = (base[0][:keep] if keep else []) + (row.get("tail") or [])
+                    marks = {p[1] for c in row.get("cacheControl") or []
+                             if len(p := c.get("path", [])) >= 2 and p[0] == "messages"}
+                    latest = hashes, row.get("shapeHash"), marks
+                requests[row["id"]] = latest
+            elif kind == "system" and row.get("subtype") == "compact_boundary":
+                previous = latest = None
+            elif kind == "assistant":
+                msg = row.get("message") or {}
+                rid = row.get("requestId") or msg.get("id")
+                usage = msg.get("usage") or {}
+                read, write, inp = (usage.get(key) or 0 for key in
+                                    ("cache_read_input_tokens", "cache_creation_input_tokens", "input_tokens"))
+                if rid in seen or not read + write + inp or not row.get("timestamp"):
+                    continue
+                seen.add(rid)
+                ts = datetime.fromisoformat(row["timestamp"]).timestamp()
+                if previous and ts >= since:
+                    cached, total, then, model, before = previous
+                    lost = total - read
+                    hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+                    if (cached and model == msg.get("model") and lost > 5000
+                            and 0 <= ts - then <= (3600 if hour else 300)):
+                        cause, k = classify(before, latest, blobs)
+                        yield cause, min(lost, write + inp), dict(file=path.stem[:8], time=row["timestamp"], k=k)
+                previous = read + write, read + write + inp, ts, msg.get("model"), latest
+                latest = None
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Classify cache breaks from local request records.")
+    parser.add_argument("--days", type=int, default=3)
+    days = parser.parse_args().days
+    if days < 0:
+        parser.error("--days must not be negative")
+    since = time() - days * 86400
+    root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    totals = {scope: defaultdict(lambda: [0, 0]) for scope in ("main", "sub")}
+    samples = defaultdict(list)
+    for path in sorted(root.rglob("*.jsonl")):
+        if path.stat().st_mtime < since:
+            continue
+        scope = "sub" if "subagents" in path.relative_to(root).parts[:-1] else "main"
+        for cause, tokens, sample in breaks(path, since):
+            pair = totals[scope][cause]
+            pair[0] += 1
+            pair[1] += tokens
+            if len(samples[cause]) < 3:
+                samples[cause].append(dict(scope=scope, **sample))
+    for classes in totals.values():
+        for pair in classes.values():
+            pair[1] = round(pair[1] * 1.96, 2)
+    print(json.dumps(dict(**totals, samples=samples), indent=2))
+
+
+if __name__ == "__main__":
+    main()

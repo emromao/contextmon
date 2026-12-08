@@ -206,19 +206,30 @@ export function setMark(messages: BodyMessage[], index: number, mark: unknown): 
   return i
 }
 
-/** Removes the last mark in the messages: the engine's, at the end of the request. */
-export function dropMark(messages: BodyMessage[]): void {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]!
-    if (!Array.isArray(m.content)) continue
-    const j = m.content.findLastIndex(hasMark)
-    if (j < 0) continue
-    const content = m.content.slice()
-    const { cache_control: _, ...block } = content[j]!
-    content[j] = block
-    messages[i] = { ...m, content }
-    return
+function withoutFirstMark(blocks: Block[]): Block[] | undefined {
+  const i = blocks.findIndex(hasMark)
+  if (i < 0) return
+  const { cache_control: _, ...block } = blocks[i]!
+  return blocks.with(i, block)
+}
+
+/** Make room for the ahead mark without leaving the tail uncached. */
+export function dropFirstMark(body: Body, messages: BodyMessage[]): Body {
+  for (const key of ['tools', 'system']) {
+    const blocks = body[key]
+    const rest = Array.isArray(blocks) && withoutFirstMark(blocks)
+    if (rest) return { ...body, [key]: rest }
   }
+  if (messages.reduce((n, m) => n + marksIn(m.content), 0) > 1) {
+    for (const [i, m] of messages.entries()) {
+      const content = Array.isArray(m.content) && withoutFirstMark(m.content)
+      if (content) {
+        messages[i] = { ...m, content }
+        break
+      }
+    }
+  }
+  return body
 }
 
 export function shapeOf(body: Body): { keys: string; roles: string; riders: string; blocks: string; marks: string; model: string; tools: string; system: string } {
