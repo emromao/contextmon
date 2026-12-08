@@ -166,7 +166,7 @@ Automatic jumps need the engine's own request line, which it sends only on its f
 
 ### Guard
 
-When the state file is missing or unreadable, contextmon tries the session’s transcript copy. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
+When the state file is missing or unreadable, contextmon tries the session’s transcript copy. When the session's prune folder is gone too, the copy's runs and the cuts that name its files are dropped, and the full text is sent. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
 
 A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
 

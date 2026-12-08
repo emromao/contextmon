@@ -97,7 +97,8 @@ test('a_reload_uses_the_session_copy_only_for_a_missing_or_broken_file', async (
   const state = { runs: [RUN1], fails: 2 }
   await saveState(f.$, state)
   expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state }, { lasts: 'transcript' }]])
-  f.files.clear()
+  f.files.delete(DIR + '/state.json')
+  f.files.set(DIR + '/p1.md', 'text')
   dropMemory()
   expect(await loadState(f.$)).toEqual(state)
   f.files.set(DIR + '/state.json', '{')
@@ -105,6 +106,20 @@ test('a_reload_uses_the_session_copy_only_for_a_missing_or_broken_file', async (
   expect(await loadState(f.$)).toEqual(state)
   f.s.id = 'ca-2'
   expect(await loadState(f.$)).toEqual({ runs: [], fails: 0 })
+})
+test('a_reload_without_the_prune_folder_drops_what_names_its_files', async () => {
+  dropMemory()
+  const f = fake()
+  const file = { key: 'file:a', nth: 0, kind: 'file' as const, note: 'F' }
+  const cuts = [file, { key: 'repeat:b', nth: 1, kind: 'repeat' as const }, { key: 'image:c', nth: 0, kind: 'image' as const, note: 'I' }, { ...file, nth: 1, run: 't1' }]
+  await saveState(f.$, { runs: [RUN1], fails: 2, stopped: 'write', cuts })
+  f.files.clear()
+  dropMemory()
+  const left = { runs: [], fails: 2, stopped: 'write', cuts: cuts.slice(0, 2) }
+  expect(await loadState(f.$)).toEqual(left)
+  expect(f.kept.at(-1)).toEqual([{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: left }, { lasts: 'transcript' }])
+  dropMemory()
+  expect(await loadState(f.$)).toEqual(left)
 })
 test('a_large_state_goes_only_to_the_file', async () => {
   const f = fake()
