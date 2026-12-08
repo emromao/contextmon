@@ -122,3 +122,7 @@ test('a read-back step holds only prune reads in its newest assistant message', 
   expect(isReadBack([said(prune), said({ type: 'text', text: 'done' })])).toBe(false)
   expect(isReadBack([])).toBe(false)
 })
+
+test('a prune alias is a read-back path', () => {
+  expect(isReadBack([call('r', 'Read', { file_path: '/tmp/s123/abcdef12p/p1.md' })])).toBe(true)
+})

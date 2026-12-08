@@ -61,7 +61,7 @@ function resultText(block: Block, placeholders = true, images?: ReadonlyMap<Bloc
     ? [part.text] : placeholders ? [typeof part?.type === 'string' ? (images?.has(part) ? `[image: ${images.get(part)}]` : `[${part.type}]`) : ''] : []).join('\n')
 }
 
-export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
+export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; shown?: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
   const lines = [`# contextmon prune ${o.name} · session ${o.sessionId} · ${o.iso}`, '']
   let calls = 0
   let tokens = 0
@@ -127,7 +127,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
       }
     }
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
-    const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
+    const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.shown ?? o.file} to get it back.]`
     const next = messages[run.start + 1]
     const kept = run.start === firstAssistant && next?.role === 'user' && isToolMessage(next)
       && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r =>
