@@ -67,7 +67,9 @@ function jsonCut(text: string, savedAt: string, limits: Limits, opts: ShortenOpt
     const note = `[shortened: a JSON array as a lossless table (a quoted cell is always a string); the JSON is in ${savedAt}]`
     forms.push({ text: join(note, prefix.trimEnd(), table, suffix.trim()), cut: 'json-table' })
   }
-  if (opts.jsonMinify) forms.push({ text: prefix + min + suffix, cut: 'json-min' })
+  // The note tells the model the text is no copy of the file, so an Edit goes through the saved original.
+  const minNote = `[shortened: the JSON minified, its whitespace outside strings removed; the original is in ${savedAt}]`
+  if (opts.jsonMinify) forms.push({ text: join(minNote, prefix + min + suffix), cut: 'json-min' })
   const fit = forms.find(form => within(form.text, limits))
   if (fit !== undefined) return smaller(fit.text, text, opts.minGain) ? fit : undefined
   return undefined
@@ -75,8 +77,8 @@ function jsonCut(text: string, savedAt: string, limits: Limits, opts: ShortenOpt
 
 /**
  * The cut of a structured tool result, or undefined: the result passes whole, never a line cut (the router's gate
- * rule). Within both bars: undefined. JSON: the minified body (row jsonMinify) or, with row jsonTable, the table
- * when 15% smaller, if it fits the bars and is minGain smaller; over the bars after that, the JSON passes whole.
+ * rule). Within both bars: undefined. JSON: the minified body under a note that names the saved file (row jsonMinify)
+ * or, with row jsonTable, the table when 15% smaller, if it fits the bars and is minGain smaller; over the bars after that, the JSON passes whole.
  * YAML, TOML, INI, .env, XML, PEM, base64 and CSV always pass whole.
  */
 export function structuredCut(shape: Shape, text: string, savedAt: string, limits: Limits, opts: ShortenOptions): StructuredCut | undefined {
