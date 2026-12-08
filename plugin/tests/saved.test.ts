@@ -88,8 +88,8 @@ function sweepFake(answer?: (argv: readonly string[]) => { exitCode?: number } |
       [ROOT + '/old1/state.json']: '{}', [ROOT + '/ca-1/state.json']: '{}', [ROOT + '/a.b/state.json']: '{}',
       [TAGS + '/old1.t1']: '', [TAGS + '/ca-1.t3']: '', [TAGS + '/old10.t4']: '', [TAGS + '/old1.t2']: '', [TAGS + '/a.b.t5']: '',
     },
-    // The own session, a "." id and a line that ends in "/" are old too.
-    answer: argv => argv[0] === 'find' ? { stdout: [ROOT + '/old1', ROOT + '/ca-1', ROOT + '/a.b', ROOT + '/x/', ''].join('\n') } : answer?.(argv),
+    // The own session, a "." id, a line that ends in "/" and a name that ends in a space are old too.
+    answer: argv => argv[0] === 'find' ? { stdout: [ROOT + '/old1', ROOT + '/ca-1', ROOT + '/a.b', ROOT + '/x/', ROOT + '/old2 ', ''].join('\n') } : answer?.(argv),
   })
 }
 test('sweepOld removes an old folder after its tags, never the own session or an odd id', async () => {

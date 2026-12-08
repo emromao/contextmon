@@ -1,6 +1,6 @@
 // The entry rules: the output style reminder's repeats and the skills block after a compaction.
 import { readSaved } from '../hooks/saved'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import type { HookFor, On } from 'claude-code'
 
 import type { Config } from '../hooks/config'
@@ -79,6 +79,20 @@ test('entryRepeats: a compaction resets the counters', async ($, on) => {
   await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   await ask($, style(), 3)
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
+  expect(await ask($, style(), 2)).toEqual([STYLE, null])
+})
+
+test("entryRepeats: the plugin's own compaction resets the counters", async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { config: { entryRepeats: true }, marks: new Map<string, unknown>([['ca-1', { armed: 30 }], ['pending:ca-1', { instructions: 'keep the plan', tokens: 5 }]]) })
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  on('classic.SessionStart', (_, e) => e as never)
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
+  await ask($, style(), 3)
+  // The engine leaves this plugin's session.compact hooks out of the compaction it starts at the turn end.
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.length).toBe(1)
   expect(await ask($, style(), 2)).toEqual([STYLE, null])
 })
 

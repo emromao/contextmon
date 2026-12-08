@@ -153,6 +153,9 @@ function around(prefix: string, rest: string): JsonBody | undefined {
   return undefined
 }
 
+// curl -L follows 50 redirects at most by default: 51 header blocks. The cap bounds the work on a text made of header blocks.
+const HEADER_BLOCKS_MAX = 51
+
 /**
  * The JSON of a tool result, or undefined when it holds none: the whole text, or without a curl status (one
  * short line before or after, or 3 digits glued after the closing } or ]), or after the header blocks that
@@ -162,10 +165,10 @@ function around(prefix: string, rest: string): JsonBody | undefined {
 export function jsonBody(text: string): JsonBody | undefined {
   let prefix = /^\s*\n/.exec(text)?.[0] ?? ''
   let rest = text.slice(prefix.length)
-  for (;;) {
+  for (let blocks = 0; ; blocks++) {
     const found = around(prefix, rest)
     if (found !== undefined) return found
-    const end = /^HTTP\/[\d.]+ \d{3}/.test(rest) ? /\n\r?\n/.exec(rest) : null
+    const end = blocks < HEADER_BLOCKS_MAX && /^HTTP\/[\d.]+ \d{3}/.test(rest) ? /\n\r?\n/.exec(rest) : null
     if (end === null) return undefined
     prefix += rest.slice(0, end.index + end[0].length)
     rest = rest.slice(end.index + end[0].length)
