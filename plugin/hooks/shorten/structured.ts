@@ -1,4 +1,4 @@
-// Ported from headroom smart_crusher/compaction/formatter.rs (commit 8d3e9e5), Apache License 2.0, Copyright headroomlabs-ai; modified for contextmon; see ../../../THIRD-PARTY.md.
+// Ported from headroom smart_crusher/compaction/formatter.rs (commit 8d3e9e5), Apache License 2.0, Copyright headroomlabs-ai; modified for contextmon; see ../../THIRD-PARTY.md.
 // Only the table form (tableOf, cell, ambiguous) is ported: headroom's `[N]{cols}` declaration and CSV cell
 // quoting, and compactor.rs's entry rule (2 items or more, all objects), cut down to the lossless case of
 // same-shape objects with scalar values and no type tags. The minify is independent.

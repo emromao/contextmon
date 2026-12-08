@@ -1,4 +1,4 @@
-// Modified from MIT-licensed code (commit e4763cf), Copyright (c) 2026 Vedant Andhale; see ../../../THIRD-PARTY.md.
+// Modified from MIT-licensed code (commit e4763cf), Copyright (c) 2026 Vedant Andhale; see ../../THIRD-PARTY.md.
 export type Limits = { chars: number; lines: number }
 
 export type Block = { type: string; [field: string]: unknown }
