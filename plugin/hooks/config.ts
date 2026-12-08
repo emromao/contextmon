@@ -85,35 +85,13 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   return value as Config[K] | undefined
 }
 
-export const RENAMED = {
-  enabled: 'cpcEnabled',
-  thresholdPct: 'cpcThresholdPct',
-  answerTimeoutMin: 'cpcTimeoutMin',
-  onTimeout: 'cpcOnTimeout',
-  remindEveryPts: 'cpcRemindPts',
-  urgencyStepPts: 'cpcUrgencyPts',
-  workflowWaitPts: 'cpcWorkflowPts',
-  pruneAgentResults: 'pruneAgentOutput',
-  pruneThresholdTokens: 'pruneThreshold',
-  pruneRepeatSections: 'pruneRepeatParts',
-  pruneRestoredFiles: 'pruneRestored',
-  shareStartSections: 'shareStartParts',
-  shortenMinGainPercent: 'shortenMinGain',
-} as const satisfies Record<string, keyof Config>
-
-/** The text's JSON object with legacy names migrated; undefined for no text, bad JSON or a non-object. */
+/** The text's JSON object; undefined for no text, bad JSON or a non-object. */
 function objectOf(text: string | undefined): Record<string, unknown> | undefined {
   if (text === undefined) return undefined
   try {
     const value: unknown = JSON.parse(text)
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-    const raw = value as Record<string, unknown>
-    for (const [old, key] of Object.entries(RENAMED)) {
-      if (!Object.hasOwn(raw, old)) continue
-      if (!Object.hasOwn(raw, key)) raw[key] = raw[old]
-      delete raw[old]
-    }
-    return raw
+    return value as Record<string, unknown>
   } catch {
     return undefined
   }
