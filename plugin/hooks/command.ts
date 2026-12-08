@@ -4,7 +4,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
-import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, levelOf, readConfig, writeKey } from './config'
+import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, configBroken, levelOf, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { notInEffect } from './noeffect'
@@ -60,6 +60,7 @@ export function registerCommand(on: On): void {
       logError($, `contextmon: could not register the command: ${message(err)}`)
     }
     try {
+      if (await configBroken($)) await $.ui.toast('contextmon: config.json is no JSON object, so every setting is at its default. Fix or remove the file.')
       const lines = await notInEffect($, await readConfig($))
       if (lines.length) await $.ui.toast('contextmon: not in effect: ' + lines.join('; '))
     } catch (err) {

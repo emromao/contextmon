@@ -43,7 +43,7 @@ export const ABOUT_MAX = 55
 export const ABOUT: Record<SettingKey, string> = {
   cpcEnabled: 'Enable the compact suggestion monitor',
   cpcThresholdPct: 'Context percent where the reminders start',
-  cpcTimeoutMin: 'Minutes the dialog waits for an answer; 0: no limit',
+  cpcTimeoutMin: 'Minutes the dialog waits; 0: until the cache deadline',
   cpcOnTimeout: 'What an unanswered dialog does',
   cpcRemindPts: 'Context growth, in points, that sends the next reminder',
   cpcUrgencyPts: 'Points of growth after which the wording steps up',

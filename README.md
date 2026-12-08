@@ -272,7 +272,7 @@ Once per process, after the first turn, contextmon removes each session’s prun
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
 
-- `<claude config dir>/contextmon/config.json`: settings. Old setting names still work; the next settings write replaces them, keeping the new value if both names exist. A missing or invalid value uses its default; changes take effect without a reload.
+- `<claude config dir>/contextmon/config.json`: settings. Old setting names still work; the next settings write replaces them, keeping the new value if both names exist. A missing or invalid value uses its default. A file that is no JSON object reads as every default: a toast says so at session start, and a settings write fails and keeps the file. Changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.

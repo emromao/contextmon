@@ -29,8 +29,8 @@ const COLUMN = /^[\w.$@-]+$/
 
 // headroom is_ambiguous_json_text: a string a reader could take for a JSON value.
 function ambiguous(s: string): boolean {
-  const t = s.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '')
-  return /^[[{"\-0-9]/.test(t) || ['true', 'false', 'null', 'NaN', 'Infinity'].includes(t)
+  // No trim: cell quotes a string with outer whitespace before it asks, and a trim regex is quadratic on inner padding.
+  return /^[[{"\-0-9]/.test(s) || ['true', 'false', 'null', 'NaN', 'Infinity'].includes(s)
 }
 
 // headroom json_scalar_to_csv: null, a boolean or a number bare; a string quoted ("" for ") when it is empty, holds
@@ -49,8 +49,8 @@ function tableOf(body: string, min: string): string | undefined {
   const items: unknown = JSON.parse(body)
   if (!Array.isArray(items) || items.length < 2 || !isPlain(items[0])) return undefined
   const keys = Object.keys(items[0])
-  const shape = keys.join('\n')
-  const same = items.every(item => isPlain(item) && Object.keys(item).join('\n') === shape && Object.values(item).every(isScalar))
+  const shape = JSON.stringify(keys)
+  const same = items.every(item => isPlain(item) && JSON.stringify(Object.keys(item)) === shape && Object.values(item).every(isScalar))
   if (keys.length === 0 || !keys.every(key => COLUMN.test(key)) || !same || JSON.stringify(items) !== min) return undefined
   return join(`[${items.length}]{${keys.join(',')}}:`, ...items.map(item => keys.map(key => cell(item[key] as Scalar)).join(',')))
 }

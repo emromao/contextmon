@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { runsIn, turnsOf } from '../hooks/body'
-import { wrapNote } from '../hooks/notes'
+import { planJump, wrapNote } from '../hooks/notes'
 import { replace, replaceStored } from '../hooks/replace'
 import { a, call, res, sys, tcall, u } from './fetchhelp'
 
@@ -33,4 +33,14 @@ test('a_stored_run_that_forms_no_run_counts_as_missed', () => {
 test('a_second_run_with_the_same_span_is_not_replaced_again', () => {
   const twice = { ...run, copies: 9 }
   expect(replaceStored(messages, [run, twice]).replaced).toEqual([run])
+})
+
+test('a rider dropped for its later copy stays when a rewind removed that copy', () => {
+  const body = [u('p'), a('x'), call('t1'), res('t1'), sys('r1')]
+  const full = [...body, a('done'), sys('r1')]
+  const { runs } = planJump(full, [{ start: 2, end: 5 }], { name: 'p1', file: 'p1', sessionId: 's', iso: '' })
+  expect(runs[0]!.drop).toEqual([0])
+  const riders = (messages: typeof body) => replaceStored(messages, runs).messages.filter(m => m.role === 'system').length
+  expect(riders(full)).toBe(1)
+  expect(riders(body)).toBe(1)
 })

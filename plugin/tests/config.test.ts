@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
@@ -142,4 +142,16 @@ test('both JSON switches and the preset bars read on; one switch reads custom', 
   expect(levelOf({ ...DEFAULTS, ...SHORTEN_LEVELS.on }, SHORTEN_LEVELS)).toBe('on')
   expect(levelOf({ ...DEFAULTS, shortenJson: true }, SHORTEN_LEVELS)).toBe('custom')
   expect(parseConfig('{"shortenMinChars":10}').shortenMinChars).toBe(6000)
+})
+
+test('a file that is no JSON object keeps its text at a save; 2 saves at once keep both keys', async () => {
+  const bad = '{"pruneEnabled": false,}'
+  const t = fake({ files: { [CONFIG]: bad } })
+  await expect(writeKey(t.$, 'showAdvanced', true)).rejects.toThrow('no JSON object')
+  expect(t.files.get(CONFIG)).toBe(bad)
+  expect(await configBroken(t.$)).toBe(true)
+  const ok = fake({ files: { [CONFIG]: '{}' } })
+  expect(await configBroken(ok.$)).toBe(false)
+  await Promise.all([writeKey(ok.$, 'showAdvanced', true), writeKey(ok.$, 'cpcEnabled', false)])
+  expect(JSON.parse(ok.files.get(CONFIG)!)).toEqual({ showAdvanced: true, cpcEnabled: false })
 })
