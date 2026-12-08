@@ -7,6 +7,7 @@ import { dropSettings, requestPrune } from '../hooks/fetchflow'
 import { configPath } from '../hooks/config'
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { dropMemory } from '../hooks/prunestate'
+import { hashText } from '../hooks/reads'
 
 const config = configPath(STATE.split('/contextmon/')[0]!)
 const reminder = '<system-reminder> old'
@@ -29,7 +30,7 @@ for (const [kind, key, value] of examples) {
     expect([first?.kind, first?.nth, second?.nth]).toEqual([kind, 0, 1])
     const cuts = [{ key: first!.key, kind, nth: 0, ...(kind === 'repeat' ? {} : { note: 'cut' }) }]
     expect(agentCutChars(messages, cuts)).toBe(kind === 'agent' ? 997 : 0)
-    const changed = applyCuts(messages, cuts)
+    const changed = applyCuts(messages, cuts, messages)
     expect(changed[1]).toEqual(messages[1])
     if (kind === 'repeat') expect(changed).toEqual(messages)
     else expect(changed[0]?.content).toEqual([{ type: 'text', text: kind === 'agent' ? agent.replace('r'.repeat(1000), 'cut') : 'cut', cache_control: {} }])
@@ -88,13 +89,34 @@ fetchTest('system hook segments: remove exact older copies and replay only with 
   expect(out().messages[1]).toEqual(hook('unique'))
   expect(out().messages).not.toContainEqual(hook(style))
   const cuts = JSON.parse(f.files.get(STATE)!).cuts
-  expect(applyCuts(messages.slice(0, 5), cuts)).toEqual(messages.slice(0, 5))
+  expect(applyCuts(messages.slice(0, 5), cuts, messages.slice(0, 5))).toEqual(messages.slice(0, 5))
   // A stored segment cut survives a reload of the state file.
   dropMemory()
   await send(f, messages)
   expect(out().messages[1]).toEqual(hook('unique'))
   const protectedMessages = messages.map((m, i) => i === 5 ? { ...m, extra: true } : m)
-  expect(applyCuts(protectedMessages, cuts)[5]).toEqual(protectedMessages[5])
+  expect(applyCuts(protectedMessages, cuts, protectedMessages)[5]).toEqual(protectedMessages[5])
+})
+
+test('system hook segments: copies are numbered on the engine body, a row the engine did not send stays', () => {
+  const style = 'hook success: ' + 'x'.repeat(40)
+  const hook = (text: string) => ({ role: 'system', content: [{ type: 'text', text }] })
+  const origin = [u('prompt'), hook(style), a('one'), hook(style), u('next'), hook(style)]
+  const key = 'repeat:row:' + style.length + ':' + hashText(style)
+  // A jump dropped copy 0: copy 1 keeps its number, so its cut still names it.
+  const jumped = [origin[0]!, origin[2]!, origin[3]!, origin[4]!, origin[5]!]
+  expect(applyCuts(jumped, [{ key, nth: 1, kind: 'repeat' }], origin)).toEqual([origin[0], origin[2], origin[4], origin[5]])
+  // The newest copy stays, and so does a copy in a row the engine did not send.
+  expect(applyCuts(jumped, [{ key, nth: 2, kind: 'repeat' }], origin)).toEqual(jumped)
+  expect(applyCuts([...jumped.slice(0, 2), hook(style), ...jumped.slice(3)], [{ key, nth: 1, kind: 'repeat' }], origin)[2]).toEqual(hook(style))
+})
+
+fetchTest('a compaction drops the stored repeat cuts, because the copy count starts again', async f => {
+  const skillCut = { key: 'skill:1:abc', nth: 0, kind: 'skill', note: 'cut' }
+  f.files.set(STATE, JSON.stringify({ runs: [], fails: 0, cuts: [{ key: 'repeat:row:41:abc', nth: 3, kind: 'repeat' }, skillCut] }))
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  await send(f, [{ role: 'user', content: 'This session is being continued from a previous conversation' }, a('ok'), u('next')])
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toEqual([skillCut])
 })
 
 test('sections: exact duplicates only, within a system message', () => {
@@ -126,14 +148,14 @@ fetchTest('images in removed results go to disk without a stored cut', async f =
 
 test('a sole reminder stays and near misses are not candidates', () => {
   const messages = [u(reminder)], [c] = candidates(messages)
-  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }], messages)).toEqual(messages)
   expect(candidates([u(agent + agent)])).toEqual([])
   expect(candidates([u(agent.replace('r'.repeat(10), '')), u('<system-reminder>\n[contextmon prune: saved]'), a(skill)])).toEqual([])
 })
 
 test('a repeat cut whose later copy is gone leaves the block', () => {
   const messages = [{ role: 'user', content: [{ type: 'text', text: 'x' }, { type: 'text', text: reminder }] }], [c] = candidates(messages)
-  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }])).toEqual(messages)
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }], messages)).toEqual(messages)
 })
 
 test('the image writer skips data that is not base64', async () => {
@@ -158,7 +180,7 @@ fetchTest('a refused jump takes its cuts with it', async f => {
 test('a summary that quotes the result tag keeps the text after it', () => {
   const quoted = agent.replace('done</summary>', 'parsing <result></summary><note>keep me</note>')
   const messages = [u(quoted)], [c] = candidates(messages)
-  expect(blocksOf(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }])[0]!)[0]?.text)
+  expect(blocksOf(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }], messages)[0]!)[0]?.text)
     .toBe(quoted.replace('r'.repeat(1000), 'cut'))
 })
 
@@ -205,7 +227,7 @@ test('agent: the cut runs from the result to the end of the notification', () =>
   const messages = [{ role: 'user', content: [{ type: 'text', text }] }]
   const [c] = candidates(messages)
   expect([c?.kind, c?.text.slice(c.start, c.end)]).toEqual(['agent', 'short</result>' + tail])
-  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }])[0]?.content)
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }], messages)[0]?.content)
     .toEqual([{ type: 'text', text: '<system-reminder>\n<task-notification><summary>done</summary><result>cut</result></task-notification>\n</system-reminder>' }])
 })
 
@@ -294,4 +316,12 @@ fetchTest('a restored-file cut with no stored run still replays with pruneEnable
   dropSettings()
   await send(f, messages)
   expect(JSON.stringify(strip(out().messages[1]))).toBe(cut)
+})
+
+fetchTest('a compaction drops the stored repeat cuts and keeps the others', async f => {
+  const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, call('a'), res('a'), a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneThreshold: 500000 }))
+  f.files.set(STATE, JSON.stringify({ runs: [], fails: 0, cuts: [{ kind: 'repeat', key: 'repeat:row:50:abcd', nth: 3 }, { kind: 'file', key: 'file:x', nth: 0, note: 'cut' }] }))
+  await send(f, messages)
+  expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind)).toEqual(['file'])
 })

@@ -179,7 +179,7 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
     const plan = planJump(messages, runs, { ...next, shown: shownPrunePath(next.file), images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
-    const archive = { file: shownPrunePath(file), fileText: plan.fileText, image }
+    const archive = { file: shownPrunePath(file), fileText: plan.fileText, image, origin: original }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentOutput || config.pruneRepeats)
       ? await planCuts(done.messages, config, state.cuts ?? [], { start: cutStart, end: done.messages.indexOf(cutEnd) }, archive) : undefined
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
@@ -661,17 +661,23 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         const seen = summary === undefined ? undefined : summary.length + ':' + hashText(summary)
         // Stored whatever pruneRestored says: a later flip then finds the summary seen and cuts nothing below the mark.
         // shortcut: with pruneEnabled off the summary stays unseen, so turning it on later cuts the restored files 1 time below the mark; store it then too when that shows.
-        if (config.pruneEnabled && seen !== undefined && state.restored !== seen) {
-          // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
-          const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: messages.length }) : undefined
-          if (added) cuts = [...cuts, ...added.cuts]
-          await saveState($, { ...await loadState($), ...(cuts.length ? { cuts } : {}), restored: seen })
-          if (added) cutEvents($, added.stats)
+        if (seen !== undefined && state.restored !== seen) {
+          // The copy count starts again after a compaction, so a stored repeat cut would name another copy; a cut of this request's jump is counted on the new body.
+          const kept = cuts.filter(c => c.kind !== 'repeat' || (newFirst !== undefined && c.run === newFirst))
+          const dropped = kept.length !== cuts.length
+          cuts = kept
+          if (config.pruneEnabled) {
+            // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
+            const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: messages.length }) : undefined
+            if (added) cuts = [...cuts, ...added.cuts]
+            await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined, restored: seen })
+            if (added) cutEvents($, added.stats)
+          } else if (dropped) await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined })
         }
         // A switch flip leaves the stored cuts: dropping one would change a message below the mark.
         if (cuts.length) {
           agentTokens = estimateChars(agentCutChars(messages, cuts))
-          messages = applyCuts(messages, cuts)
+          messages = applyCuts(messages, cuts, body.messages)
         }
         // shortcut: a flip of pruneRepeatParts, or a repeat cut whose later copy left, rewrites the request 1 time; store the decision per section when that costs.
         if (config.pruneEnabled && config.pruneRepeatParts) messages = dedupeSections(messages)
