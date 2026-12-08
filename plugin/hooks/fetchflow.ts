@@ -5,7 +5,7 @@ import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, PRICE, baseline, bodyTokens, compactions, sweepOld } from './saved'
+import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
@@ -759,21 +759,23 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     await (async () => {
-      // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
-      let window = 0
-      try { window = (await $.session.usage()).context.window } catch { /* no ceiling without a reading */ }
-      const ceiling = window * (r.sub !== true && late?.cpcEnabled === true ? late.cpcThresholdPct / 100 : 1)
       // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
       const raw = bodyTokens(text)
       const full = Math.max(0, raw - (r.copies ?? 0))
+      // The estimate of compactions avoided only: it changes no prune figure.
+      // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
+      let window = 0
+      try { window = (await $.session.usage()).context.window } catch { /* no estimate without a reading */ }
+      const ceiling = r.sub === true ? window : Math.min(COMPACT_AT, window)
       const count = compactions(full, ceiling)
       const key = streamKey(await $.session.id(), agent)
       const prev = measured.get(key)
-      const fresh = prev !== undefined && count > prev.compactions ? 1 : 0
+      const fresh = prev !== undefined && count > prev.compactions
       if (!prev && measured.size >= 200) measured.delete(measured.keys().next().value!)
       measured.set(key, { raw, compactions: count })
+      // The prune alone: what this request left out of the engine's own body, with no model of a session without it.
       const left = bodyTokens(body)
-      const diff = baseline(full, ceiling) - left
+      const diff = full - left
       const removed = Math.max(0, diff), over = Math.max(0, -diff)
       noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
       void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)

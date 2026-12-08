@@ -2,7 +2,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, AFTER_COMPACT, PRICE } from './saved'
+import { addBy, addSaved, COMPACT_RESTART, PRICE } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -33,7 +33,7 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 }
 
 let last: number | undefined
-/** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a baseline compaction this request crossed, else 0; readback: the request only reads removed text back. */
+/** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a compaction the session with no prune made at this request, else 0; readback: the request only reads removed text back. */
 export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean; start?: { base: number; block: number; sections: number } }
 type Step = { messageCount: number; jumped: boolean; grown?: number; sent?: Sent }
 const steps = new Set<Step>()
@@ -111,7 +111,9 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const back = sent?.readback === true
     const gain = back ? 0 : (sent?.removed ?? 0) * k * p, loss = back ? 0 : (sent?.over ?? 0) * k * p
     const extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
-    const rewrite = extra * (w - PRICE.read), compact = (sent?.ceiling ?? 0) * (expired ? PRICE.read : PRICE.read + AFTER_COMPACT * (w - PRICE.read))
+    const rewrite = extra * (w - PRICE.read)
+    // A compaction reads the context it summarises; with a live cache it then writes the context it goes on with.
+    const ceiling = sent?.ceiling ?? 0, compact = ceiling ? ceiling * PRICE.read + (expired ? 0 : COMPACT_RESTART * (w - PRICE.read)) : 0
     let shared = 0
     // Only a first request or one after expiry would write the start again without the switch.
     if (sent?.start && (prev === undefined || expired)) {

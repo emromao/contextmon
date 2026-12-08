@@ -1,22 +1,16 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addBy, addSaved, addShortened, baseCost, baseline, netSaved, bodyTokens, compactions, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
+import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
 import { fake } from './fake'
 
 const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0 }
 const DAY = 86_400_000
 
-test('baseline cycles from the compacted size to the ceiling', () => {
-  expect(baseline(200001, 0)).toBe(200001)
-  expect(baseline(200000, 200000)).toBe(200000)
-  expect(baseline(200001, 200000)).toBe(80001)
-  expect(baseline(320000, 200000)).toBe(80000)
-  const many = baseline(2000000, 200000)
-  expect(many >= 80000 && many <= 200000).toBe(true)
-})
-test('compactions counts crossings of the baseline ceiling', () => {
-  expect([200000, 200001, 320000].map(n => compactions(n, 200000))).toEqual([0, 1, 2])
-  expect(compactions(200001, 0)).toBe(0)
+test('compactions counts crossings of the ceiling, going on at the fixed size after a compaction', () => {
+  const room = 245_000 - COMPACT_RESTART
+  expect([245_000, 245_001, 244_999 + room, 245_001 + room].map(n => compactions(n, 245_000))).toEqual([0, 1, 1, 2])
+  expect(compactions(500_000, 0)).toBe(0)
+  expect(compactions(500_000, COMPACT_RESTART)).toBe(0)
 })
 test('v2 files count no days or cuts and start fresh on the next write', async () => {
   const path = '/h/.claude/contextmon/saved-1970-01-01-legacy.json'
@@ -41,20 +35,15 @@ test('bodyTokens: an image counts 1600, the rest by length', () => {
 test('weighted rows price total, main and sub against their own baseline', () => {
   const main = parseSaved('{"v":3,"cost":90,"gain":20,"loss":5,"rewrite":4,"compact":1,"rerun":2,"steps":1}')
   const measured = { ...main, held: 100, alias: 10, aliasLine: 3, aliasTokens: 2, shared: 6 }
-  expect(netSaved(measured)).toBe(23)
+  expect(netSaved(measured)).toBe(22)
   const measuredRows = savedTable([{ days: 1, total: measured }])
-  expect([4, 5, 8].map(i => measuredRows[i]!.split('│')[1]!.trim().split(' ')[0])).toEqual(['22', '2', '2'])
-  const sub = { ...main, gain: 10 }
-  const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, compact: 2, rerun: 4, steps: 2 }
-  expect([netSaved(main), baseCost(main)]).toEqual([10, 100])
+  expect([4, 5, 7].map(i => measuredRows[i]!.split('│')[1]!.trim().split(' ')[0])).toEqual(['22', '2', '1'])
+  const sub = { ...main, gain: 11 }
+  const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, rerun: 4, steps: 2 }
+  expect([netSaved(main), baseCost(main)]).toEqual([9, 99])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 11).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Cache rewrites','  Compactions avoided','  Fetched again','Tokens removed','Subagent results cut','Requests priced'])
-  expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['10','(5.3%)'],['10','(10%)'],['0','(0%)']])
-})
-test('a pane cached without the compact field has no compaction credit', () => {
-  const part = { sent: 10, removed: 1, over: 0, rewrite: 0, rerun: 0 }
-  const rows = savedTable([{ days: 1, span: 1, split: 1, total: part, main: part, sub: part }])
-  expect(rows.filter(line => line.startsWith('  Compactions avoided')).map(line => line.split('│')[1]!.trim())).toEqual(Array(3).fill('0      (—)'))
+  expect(rows.slice(1, 11).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Cache rewrites','  Fetched again','Compactions avoided','Tokens removed','Subagent results cut','Requests priced'])
+  expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['8','(4.3%)'],['9','(9.1%)'],['0','(0%)']])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
   expect(parseSaved('{"v":3,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 0, rerun: 0 })

@@ -18,43 +18,25 @@ const AFTER_ANSWER = [u('p0'), sys(), a('a0'), ...T1]
 const T2 = [u('p2'), call('t3'), res('t3', 'also abc'), a('A2')]
 const LONG = [u('p1'), call('t1'), res('t1'), call('t2'), res('t2'), call('t3'), res('t3'), call('t4'), res('t4')]
 
-for (const mode of ['main', 'over', 'sub', 'unavailable']) {
-  fetchTest('the request baseline uses the window for ' + mode, async f => {
-    // The subagent body is larger than its whole window, so the test fails when that cap is gone.
-    const window = mode === 'over' ? 100 : mode === 'sub' ? 5000 : 20000
-    Object.assign(f.$.session, { usage: async () => {
-      if (mode === 'unavailable') throw Error('no usage')
-      return { context: { window } }
-    } })
+for (const mode of ['main', 'sub']) {
+  fetchTest('a request counts what the prune left out of the engine body, with no compaction model: ' + mode, async f => {
     const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(30000) }] }
     const messages = [u('first'), call('big'), result, a('done'), u('next')]
-    const measuredSend = async (input: BodyMessage[]) => {
-      const leave = enterMainStep(input.length)
-      try { await dispatch(f, eventOf(bodyOf(input))); return leave().sent } finally { leave() }
-    }
     let first
     if (mode === 'sub') await dispatch(f, eventOf(subBodyOf(messages)))
     else {
       await requestPrune(f.$, { keep: 0 })
-      first = await measuredSend(messages)
+      const leave = enterMainStep(messages.length)
+      try { await dispatch(f, eventOf(bodyOf(messages))); first = leave().sent } finally { leave() }
     }
     await settle()
     const full = bodyTokens(given[0]!.init.body as string), left = bodyTokens(sent[0]!.init.body as string)
-    const ceiling = mode === 'unavailable' ? 0 : mode === 'sub' ? window : window * 0.2
-    const base = ceiling === 0 || full <= ceiling ? full : 0.4 * ceiling + (full - ceiling) % (0.6 * ceiling)
-    if (mode === 'sub') expect(full).toBeGreaterThan(ceiling)
-    const diff = base - left
-    expect(diff < 0).toBe(mode === 'over')
-    if (mode !== 'sub') expect(first).toEqual({ left, removed: Math.max(0, diff), over: Math.max(0, -diff), ceiling: 0, readback: false })
+    // A body larger than any compaction threshold still counts all it left out.
+    if (mode === 'main') expect(full - left).toBeGreaterThan(5000)
+    if (mode !== 'sub') expect(first).toEqual({ left, removed: full - left, over: 0, ceiling: 0, readback: false })
     const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
-    expect(mode === 'sub' ? day.sub : day).toMatchObject({ compact: 0, sent: left, removed: Math.max(0, diff), over: Math.max(0, -diff) })
-    if (mode === 'main') {
-      const larger = [...messages, a('done'), u('x'.repeat(30000))]
-      for (const [i, input] of [larger, larger, messages].entries()) {
-        expect((await measuredSend(input))?.ceiling).toBe(i === 0 ? ceiling : 0)
-      }
-    }
-  }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 20 }) } })
+    expect(mode === 'sub' ? day.sub : day).toMatchObject({ sent: left, removed: Math.max(0, full - left), over: Math.max(0, left - full) })
+  }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 1 }) } })
 }
 
 fetchTest('other_requests_pass_as_the_same_object', async f => {
