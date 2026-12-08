@@ -21,7 +21,7 @@ const KEPT_DAYS = 30
 export const PRICE = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 } as const
 
 /** The prune alone, used for the prune switches' shares. */
-export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) + (t.compact ?? 0) - (t.rerun ?? 0)
+export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) - (t.rerun ?? 0)
 // The gate's saving (held) is already in the real cost: adding it would count it twice.
 export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0)
 /** The modelled cost before cmon. */
@@ -30,20 +30,14 @@ export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
 export const IMAGE_TOKENS = 1600
 
-// Measured over 426 compactions, the median context is 75K tokens after a compaction and 180K before it.
-export const AFTER_COMPACT = 0.4
+// Measured over 498 compactions of 30 days: the 75th percentile size before a compaction, and the median size after it.
+export const COMPACT_AT = 245_000
+export const COMPACT_RESTART = 77_000
 
-/** The size in a session with no prune, which compacts at the ceiling and goes on at AFTER_COMPACT of it. */
-export function baseline(full: number, ceiling: number): number {
-  if (!(ceiling > 0) || full <= ceiling) return full
-  const low = AFTER_COMPACT * ceiling
-  return low + (full - ceiling) % (ceiling - low)
-}
-
-/** How many compactions the session with no prune has made when the engine's body holds `full` tokens. */
+/** How many compactions a session with no prune has made when the engine's body holds `full` tokens: it compacts at the ceiling and goes on at COMPACT_RESTART. */
 export function compactions(full: number, ceiling: number): number {
-  if (!(ceiling > 0) || full <= ceiling) return 0
-  return 1 + Math.floor((full - ceiling) / (ceiling - AFTER_COMPACT * ceiling))
+  if (!(ceiling > COMPACT_RESTART) || full <= ceiling) return 0
+  return 1 + Math.floor((full - ceiling) / (ceiling - COMPACT_RESTART))
 }
 
 /** The tokens of a request body, estimated from its length with each base64 image as IMAGE_TOKENS. */
@@ -290,8 +284,8 @@ export function savedTable(spans: unknown): string[] {
       weighted('Net saved', netSaved),
       weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
       weighted('  Cache rewrites', t => (t.shared ?? 0) - (t.rewrite ?? 0)),
-      weighted('  Compactions avoided', t => t.compact ?? 0),
       weighted('  Fetched again', t => -(t.rerun ?? 0)),
+      weighted('Compactions avoided', t => t.compact ?? 0),
       row('Tokens removed', t => signed(t.removed - t.over + (t.aliasTokens ?? 0)).padStart(11)),
       ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
       row('Requests priced', t => String(t.steps ?? 0).padStart(11)),

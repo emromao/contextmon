@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { registerEntry } from '../hooks/entry'
-import { AFTER_COMPACT, PRICE } from '../hooks/saved'
+import { COMPACT_RESTART, PRICE } from '../hooks/saved'
 import { fake, settle } from './fake'
 import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf, usageCost } from '../hooks/cache'
 
@@ -201,7 +201,7 @@ for (const agent of [undefined, 'priced-sub']) {
       const total = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + id + '.json')!)
       const cost = 10 * PRICE.in + 20 * PRICE.read + 30 * PRICE.write1h + 20 * PRICE.write5m + 2 * PRICE.out
       const gain = (i >= 1 ? 80 * PRICE.read : 0) + (i >= 2 ? 200 * PRICE.read : 0) + (i >= 3 ? 50 * PRICE.write1h : 0)
-      const compact = 100 * (PRICE.read + AFTER_COMPACT * (PRICE.write1h - PRICE.read))
+      const compact = 100 * PRICE.read + COMPACT_RESTART * (PRICE.write1h - PRICE.read)
       expect(agent ? total.sub : total).toMatchObject({ steps: i + 1, cost: Math.min(i + 1, 4) * cost, gain, loss: gain / 2, rewrite: 0, compact: Math.min(i, 2) * compact + (i >= 3 ? 100 * PRICE.read : 0) })
     }
   })
