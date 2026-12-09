@@ -794,7 +794,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       const prev = measured.get(key)
       const fresh = prev !== undefined && count > prev.compactions
       if (!prev && measured.size >= 200) measured.delete(measured.keys().next().value!)
-      measured.set(key, { raw, compactions: count })
+      // The count only grows, so a ratio or copies that dip and come back book no second credit; a host compaction at least halves the engine's body and starts it again.
+      measured.set(key, { raw, compactions: prev !== undefined && raw >= prev.raw / 2 ? Math.max(count, prev.compactions) : count })
       // The prune alone: what this request left out of the engine's own body, with no model of a session without it.
       const left = bodyTokens(body)
       // Over is only a body the prune made bigger than the engine's: copies lower removed, they never turn into a loss.
