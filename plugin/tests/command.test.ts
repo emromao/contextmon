@@ -23,6 +23,7 @@ test('statusText: names the state, each setting, the context and the lifetime', 
   expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off. Cache: shared start off; start sections off. Levels: pruning custom; compact suggestion custom; shorten tool output off.')).toBe(true)
   expect(statusText({ ...DEFAULTS, shareStartCache: true }, 1, '1h')).toContain(' Cache: shared start on; start sections off. Levels:')
   expect(statusText(DEFAULTS, 1, '1h').endsWith('Levels: pruning medium; compact suggestion high; shorten tool output off.')).toBe(true)
+  expect(statusText(DEFAULTS, 96000, '1h', 200000)).toContain('Threshold 200k tokens (100k on this 200k window);')
   expect(text.startsWith('on. Threshold 200k tokens')).toBe(true)
   for (const part of ['200k tokens', 'Context 96k', '10 min', '1h', 'nothing', 'remind every 50k tokens', 'urgency step 100k tokens', 'Workflow wait 25k tokens']) expect(text).toContain(part)
   expect(statusText({ ...DEFAULTS, cpcEnabled: false, cpcWorkflowTokens: 0 }, 1, '5m')).toContain('Workflow wait off')

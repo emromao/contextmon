@@ -7,6 +7,7 @@ import { sessionTtl } from './cache'
 import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, configBroken, levelOf, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
+import { thresholdOf } from './flow'
 import { notInEffect } from './noeffect'
 import { clearOff, openPanel } from './panel'
 import { loadState, type Flag, type PruneState } from './prunestate'
@@ -25,9 +26,11 @@ export function parseArgs(args: string): 'panel' | 'on' | 'off' | 'help' | 'dry'
   return arg === 'on' || arg === 'off' ? arg : 'help'
 }
 
-export function statusText(cfg: Config, tokens: number, ttl: Ttl): string {
+export function statusText(cfg: Config, tokens: number, ttl: Ttl, window = 0): string {
+  const threshold = thresholdOf(cfg, window)
+  const clamp = cfg.cpcEnabled && threshold < cfg.cpcThresholdTokens ? ` (${tokenK(threshold)} on this ${tokenK(window)} window)` : ''
   const wait = cfg.cpcWorkflowTokens === 0 ? 'off' : `${tokenK(cfg.cpcWorkflowTokens)} tokens`
-  return `${cfg.cpcEnabled ? 'on' : 'off'}. Threshold ${tokenK(cfg.cpcThresholdTokens)} tokens; dialog timeout ${cfg.cpcTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.cpcOnTimeout}; remind every ${tokenK(cfg.cpcRemindTokens)} tokens; urgency step ${tokenK(cfg.cpcUrgencyTokens)} tokens; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${tokenK(tokens)}; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThreshold} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Cache: shared start ${cfg.shareStartCache ? 'on' : 'off'}; start sections ${cfg.shareStartParts ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}; shorten tool output ${levelOf(cfg, SHORTEN_LEVELS)}.`
+  return `${cfg.cpcEnabled ? 'on' : 'off'}. Threshold ${tokenK(cfg.cpcThresholdTokens)} tokens${clamp}; dialog timeout ${cfg.cpcTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.cpcOnTimeout}; remind every ${tokenK(cfg.cpcRemindTokens)} tokens; urgency step ${tokenK(cfg.cpcUrgencyTokens)} tokens; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${tokenK(tokens)}; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThreshold} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Cache: shared start ${cfg.shareStartCache ? 'on' : 'off'}; start sections ${cfg.shareStartParts ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}; shorten tool output ${levelOf(cfg, SHORTEN_LEVELS)}.`
 }
 
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (README, "Seat").'
@@ -48,7 +51,7 @@ async function status($: EngineInterface): Promise<string> {
   const [cfg, { context }, ttl, state] = await Promise.all([
     readConfig($), $.session.usage(), sessionTtl($, id), loadState($),
   ])
-  return statusText(cfg, context.tokens ?? 0, ttl) + sessionText(requestsSeen(id), state)
+  return statusText(cfg, context.tokens ?? 0, ttl, context.window) + sessionText(requestsSeen(id), state)
 }
 
 export function registerCommand(on: On): void {

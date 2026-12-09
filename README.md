@@ -2,6 +2,8 @@
 
 contextmon reminds Claude to offer compaction when context use passes a threshold. It asks at a task boundary when work remains, or before a new Workflow starts. A suggestion that a turn left open comes back with your next prompt. You can compact now, wait for the next boundary, or turn off suggestions for the session. With a seat, contextmon also prunes old tool output from the requests the model receives (see [Prune](#prune)).
 
+**Task boundaries.** Offer the dialog when one task in a plan is done and the next is named, a release is installed and the next task is named, an investigation has its answer and a fix comes next, or just before a new Workflow. A merge or deploy with steps left in the same task is not a boundary; neither is finishing work with no next step.
+
 ## Install
 
 Replace `<this repo>` with the repository URL or local path.
@@ -184,7 +186,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 
 ### Known limits
 
-- The compact threshold counts context tokens, the same on any window. Since Claude Code 2.1.337 the engine’s context percent counts against the auto-compact window, so contextmon uses no percent for compact suggestions.
+- The compact threshold counts context tokens. On a window smaller than twice the configured threshold, the threshold is half the window, and session start warns when the effective threshold reaches the Claude Code auto-compact point. Since Claude Code 2.1.337 the engine’s context percent counts against the auto-compact window, so contextmon uses no percent for compact suggestions.
 - With `cpcOnTimeout` `compact`, a dialog nobody answers compacts the session at the end of the turn, and contextmon then submits 1 continue prompt, also in an unattended session.
 - A note sends the model to a prune file under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add a Read allow rule for `<claude config dir>/contextmon/prune/`.
 - The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.

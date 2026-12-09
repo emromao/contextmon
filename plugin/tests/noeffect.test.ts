@@ -21,3 +21,21 @@ test('only enabled cache settings warn, and only when caching is off', async () 
     'shareStartCache: DISABLE_PROMPT_CACHING set in project', 'shareStartParts: DISABLE_PROMPT_CACHING set in project',
   ])
 })
+
+test('warns only when enabled and the effective threshold reaches auto-compact', async () => {
+  const { $ } = fake()
+  const breakdown = { isAutoCompactEnabled: true, autoCompactThreshold: 90000 }
+  $.session.usage = async opts => {
+    expect(opts).toEqual({ breakdown: 'summary' })
+    return { context: { window: 200000, breakdown } } as Awaited<ReturnType<typeof $.session.usage>>
+  }
+  expect(await notInEffect($, DEFAULTS)).toEqual(['cpcThresholdTokens: 100k tokens reaches the Claude Code auto-compact point 90k tokens, so no Compact dialog opens: raise the Claude Code auto-compact window (autoCompactWindow or /autocompact), or lower the threshold in /contextmon'])
+  expect(await notInEffect($, { ...DEFAULTS, cpcEnabled: false })).toEqual([])
+  breakdown.isAutoCompactEnabled = false
+  expect(await notInEffect($, DEFAULTS)).toEqual([])
+  breakdown.isAutoCompactEnabled = true
+  breakdown.autoCompactThreshold = 110000
+  expect(await notInEffect($, DEFAULTS)).toEqual([])
+  $.session.usage = async () => { throw new Error('unbound') }
+  expect(await notInEffect($, DEFAULTS)).toEqual([])
+})

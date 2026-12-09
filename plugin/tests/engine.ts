@@ -32,6 +32,7 @@ export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 10
 export function engine(
   on: On,
   o: {
+    window?: number
     tokens?: number
     agents?: unknown[]
     marks?: Map<string, unknown>
@@ -80,7 +81,8 @@ export function engine(
     if (s.idFails) throw new Error('session id failed')
     return { value: s.id } as never
   })
-  on('session.usage', () => ({ value: { context: o.noReading ? { window: 400000 } : { tokens: s.tokens, window: 400000, percent: s.tokens / 4000 }, cost: { usd: 0 } } }) as never)
+  const window = o.window ?? 400000
+  on('session.usage', () => ({ value: { context: o.noReading ? { window } : { tokens: s.tokens, window, percent: 100 * s.tokens / window }, cost: { usd: 0 } } }) as never)
   on('session.model', () => ({ value: 'm' }) as never)
   on('session.version', () => ({ value: { version: '2.1.325' } }) as never)
   on('session.messages', () => ({ value: [] }))

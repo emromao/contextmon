@@ -4,6 +4,8 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
+import { DEFAULTS } from '../hooks/config'
+import { thresholdOf } from '../hooks/flow'
 import { BUSY_TEXT, CONTINUE_TEXT, END_TURN_TEXT, gateText, NOT_NOW_TEXT, OFF_CHOSEN_TEXT, OFF_TEXT, SHAPE_TEXT, SUBAGENT_TEXT } from '../hooks/rules'
 import { BASH_OK, bash, compactCall, engine, start, turnEnd, typed, workflow, WORKFLOW_OK } from './engine'
 
@@ -477,4 +479,10 @@ test('a_pending_mark_59_minutes_old_compacts', async ($, on) => {
 test('a_pending_mark_without_its_time_compacts', async ($, on) => {
   const b = await oldMark($, on)
   expect(b.compacts.map(c => c.instructions)).toEqual(['keep the plan'])
+})
+
+test('the threshold fits the window and the Workflow gate uses it', async ($, on) => {
+  expect([200000, 1000000, 0].map(window => thresholdOf(DEFAULTS, window))).toEqual([100000, 200000, 200000])
+  engine(on, { tokens: 90000, window: 200000 })
+  expect(await $.tool.call(workflow())).toEqual({ deny: gateText(90000, 100000) })
 })
