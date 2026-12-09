@@ -1,12 +1,14 @@
 import type { EngineInterface } from 'claude-code'
 
-export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
+export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; diag: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
 export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'rename')[]; listed?: string[]; env?: Record<string, string>; info?: Record<string, unknown>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
   const files = new Map(Object.entries(o?.files ?? {}))
   const runs: string[][] = []
   const events: string[] = []
   const rows: Record<string, unknown>[] = []
+  // The diagnostic prune-gate and prune-break rows, kept apart so that rows holds the decisions.
+  const diag: Record<string, unknown>[] = []
   const toasts: string[] = []
   const logs: string[] = []
   const clock = { ms: 1_000_000 }
@@ -61,7 +63,8 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
         if (argv[0] === 'rm') for (const path of argv.slice(3)) files.delete(path)
         try {
           const row = JSON.parse(argv.at(-1)!) as Record<string, unknown> | null
-          if (typeof row?.event === 'string') {
+          if (row?.event === 'prune-gate' || row?.event === 'prune-break') diag.push(row)
+          else if (typeof row?.event === 'string') {
             events.push(row.event)
             rows.push(row)
           }
@@ -76,7 +79,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
       log: (text: string, opts?: { to?: string }) => { if (opts?.to === 'debug') logs.push(text) },
     },
   } as unknown as EngineInterface
-  return { $, kept, files, runs, events, rows, toasts, logs, clock, s }
+  return { $, kept, files, runs, events, rows, diag, toasts, logs, clock, s }
 }
 
 /** Lets the unawaited event writes finish. */
