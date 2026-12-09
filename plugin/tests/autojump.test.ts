@@ -376,7 +376,7 @@ const costly = [u('p'), tool('t1'), res('t1'), prose, u('q'), tool('t2'), large(
 const costlyEnd = [...costly, a('done'), u('next')]
 
 for (const gate of [true, false]) {
-  fetchTest(`B1 pruneBreakEven ${gate ? 'on refuses' : 'off runs'} a turn-end jump that writes over 2 times the removed text again`, async f => {
+  fetchTest(`B1 pruneBreakEven ${gate ? 'on refuses' : 'off runs'} a turn-end jump that writes more than the removed text again`, async f => {
     config(f, { pruneBreakEven: gate })
     await send(f, bodyOf(costly))
     expect(f.rows).toEqual([])
