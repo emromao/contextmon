@@ -237,6 +237,7 @@ for (const agent of [undefined, 'priced-sub']) {
       }) as never).next()
       await settle()
       expect(nestedRead).toBe(i === 2)
+      expect(f.events.filter(e => e === 'compact-avoided')).toHaveLength(Math.min(i, 3))
       const total = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + id + '.json')!)
       const cost = 10 * PRICE.in + 20 * PRICE.read + 30 * PRICE.write1h + 20 * PRICE.write5m + 2 * PRICE.out
       const gain = (i >= 1 ? 80 * PRICE.read : 0) + (i >= 2 ? 200 * PRICE.read : 0) + (i >= 3 ? 50 * PRICE.write1h : 0)

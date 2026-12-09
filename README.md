@@ -317,6 +317,7 @@ For tests and diagnosis only.
 | `prune-cut`, `prune-adopt` | A cut kind and count, or an adopted run count | Normal: no action. |
 | `prune-read`, `prune-rerun`, `prune-cache` | Tool name or total and extra cache writes | Normal: no action. |
 | `prune-gate` | The break-even gate's numbers | Normal: no action. |
+| `compact-avoided` | 1 compaction credit in Saved | Normal: no action. |
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
@@ -344,6 +345,7 @@ For tests and diagnosis only.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-gate`: the break-even gate of an automatic jump; `tokens` is the removed estimate and the reason is `<rule> kept <n> grown <n> head <n> from <i>/<count> [unmeasured] pass|refuse`, or `<rule> off|marks|idle` with `tokens` 0 when the gate does not run. `unmeasured`: the stream has no measured request (the first after a plugin reload or a restart), so grown is 0 and the whole kept tail counts as written again.
+  - `compact-avoided`: a request whose real body passed a compaction point of a session with no prune. `tokens` is the weighted credit added to "Compactions avoided"; the reason is `ceiling <n> body <n> [expired]`, the compaction point, the tokens the request sent and whether its cache had expired.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump.
     [tools/breaks.py](tools/breaks.py) compares request records and reports cache breaks by cause and weighted cost.
     Run `python3 tools/breaks.py --days 3`.
