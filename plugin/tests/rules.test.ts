@@ -7,7 +7,7 @@ const Q = { question: 'Design done. Compact now?', header: 'Compact', options: O
 const INPUT = { questions: [Q] }
 const picked = (label: string, more: Record<string, unknown> = {}) => ({ result: { questions: [Q], answers: { [Q.question]: label }, ...more } })
 
-test('lineDue: past the threshold, then each 10 points from the last line', () => {
+test('lineDue: past the threshold, then each 10 tokens from the last line', () => {
   expect(lineDue('idle', 20, 20.1, 10)).toBe(true)
   expect(lineDue('idle', 20, 20, 10)).toBe(false)
   expect(lineDue({ armed: 23 }, 20, 32, 10)).toBe(false)
@@ -23,20 +23,20 @@ test('rearm: armed at or under the threshold turns idle; off stays off', () => {
   expect(rearm('off', 20, 5)).toBe('off')
   expect(rearm('idle', 20, 5)).toBe('idle')
 })
-test('reminderLine: names the rounded threshold and escalates above 20 and 40 points', () => {
-  const low = reminderLine(39.6, 20.4, 20)
-  expect(low).toContain("contextmon: context at 40%, past your compact threshold of 20%. Open the Compact dialog when the user's whole task is done")
+test('reminderLine: names the rounded threshold and escalates above 20k and 40k tokens', () => {
+  const low = reminderLine(39600, 20400, 20000)
+  expect(low).toContain("contextmon: context at 40k tokens, past your compact threshold of 20k. Open the Compact dialog when the user's whole task is done")
   expect(low).toContain('right before you start a Workflow; never between the steps of a task')
   expect(low).toContain('this session has a next step')
   expect(low).toContain('never when the work is complete with no next step: then give your final reply with no Compact dialog')
   expect(low).toContain('call AskUserQuestion: header "Compact"')
   expect(low.endsWith('Never in a reply that asks the user something.')).toBe(true)
-  expect(reminderLine(41, 20, 20)).toContain("21 points past your compact threshold of 20%. Open the Compact dialog when the user's whole task is done")
-  expect(reminderLine(41, 20, 20)).toContain('an approval or an open window is no reason to skip it there')
-  expect(reminderLine(60, 20, 20)).toContain("40 points past your compact threshold of 20%. Open the Compact dialog when the user's whole task is done")
-  expect(reminderLine(61, 20, 20)).toContain("41 points past your compact threshold of 20%. Open the Compact dialog at the first point when the user's whole task is done")
+  expect(reminderLine(41000, 20000, 20000)).toContain("21k tokens past your compact threshold of 20k. Open the Compact dialog when the user's whole task is done")
+  expect(reminderLine(41000, 20000, 20000)).toContain('an approval or an open window is no reason to skip it there')
+  expect(reminderLine(60000, 20000, 20000)).toContain("40k tokens past your compact threshold of 20k. Open the Compact dialog when the user's whole task is done")
+  expect(reminderLine(61000, 20000, 20000)).toContain("41k tokens past your compact threshold of 20k. Open the Compact dialog at the first point when the user's whole task is done")
 })
-test('gateDue: from 5 points under the threshold, once until +10, never off or with the threshold at 0', () => {
+test('gateDue: from 5 tokens under the threshold, once until +10, never off or with the threshold at 0', () => {
   expect(gateDue('idle', 20, 14.9, undefined, 5, 10)).toBe(false)
   expect(gateDue('idle', 20, 15, undefined, 5, 10)).toBe(true)
   expect(gateDue({ armed: 30 }, 20, 30, undefined, 5, 10)).toBe(true)
@@ -45,9 +45,9 @@ test('gateDue: from 5 points under the threshold, once until +10, never off or w
   expect(gateDue('off', 20, 40, undefined, 5, 10)).toBe(false)
   expect(gateDue('idle', 0, 40, undefined, 5, 10)).toBe(false)
 })
-test('gateText: names the percents and asks for the same call again', () => {
-  const t = gateText(17.4, 20)
-  expect(t).toContain('contextmon: context at 17%, near your compact threshold of 20%. Before this Workflow starts, call AskUserQuestion')
+test('gateText: names the token counts and asks for the same call again', () => {
+  const t = gateText(17400, 20000)
+  expect(t).toContain('contextmon: context at 17k tokens, near your compact threshold of 20k. Before this Workflow starts, call AskUserQuestion')
   expect(t.endsWith('After the answer, make the same Workflow call again.')).toBe(true)
 })
 test('checkShape: refuses answers, 2 questions, multiSelect and a wrong label', () => {
@@ -80,7 +80,7 @@ test('deadlineMs: the earlier of the timeout minutes and the cache lifetime less
   expect(deadlineMs({ ...p, lastRequestMs: undefined, timeoutMin: 0 })).toBe(280_000)
 })
 
-test('lineDue: the repeat follows cpcRemindPts', () => {
+test('lineDue: the repeat follows cpcRemindTokens', () => {
   expect(lineDue({ armed: 23 }, 20, 27, 5)).toBe(false)
   expect(lineDue({ armed: 23 }, 20, 28, 5)).toBe(true)
 })
@@ -90,12 +90,12 @@ test('lineDue: after an ended turn, a user prompt repeats the line with no growt
   expect(lineDue({ armed: 23 }, 20, 23, 10, true)).toBe(false)
   expect(lineDue({ armed: 23, ended: true }, 20, 20, 10, true)).toBe(false)
 })
-test('reminderLine: the wording steps up at 1x and 2x cpcUrgencyPts', () => {
-  expect(reminderLine(35, 20, 20)).not.toContain('no reason to skip')
-  expect(reminderLine(35, 20, 10)).toContain('no reason to skip')
-  expect(reminderLine(45, 20, 10)).toContain('wait only for background work')
+test('reminderLine: the wording steps up at 1x and 2x cpcUrgencyTokens', () => {
+  expect(reminderLine(35000, 20000, 20000)).not.toContain('no reason to skip')
+  expect(reminderLine(35000, 20000, 10000)).toContain('no reason to skip')
+  expect(reminderLine(45000, 20000, 10000)).toContain('wait only for background work')
 })
-test('gateDue: the margin is cpcWorkflowPts, 0 never gates', () => {
+test('gateDue: the margin is cpcWorkflowTokens, 0 never gates', () => {
   expect(gateDue('idle', 20, 15, undefined, 5, 10)).toBe(true)
   expect(gateDue('idle', 20, 14, undefined, 5, 10)).toBe(false)
   expect(gateDue('idle', 20, 10, undefined, 10, 10)).toBe(true)
@@ -104,7 +104,7 @@ test('gateDue: the margin is cpcWorkflowPts, 0 never gates', () => {
   expect(gateDue('idle', 20, 30, 25, 5, 5)).toBe(true)
 })
 test('every text names contextmon and no other tool', () => {
-  for (const t of [SUBAGENT_TEXT, OFF_TEXT, NOT_NOW_TEXT, BUSY_TEXT, SHAPE_TEXT, END_TURN_TEXT, OFF_CHOSEN_TEXT, TIMEOUT_TEXT, CONTINUE_TEXT, reminderLine(30, 20, 20), gateText(18, 20)]) {
+  for (const t of [SUBAGENT_TEXT, OFF_TEXT, NOT_NOW_TEXT, BUSY_TEXT, SHAPE_TEXT, END_TURN_TEXT, OFF_CHOSEN_TEXT, TIMEOUT_TEXT, CONTINUE_TEXT, reminderLine(30000, 20000, 20000), gateText(18000, 20000)]) {
     expect(t.startsWith('contextmon: ')).toBe(true)
     expect(t).not.toMatch(/de[c]k/)
   }

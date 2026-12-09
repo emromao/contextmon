@@ -42,12 +42,12 @@ type SettingKey = Exclude<keyof Config, 'showAdvanced'>
 export const ABOUT_MAX = 55
 export const ABOUT: Record<SettingKey, string> = {
   cpcEnabled: 'Enable the compact suggestion monitor',
-  cpcThresholdPct: 'Context percent where the reminders start',
+  cpcThresholdTokens: 'Context tokens where the reminders start',
   cpcTimeoutMin: 'Minutes the dialog waits; 0: until the cache deadline',
   cpcOnTimeout: 'What an unanswered dialog does',
-  cpcRemindPts: 'Context growth, in points, that sends the next reminder',
-  cpcUrgencyPts: 'Points of growth after which the wording steps up',
-  cpcWorkflowPts: 'Points below the threshold where a new Workflow waits',
+  cpcRemindTokens: 'Context growth, in tokens, that sends the next reminder',
+  cpcUrgencyTokens: 'Tokens of growth after which the wording steps up',
+  cpcWorkflowTokens: 'Tokens below the threshold where a new Workflow waits',
   pruneEnabled: 'Enable the prune mechanism',
   pruneThreshold: 'Amount of accumulated tokens that triggers a prune',
   pruneKeepTurns: 'Keep the last N finished turns untouched',
@@ -78,7 +78,7 @@ export const ABOUT: Record<SettingKey, string> = {
 const EXPERIMENTAL_FG = '#c678dd'
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
-  { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdPct', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] },
+  { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdTokens', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindTokens', 'cpcUrgencyTokens', 'cpcWorkflowTokens'] },
   { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneBreakEven', 'pruneSubagents', 'pruneSubSilent'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
@@ -89,11 +89,11 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
-  cpcThresholdPct: [15, 20, 30, 40],
+  cpcThresholdTokens: [100000, 150000, 200000, 300000, 400000],
   cpcTimeoutMin: [0, 5, 10, 20],
-  cpcRemindPts: [5, 10, 20],
-  cpcUrgencyPts: [10, 20, 30],
-  cpcWorkflowPts: [0, 5, 10],
+  cpcRemindTokens: [25000, 50000, 100000],
+  cpcUrgencyTokens: [50000, 100000, 200000],
+  cpcWorkflowTokens: [0, 25000, 50000],
   pruneThreshold: [5000, 10000, 20000],
   pruneKeepTurns: [0, 1, 2],
   shortenMinChars: [2000, 4000, 6000, 10000, 20000],
@@ -101,7 +101,7 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   shortenMinGain: [0, 10, 20, 30, 50],
 }
 // A whole-number key whose 0 turns its feature off shows a word for 0.
-const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { cpcWorkflowPts: 'disabled' }
+const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { cpcWorkflowTokens: 'disabled' }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
   cpcOnTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
 }

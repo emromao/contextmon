@@ -36,7 +36,7 @@ for (const mode of ['main', 'sub']) {
     if (mode !== 'sub') expect(first).toEqual({ left, removed: full - left, over: 0, ceiling: 0, readback: false })
     const day = JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-' + mode + '.json')!)
     expect(mode === 'sub' ? day.sub : day).toMatchObject({ sent: left, removed: Math.max(0, full - left), over: Math.max(0, left - full) })
-  }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 1 }) } })
+  }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdTokens: 10000 }) } })
 }
 
 fetchTest('a body past the ceiling prices removed against the sawtooth, the day file against the engine body', async f => {

@@ -25,14 +25,14 @@ export const typed = (text = 'go') => ({ text, wait: false, origin: { kind: 'com
 export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 1000, isAborted: reason === 'aborted', reason }) as never
 
 /**
- * Core beneath contextmon at context `pct` percent: records dialogs, compactions, prompts and the events log's
+ * Core beneath contextmon at `tokens` of context: records dialogs, compactions, prompts and the events log's
  * event names. `dirs`: directories that exist. `s.idFails`: session.id rejects. `marks` stands for contextmon's $.state, which a reload keeps. `config` is the config file's
  * content, read on every use, so a test may change it later; `configText` wins over it.
  */
 export function engine(
   on: On,
   o: {
-    pct?: number
+    tokens?: number
     agents?: unknown[]
     marks?: Map<string, unknown>
     env?: Record<string, string>
@@ -45,7 +45,7 @@ export function engine(
     dirs?: string[]
   } = {},
 ) {
-  const s = { pct: o.pct ?? 30, id: 'ca-1', seen: undefined as number | undefined, idFails: false }
+  const s = { tokens: o.tokens ?? 275000, id: 'ca-1', seen: undefined as number | undefined, idFails: false }
   const open: Dialog[] = []
   const compacts: { instructions?: string }[] = []
   const prompts: Prompt[] = []
@@ -80,7 +80,7 @@ export function engine(
     if (s.idFails) throw new Error('session id failed')
     return { value: s.id } as never
   })
-  on('session.usage', () => ({ value: { context: o.noReading ? { window: 100 } : { tokens: s.pct, window: 100, percent: s.pct }, cost: { usd: 0 } } }) as never)
+  on('session.usage', () => ({ value: { context: o.noReading ? { window: 400000 } : { tokens: s.tokens, window: 400000, percent: s.tokens / 4000 }, cost: { usd: 0 } } }) as never)
   on('session.model', () => ({ value: 'm' }) as never)
   on('session.version', () => ({ value: { version: '2.1.325' } }) as never)
   on('session.messages', () => ({ value: [] }))

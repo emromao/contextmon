@@ -1,4 +1,4 @@
-/** armed: the context percent at the last reminder line; ended: a main turn ended since that line. */
+/** armed: the context tokens at the last reminder line; ended: a main turn ended since that line. */
 export type AskState = 'idle' | 'off' | { armed: number; ended?: true }
 
 export type StoredRun = { first: string; last: string; note: string; copies?: number; kept?: true; drop?: number[] }

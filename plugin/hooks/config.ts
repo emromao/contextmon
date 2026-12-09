@@ -11,7 +11,7 @@ export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
 
 export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[number], boolean> & {
-  cpcEnabled: boolean; cpcThresholdPct: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindPts: number; cpcUrgencyPts: number; cpcWorkflowPts: number
+  cpcEnabled: boolean; cpcThresholdTokens: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindTokens: number; cpcUrgencyTokens: number; cpcWorkflowTokens: number
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
@@ -23,7 +23,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
 
 export const DEFAULTS: Config = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
-  cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5,
+  cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000,
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
@@ -50,11 +50,11 @@ export const PRUNE_LEVELS: LevelTable = {
   max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true },
 }
 export const COMPACT_LEVELS: LevelTable = {
-  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowPts: 0 },
-  low: { cpcEnabled: true, cpcThresholdPct: 30, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3 },
-  medium: { cpcEnabled: true, cpcThresholdPct: 25, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3 },
-  high: { cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindPts: 10, cpcUrgencyPts: 18, cpcWorkflowPts: 5 },
-  max: { cpcEnabled: true, cpcThresholdPct: 15, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 10, cpcWorkflowPts: 10 },
+  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0 },
+  low: { cpcEnabled: true, cpcThresholdTokens: 300000, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 },
+  medium: { cpcEnabled: true, cpcThresholdTokens: 250000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 },
+  high: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000 },
+  max: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindTokens: 25000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 50000 },
 }
 
 export const SHORTEN_LEVELS = {
@@ -67,7 +67,7 @@ export function levelOf(cfg: Config, table: Record<string, Partial<Config>>): st
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { cpcThresholdPct: [1, 100], cpcTimeoutMin: [0, 50], cpcRemindPts: [5, 50], cpcUrgencyPts: [5, 50], cpcWorkflowPts: [0, 10], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
+export const RANGES = { cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -97,9 +97,21 @@ function objectOf(text: string | undefined): Record<string, unknown> | undefined
   }
 }
 
+const tokenKeys = ['cpcThresholdTokens', 'cpcRemindTokens', 'cpcUrgencyTokens', 'cpcWorkflowTokens'] as const
+const oldKeys = ['cpcThresholdPct', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] as const
+const oldLevels = { low: [30, 10, 20, 3], medium: [25, 10, 20, 3], high: [15, 10, 18, 5], max: [15, 5, 10, 10] } as const
+
 /** Every key of the file's text, a missing or bad one as its default. */
 export function parseConfig(text: string | undefined): Config {
   const raw = objectOf(text) ?? {}
+  if (!tokenKeys.some(key => key in raw)) {
+    for (const level of Object.keys(oldLevels) as (keyof typeof oldLevels)[]) {
+      if (oldKeys.every((key, i) => raw[key] === oldLevels[level][i])) {
+        for (const key of tokenKeys) raw[key] = COMPACT_LEVELS[level][key]
+        break
+      }
+    }
+  }
   const config: Record<string, unknown> = {}
   for (const key of Object.keys(DEFAULTS) as (keyof Config)[]) config[key] = checked(key, raw[key]) ?? DEFAULTS[key]
   return config as Config
@@ -107,7 +119,15 @@ export function parseConfig(text: string | undefined): Config {
 
 /** The file's text with `key` set to `value`, every other key kept; throws for a value `checked` refuses. */
 export function withKey(text: string | undefined, key: keyof Config, value: unknown): string {
-  return JSON.stringify({ ...objectOf(text), [key]: requiredValue(key, value) }, null, 2) + '\n'
+  return merged(text, { [key]: requiredValue(key, value) })
+}
+
+/** The file's keys plus `valid`; the first token key written carries the converted old level, else the conversion stops. */
+function merged(text: string | undefined, valid: Record<string, unknown>): string {
+  const old = objectOf(text)
+  const first = old !== undefined && oldKeys.some(key => key in old) && !tokenKeys.some(key => key in old) && tokenKeys.some(key => key in valid)
+  const carried = first ? Object.fromEntries(tokenKeys.map(key => [key, parseConfig(text)[key]])) : {}
+  return JSON.stringify({ ...old, ...carried, ...valid }, null, 2) + '\n'
 }
 
 function requiredValue(key: keyof Config, value: unknown) {
@@ -162,7 +182,7 @@ async function writeNow($: EngineInterface, values: Partial<Config>): Promise<vo
   const text = (await $.fs.exists(path)) ? await $.fs.read(path) : undefined
   // The same for a file that is no JSON object: a hand edit with a syntax error keeps its keys.
   if (text !== undefined && objectOf(text) === undefined) throw new Error('contextmon: config.json is no JSON object; fix or remove the file')
-  const next = JSON.stringify({ ...objectOf(text), ...valid }, null, 2) + '\n'
+  const next = merged(text, valid)
   const temp = `${path.slice(0, path.lastIndexOf('/'))}/.config.json.${crypto.randomUUID()}.tmp`
   try {
     await $.fs.write(temp, next)

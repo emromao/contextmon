@@ -29,14 +29,14 @@ export function isArmed(state: unknown): state is { armed: number } {
   return typeof armed === 'number' && Number.isFinite(armed)
 }
 
-/** Past the threshold: the first line, then a repeat after cpcRemindPts of growth, or on the first user prompt after a main turn ended (a postponed ask comes back). */
-export function lineDue(state: AskState, cpcThresholdPct: number, pct: number, cpcRemindPts: number, userPrompt = false): boolean {
-  return cpcThresholdPct > 0 && pct > cpcThresholdPct && (state === 'idle' || (isArmed(state) && (pct >= state.armed + cpcRemindPts || (userPrompt && state.ended === true))))
+/** Past the threshold: the first line, then a repeat after cpcRemindTokens of growth, or on the first user prompt after a main turn ended (a postponed ask comes back). */
+export function lineDue(state: AskState, cpcThresholdTokens: number, tokens: number, cpcRemindTokens: number, userPrompt = false): boolean {
+  return cpcThresholdTokens > 0 && tokens > cpcThresholdTokens && (state === 'idle' || (isArmed(state) && (tokens >= state.armed + cpcRemindTokens || (userPrompt && state.ended === true))))
 }
 
 /** At or under the threshold, an armed state turns idle; off stays off. */
-export function rearm(state: AskState, cpcThresholdPct: number, pct: number): AskState {
-  return isArmed(state) && pct <= cpcThresholdPct ? 'idle' : state
+export function rearm(state: AskState, cpcThresholdTokens: number, tokens: number): AskState {
+  return isArmed(state) && tokens <= cpcThresholdTokens ? 'idle' : state
 }
 
 const SHAPE_TAIL = 'call AskUserQuestion: header "Compact", question "<boundary, few words>. Compact now?", options exactly "Yes, compact" (description: the compact instructions, what to keep for the next step and what to drop), "Next boundary", "Not this session". Never in a reply that asks the user something.'
@@ -46,21 +46,25 @@ const SHAPE_TAIL = 'call AskUserQuestion: header "Compact", question "<boundary,
 const WHEN =
   "when the user's whole task is done and this session has a next step (a later task of a plan, a step the user named), in place of your final reply, or right before you start a Workflow; never between the steps of a task, and never when the work is complete with no next step: then give your final reply with no Compact dialog"
 
-export function reminderLine(pct: number, cpcThresholdPct: number, cpcUrgencyPts: number): string {
-  const p = Math.round(pct)
-  const r = Math.round(cpcThresholdPct)
-  const d = p - r
-  if (d <= cpcUrgencyPts) return `contextmon: context at ${p}%, past your compact threshold of ${r}%. Open the Compact dialog ${WHEN}. To open it, ${SHAPE_TAIL}`
-  if (d <= 2 * cpcUrgencyPts) return `contextmon: context at ${p}%, ${d} points past your compact threshold of ${r}%. Open the Compact dialog ${WHEN}: an approval or an open window is no reason to skip it there. To open it, ${SHAPE_TAIL}`
-  return `contextmon: context at ${p}%, ${d} points past your compact threshold of ${r}%. Open the Compact dialog at the first point ${WHEN}; wait only for background work to end. To open it, ${SHAPE_TAIL}`
+export function tokenK(tokens: number): string {
+  return `${Math.round(tokens / 1000)}k`
 }
 
-export function gateDue(state: AskState, cpcThresholdPct: number, pct: number, gatedAt: number | undefined, cpcWorkflowPts: number, cpcRemindPts: number): boolean {
-  return cpcThresholdPct > 0 && cpcWorkflowPts > 0 && state !== 'off' && pct >= cpcThresholdPct - cpcWorkflowPts && (gatedAt === undefined || pct >= gatedAt + cpcRemindPts)
+export function reminderLine(tokens: number, cpcThresholdTokens: number, cpcUrgencyTokens: number): string {
+  const p = tokenK(tokens)
+  const r = tokenK(cpcThresholdTokens)
+  const d = tokens - cpcThresholdTokens
+  if (d <= cpcUrgencyTokens) return `contextmon: context at ${p} tokens, past your compact threshold of ${r}. Open the Compact dialog ${WHEN}. To open it, ${SHAPE_TAIL}`
+  if (d <= 2 * cpcUrgencyTokens) return `contextmon: context at ${p} tokens, ${tokenK(d)} tokens past your compact threshold of ${r}. Open the Compact dialog ${WHEN}: an approval or an open window is no reason to skip it there. To open it, ${SHAPE_TAIL}`
+  return `contextmon: context at ${p} tokens, ${tokenK(d)} tokens past your compact threshold of ${r}. Open the Compact dialog at the first point ${WHEN}; wait only for background work to end. To open it, ${SHAPE_TAIL}`
 }
 
-export function gateText(pct: number, cpcThresholdPct: number): string {
-  return `contextmon: context at ${Math.round(pct)}%, near your compact threshold of ${Math.round(cpcThresholdPct)}%. Before this Workflow starts, ${SHAPE_TAIL} Keep the exact Workflow call in the compact instructions. After the answer, make the same Workflow call again.`
+export function gateDue(state: AskState, cpcThresholdTokens: number, tokens: number, gatedAt: number | undefined, cpcWorkflowTokens: number, cpcRemindTokens: number): boolean {
+  return cpcThresholdTokens > 0 && cpcWorkflowTokens > 0 && state !== 'off' && tokens >= cpcThresholdTokens - cpcWorkflowTokens && (gatedAt === undefined || tokens >= gatedAt + cpcRemindTokens)
+}
+
+export function gateText(tokens: number, cpcThresholdTokens: number): string {
+  return `contextmon: context at ${tokenK(tokens)} tokens, near your compact threshold of ${tokenK(cpcThresholdTokens)}. Before this Workflow starts, ${SHAPE_TAIL} Keep the exact Workflow call in the compact instructions. After the answer, make the same Workflow call again.`
 }
 
 function rec(v: unknown): Record<string, unknown> | undefined {

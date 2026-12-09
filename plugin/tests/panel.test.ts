@@ -30,23 +30,23 @@ test('each description fits 1 line of a narrow pane', () => {
   for (const [key, about] of Object.entries(ABOUT)) expect([key, about.length <= ABOUT_MAX]).toEqual([key, true])
 })
 
-test('numberOptions: 0 of cpcWorkflowPts reads disabled', () => {
-  expect(numberOptions('cpcWorkflowPts', 5).map(o => o.label)).toEqual(['disabled', '5', '10'])
+test('numberOptions: 0 of cpcWorkflowTokens reads disabled', () => {
+  expect(numberOptions('cpcWorkflowTokens', 25000).map(o => o.label)).toEqual(['disabled', '25000', '50000'])
   expect(numberOptions('cpcTimeoutMin', 5)[0]).toEqual({ value: '0', label: '0' })
 })
 
 test('numberOptions: the presets and the current value, ascending', () => {
-  expect(numberOptions('cpcThresholdPct', 20).map(o => o.value)).toEqual(['15', '20', '30', '40'])
-  expect(numberOptions('cpcThresholdPct', 25).map(o => o.value)).toEqual(['15', '20', '25', '30', '40'])
+  expect(numberOptions('cpcThresholdTokens', 150000).map(o => o.value)).toEqual(['100000', '150000', '200000', '300000', '400000'])
+  expect(numberOptions('cpcThresholdTokens', 250000).map(o => o.value)).toEqual(['100000', '150000', '200000', '250000', '300000', '400000'])
   expect(numberOptions('pruneThreshold', 15000).map(o => o.label)).toEqual(['5000', '10000', '15000', '20000'])
 })
 test('every setting has a control in the pane', () => {
   expect(GROUPS.flatMap(g => g.keys).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced').sort())
 })
 test('typedValue: whole numbers in range, nothing else', () => {
-  expect(typedValue('cpcThresholdPct', ' 35 ')).toBe(35)
+  expect(typedValue('cpcThresholdTokens', ' 350000 ')).toBe(350000)
   expect(typedValue('cpcTimeoutMin', '0')).toBe(0)
-  for (const bad of ['abc', '-5', '1e9', '20.5', '0', '', '999']) expect(typedValue('cpcThresholdPct', bad)).toBeUndefined()
+  for (const bad of ['abc', '-5', '1e9', '150000.5', '0', '', '999']) expect(typedValue('cpcThresholdTokens', bad)).toBeUndefined()
 })
 test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) => {
   const b = engine(on, { config: { showAdvanced: true } })
@@ -57,23 +57,23 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await settle()
   expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true })
   expect(await ui.find({ key: 'reset-pruneSkills' })).toBeUndefined()
-  expect(await ui.find({ key: 'pick-cpcThresholdPct:30' })).toBeUndefined()
-  await ui.press({ key: 'set-cpcThresholdPct' })
+  expect(await ui.find({ key: 'pick-cpcThresholdTokens:300000' })).toBeUndefined()
+  await ui.press({ key: 'set-cpcThresholdTokens' })
   await settle()
-  expect((await ui.find({ key: 'pick-cpcThresholdPct:15' }))?.props.label).toBe('● 15')
-  await ui.press({ key: 'pick-cpcThresholdPct:30' })
+  expect((await ui.find({ key: 'pick-cpcThresholdTokens:200000' }))?.props.label).toBe('● 200000')
+  await ui.press({ key: 'pick-cpcThresholdTokens:300000' })
   await settle()
-  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true, cpcThresholdPct: 30 })
-  expect(await ui.find({ key: 'pick-cpcThresholdPct:30' })).toBeUndefined()
-  await ui.press({ key: 'set-cpcThresholdPct' })
+  expect(JSON.parse(b.writes.at(-1)!)).toEqual({ showAdvanced: true, pruneSkills: true, cpcThresholdTokens: 300000 })
+  expect(await ui.find({ key: 'pick-cpcThresholdTokens:300000' })).toBeUndefined()
+  await ui.press({ key: 'set-cpcThresholdTokens' })
   await settle()
-  expect((await ui.find({ key: 'pick-cpcThresholdPct:30' }))?.props.label).toBe('● 30')
-  expect((await ui.find({ key: 'pick-cpcThresholdPct:20' }))?.props.label).toBe('  20')
-  await ui.input({ key: 'cpcThresholdPct-other', text: '500' })
+  expect((await ui.find({ key: 'pick-cpcThresholdTokens:300000' }))?.props.label).toBe('● 300000')
+  expect((await ui.find({ key: 'pick-cpcThresholdTokens:150000' }))?.props.label).toBe('  150000')
+  await ui.input({ key: 'cpcThresholdTokens-other', text: '500' })
   await settle()
   expect(b.writes.length).toBe(2)
   expect(b.toasts.length).toBe(1)
-  expect(b.toasts[0]!.startsWith('contextmon: cpcThresholdPct stays 30: "500"')).toBe(true)
+  expect(b.toasts[0]!.startsWith('contextmon: cpcThresholdTokens stays 300000: "500"')).toBe(true)
 })
 
 test('pane paints the whole toggle and pick, and describes each setting', async ($, on) => {
@@ -87,13 +87,13 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect(await sides('pruneEnabled')).toEqual(['#1f7a1f', '#000000', '#000000'])
   expect(await sides('pruneImages')).toEqual(['#000000', '#000000', '#b3261e'])
   // A pick is as wide as a toggle; a value that does not fit widens it.
-  expect((await ui.find({ key: 'set-cpcWorkflowPts' }))?.props.label).toBe(' 5      ▾ ')
+  expect((await ui.find({ key: 'set-cpcWorkflowTokens' }))?.props.label).toBe(' 25000  ▾ ')
   expect((await ui.find({ key: 'set-cpcOnTimeout' }))?.props.label).toBe(' compact ▾ ')
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
   expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const name of ['shortenJsonTable', 'cpcEnabled'.padEnd(16), 'Pruning'.padEnd(19), 'Show advanced'.padEnd(19)]) expect(texts).toContain(name)
+  for (const name of ['shortenJsonTable'.padEnd(18), 'cpcEnabled'.padEnd(18), 'Pruning'.padEnd(20), 'Show advanced'.padEnd(20)]) expect(texts).toContain(name)
 })
 
 test('pane shows and saves the three levels', async ($, on) => {

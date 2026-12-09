@@ -48,33 +48,40 @@ test('prune settings: defaults, bounds and invalid values', () => {
 })
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { cpcEnabled: false, cpcThresholdPct: 35, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindPts: 5, cpcUrgencyPts: 50, cpcWorkflowPts: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
+  const all = { cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
-  expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdPct":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindPts":4,"cpcUrgencyPts":"20","cpcWorkflowPts":11}')).toEqual(DEFAULTS)
-  expect(parseConfig('{"cpcThresholdPct":20.6}').cpcThresholdPct).toBe(21)
-  expect(parseConfig('{"cpcThresholdPct":1e9}').cpcThresholdPct).toBe(15)
+  expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdTokens":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindTokens":4,"cpcUrgencyTokens":"20","cpcWorkflowTokens":200001}')).toEqual(DEFAULTS)
+  expect(parseConfig('{"cpcThresholdTokens":20000.6}').cpcThresholdTokens).toBe(20001)
+  expect(parseConfig('{"cpcThresholdTokens":1e9}').cpcThresholdTokens).toBe(200000)
+})
+
+test('withKey: the first token key on an old level file carries the converted level', () => {
+  const old = '{"cpcThresholdPct":30,"cpcRemindPts":10,"cpcUrgencyPts":20,"cpcWorkflowPts":3}'
+  const next = withKey(old, 'cpcRemindTokens', 25000)
+  expect(parseConfig(next)).toMatchObject({ cpcThresholdTokens: 300000, cpcRemindTokens: 25000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 })
+  expect(JSON.parse(withKey(next, 'cpcRemindTokens', 30000)).cpcThresholdTokens).toBe(300000)
 })
 
 test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses a bad value', () => {
-  expect(JSON.parse(withKey('{"other":1,"cpcThresholdPct":20}', 'cpcThresholdPct', 30))).toEqual({ other: 1, cpcThresholdPct: 30 })
+  expect(JSON.parse(withKey('{"other":1,"cpcThresholdTokens":20000}', 'cpcThresholdTokens', 300000))).toEqual({ other: 1, cpcThresholdTokens: 300000 })
   expect(withKey(undefined, 'cpcEnabled', false)).toBe('{\n  "cpcEnabled": false\n}\n')
   expect(JSON.parse(withKey('[]', 'cpcEnabled', true))).toEqual({ cpcEnabled: true })
-  expect(() => withKey('{}', 'cpcThresholdPct', 0)).toThrow('contextmon: cpcThresholdPct is not valid')
+  expect(() => withKey('{}', 'cpcThresholdTokens', 0)).toThrow('contextmon: cpcThresholdTokens is not valid')
 })
 
 test('readConfig: an unreadable file gives the defaults', async () => {
-  expect(await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdPct":40}' }, fails: ['read'] }).$)).toEqual(DEFAULTS)
+  expect(await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdTokens":400000}' }, fails: ['read'] }).$)).toEqual(DEFAULTS)
   expect(await readConfig(fake().$)).toEqual(DEFAULTS)
-  expect((await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdPct":40}' } }).$)).cpcThresholdPct).toBe(40)
+  expect((await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdTokens":400000}' } }).$)).cpcThresholdTokens).toBe(400000)
 })
 
 test('writeKey: writes a temp file, then renames it over the config file', async () => {
   const t = fake({ files: { [CONFIG]: '{"other":1}' } })
-  await writeKey(t.$, 'cpcThresholdPct', 30)
+  await writeKey(t.$, 'cpcThresholdTokens', 300000)
   const temp = t.runs[0]![1]!
   expect(temp).toMatch(/^\/h\/\.claude\/contextmon\/\.config\.json\.[0-9a-f-]{36}\.tmp$/)
   expect(t.runs).toEqual([['rename', temp, CONFIG]])
-  expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ other: 1, cpcThresholdPct: 30 })
+  expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ other: 1, cpcThresholdTokens: 300000 })
   expect(t.files.has(temp)).toBe(false)
 })
 
@@ -102,16 +109,16 @@ test('levels match only their listed settings', () => {
     }
   }
   expect(levelOf({ ...DEFAULTS, pruneKeepTurns: 3 }, PRUNE_LEVELS)).toBe('custom')
-  expect(levelOf({ ...DEFAULTS, cpcThresholdPct: 21 }, COMPACT_LEVELS)).toBe('custom')
+  expect(levelOf({ ...DEFAULTS, cpcThresholdTokens: 210000 }, COMPACT_LEVELS)).toBe('custom')
 })
 
 test('writeKeys validates the batch before writing and keeps unknown keys', async () => {
   const t = fake({ files: { [CONFIG]: '{"future":2}' } })
-  await expect(writeKeys(t.$, { cpcEnabled: false, cpcThresholdPct: 0 })).rejects.toThrow('contextmon: cpcThresholdPct is not valid')
+  await expect(writeKeys(t.$, { cpcEnabled: false, cpcThresholdTokens: 0 })).rejects.toThrow('contextmon: cpcThresholdTokens is not valid')
   expect(t.runs).toHaveLength(0)
-  await writeKeys(t.$, { cpcEnabled: false, cpcThresholdPct: 30 })
+  await writeKeys(t.$, { cpcEnabled: false, cpcThresholdTokens: 300000 })
   expect(t.runs).toHaveLength(1)
-  expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ future: 2, cpcEnabled: false, cpcThresholdPct: 30 })
+  expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ future: 2, cpcEnabled: false, cpcThresholdTokens: 300000 })
 })
 test('shorten is off by default and its level reads off', () => {
   const cfg = parseConfig(undefined)
@@ -141,4 +148,12 @@ test('a file that is no JSON object keeps its text at a save; 2 saves at once ke
   expect(await configBroken(ok.$)).toBe(false)
   await Promise.all([writeKey(ok.$, 'showAdvanced', true), writeKey(ok.$, 'cpcEnabled', false)])
   expect(JSON.parse(ok.files.get(CONFIG)!)).toEqual({ showAdvanced: true, cpcEnabled: false })
+})
+
+test('legacy compact levels convert only when no token setting is present', () => {
+  const legacy = { cpcThresholdPct: 30, cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3, cpcTimeoutMin: 2 }
+  const read = (change = {}) => parseConfig(JSON.stringify({ ...legacy, ...change }))
+  expect(read()).toMatchObject({ cpcThresholdTokens: 300000, cpcWorkflowTokens: 15000, cpcTimeoutMin: 2 })
+  expect(read({ cpcThresholdPct: 31 })).toMatchObject({ cpcThresholdTokens: 200000, cpcWorkflowTokens: 25000 })
+  expect(read({ cpcRemindTokens: 8000 })).toMatchObject({ cpcThresholdTokens: 200000, cpcRemindTokens: 8000 })
 })
