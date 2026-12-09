@@ -31,7 +31,7 @@ test('a share below 0.1% fits the 8 columns the panel draws', () => {
   const t = { ...parseSaved('{"v":4}'), cost: 1_000_000, gain: 50_000, rerun: 9 }
   const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
   const share = rows.find(r => r.startsWith('  Fetched again'))!.split('│')[1]!.trim().split(/\s+(?=\()/)[1]!
-  expect(share).toBe('(−<0.1%)')
+  expect(share).toBe('(−<.1%)')
   expect(share.length).toBeLessThanOrEqual(8)
 })
 test('v2 files count no days or cuts and start fresh on the next write', async () => {
