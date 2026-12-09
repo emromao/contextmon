@@ -48,8 +48,9 @@ function keptStart(messages: readonly BodyMessage[], last: Span, latest = Infini
 }
 
 // The later requests that a jump on a live cache gets to pay back the text it writes again. A replay of 533 real main-session jumps
-// gained about the same for every constant from 48 to 97, and a low constant cost more than a high one. 97 gives the ratio 2.
-export const BREAK_EVEN_REQUESTS = 97
+// gained about the same for every constant from 48 to 97. Measured later, a main-session jump had a median of 49 later requests,
+// and only 22% reached 97, so a jump that needs 97 often never paid back. 49 gives the ratio 50/49.
+export const BREAK_EVEN_REQUESTS = 49
 
 /** True when a jump on a live cache pays back: the reads it saves on this request and on the next BREAK_EVEN_REQUESTS cover the write of the text after its first run. Both sizes in estimated tokens. */
 export function paysBack(removed: number, rewritten: number): boolean {

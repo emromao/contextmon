@@ -47,7 +47,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
-| `pruneBreakEven` | bool | false | Experimental. on: a turn-end jump or a jump inside a turn on a live cache runs only when the reads it saves in the next 97 requests cover the text it writes again: the kept text after its first run is at most 2 times the removed text. A refused jump waits: a later jump with more removed text, or the idle jump, takes its runs. The idle jump, a manual prune and a subagent jump stay as they are |
+| `pruneBreakEven` | bool | false | Experimental. on: a turn-end jump or a jump inside a turn on a live cache runs only when the reads it saves in the next 49 requests cover the text it writes again: the kept text after its first run is at most 50/49 times the removed text. A refused jump waits: a later jump with more removed text, or the idle jump, takes its runs. The idle jump, a manual prune and a subagent jump stay as they are |
 | `pruneSubagents` | bool | false | Experimental. on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneSubSilent` | bool | false | Experimental. on: a subagent that writes no checkpoint in the 3 messages after the request jumps too; needs `pruneSubagents` |
 | `pruneImages` | bool | false | Experimental. on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |

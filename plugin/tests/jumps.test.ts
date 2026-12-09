@@ -93,12 +93,12 @@ test('J3 needs 6 tool messages', () => {
   expect(pick([...finished(sizedPair('a', 3000)), u('next'), ...tail()], { keepTurns: 1 })).toBe('few')
 })
 
-test('paysBack: a jump on a live cache pays back up to 2 tokens written again for each token removed', () => {
-  expect(paysBack(1000, 2000)).toBe(true)
-  expect(paysBack(1000, 2001)).toBe(false)
+test('paysBack: a jump on a live cache pays back up to 50 tokens written again for each 49 tokens removed', () => {
+  expect(paysBack(1000, 1020)).toBe(true)
+  expect(paysBack(1000, 1021)).toBe(false)
   expect(paysBack(0, 0)).toBe(true)
   expect(paysBack(0, 1)).toBe(false)
   // The exact break-even point passes, whatever the float rounding of the 2 sides.
-  expect(paysBack(119, 238)).toBe(true)
-  expect(paysBack(119, 239)).toBe(false)
+  expect(paysBack(49, 50)).toBe(true)
+  expect(paysBack(49, 51)).toBe(false)
 })
