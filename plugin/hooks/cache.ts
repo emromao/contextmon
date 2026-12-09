@@ -35,7 +35,8 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
 let last: number | undefined
 /** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a compaction the session with no prune made at this request, else 0; readback: the request only reads removed text back. */
 export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean; start?: { base: number; block: number; sections: number; fresh: boolean } }
-type Step = { messageCount: number; jumped: boolean; grown?: number; sent?: Sent }
+// kept: the gate's estimate of the sent body from the jump's first changed message.
+type Step = { messageCount: number; jumped: boolean; grown?: number; kept?: number; sent?: Sent }
 const steps = new Set<Step>()
 
 export function lastRequestMs(): number | undefined {
@@ -50,7 +51,7 @@ export function enterMainStep(messageCount: number): () => Step {
 }
 
 // Subagents whose next step's request carries a jump; the fetch hook knows the agent by its request header.
-const subJumps = new Map<string, number | undefined>()
+const subJumps = new Map<string, { grown?: number; kept?: number }>()
 
 // shortcut: 1 note for each subagent, so 2 steps of 1 subagent in flight share it; key the note by request when a subagent overlaps its own steps.
 const subSent = new Map<string, Sent>()
@@ -67,22 +68,22 @@ export function noteSent(agent: string | undefined, sent: Sent): void {
 }
 
 /** The request of a subagent made a jump; its step logs the cache numbers. */
-export function noteSubJump(agent: string, grown?: number): void {
+export function noteSubJump(agent: string, grown?: number, kept?: number): void {
   if (!subJumps.has(agent) && subJumps.size >= 200) subJumps.delete(subJumps.keys().next().value!)
-  subJumps.set(agent, grown)
+  subJumps.set(agent, { grown, kept })
 }
 
 /** The request of the newest step in flight made a jump. */
-export function noteJump(grown?: number): void {
+export function noteJump(grown?: number, kept?: number): void {
   const step = [...steps].at(-1)
-  if (step) { step.jumped = true; step.grown = grown }
+  if (step) { step.jumped = true; step.grown = grown; step.kept = kept }
 }
 
 /** The jump of the newest step in flight was undone. */
 // shortcut: with 2 main steps in flight the newest step loses its jump, as in noteSent; key the jump by request when steps overlap.
 export function dropJump(): void {
   const step = [...steps].at(-1)
-  if (step) { step.jumped = false; step.grown = undefined }
+  if (step) { step.jumped = false; step.grown = step.kept = undefined }
 }
 
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
@@ -98,8 +99,8 @@ export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, numb
 }
 
 /** Prices every request with usage and logs only jumps; never rejects. */
-async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
-  const prev = streams.get(agent ?? 'main')
+async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, kept, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
+  const key = agent ?? 'main', prev = streams.get(key)
   try {
     const { cost, input, read, write, hour, five } = usageCost(usage)
     const w = hour > 0 ? PRICE.write1h : five > 0 ? PRICE.write5m : agent === undefined ? PRICE.write1h : PRICE.write5m
@@ -107,10 +108,16 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
     const p = expired ? w : PRICE.read
     const k = sent && sent.left > 0 ? Math.min(2, Math.max(0.5, (input + read + write) / sent.left)) : 1
+    if (sent && sent.left > 0) {
+      if (!ratios.has(key) && ratios.size >= 200) ratios.delete(ratios.keys().next().value!)
+      ratios.set(key, k)
+    }
     // A session with no prune never sends a read-back request: its whole cost counts as fetched again.
     const back = sent?.readback === true
     const gain = back ? 0 : (sent?.removed ?? 0) * k * p, loss = back ? 0 : (sent?.over ?? 0) * k * p
-    const extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
+    let extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
+    // An unknown stream (after a reload) cannot tell expiry: past the kept tail the write is the expired cache's, not the jump's.
+    if (prev === undefined && kept !== undefined) extra = Math.min(extra, kept * k)
     const rewrite = extra * (w - PRICE.read)
     // A compaction reads the context, writes the summary as output, and with a live cache writes the part of the restart that is new; its start stays cached.
     const ceiling = sent?.ceiling ?? 0, avoided = ceiling ? ceiling * PRICE.read + COMPACT_SUMMARY * PRICE.out + (expired ? 0 : (COMPACT_RESTART - COMPACT_CACHED) * (w - PRICE.read)) : 0
@@ -173,11 +180,16 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
 
 // Module state, as the engine lets a registering call return nothing to keep.
 const streams: Streams = new Map()
+// The real tokens over the estimated tokens of each stream's last measured request.
+const ratios = new Map<string, number>()
+
+/** The ratio of real to estimated tokens of the stream's last measured request; 1 when none. */
+export function ratio(agent?: string): number { return ratios.get(agent ?? 'main') ?? 1 }
 
 export function seedMain(atMs: number): void { streams.set('main', { prefix: 0, atMs, misses: 0 }) }
 
 /** Forgets the misses counted: after a swap they say nothing of the new conversation. */
-export function resetCache(): void { streams.clear() }
+export function resetCache(): void { streams.clear(); ratios.clear() }
 
 export function registerCache(on: On): void {
   on('turn.step', async function* ($, step, next) {
@@ -188,10 +200,10 @@ export function registerCache(on: On): void {
       try {
         result = yield* next(step)
       } finally {
-        const grown = subJumps.get(step.agentId), jumped = subJumps.delete(step.agentId)
+        const { grown, kept } = subJumps.get(step.agentId) ?? {}, jumped = subJumps.delete(step.agentId)
         const sent = subSent.get(step.agentId)
         subSent.delete(step.agentId)
-        if (result?.usage) void priceStep($, result.usage, at, { jumped, grown, sent }, step.agentId)
+        if (result?.usage) void priceStep($, result.usage, at, { jumped, grown, kept, sent }, step.agentId)
       }
       await alarm(streams, $, step.agentId, at, result.usage)
       return result
