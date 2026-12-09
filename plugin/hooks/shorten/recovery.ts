@@ -1,13 +1,14 @@
 export const RECOVERY_CALLS = 10
 
-type Saved = { path: string; kind: string; left: number }
+type Saved = { path: string; kind: string; tokens: number; left: number }
 
 export class Recovery {
   private readonly pending = new Map<string, Saved[]>()
 
-  cut(agent: string, path: string, kind: string): void {
+  /** tokens: the full text's. */
+  cut(agent: string, path: string, kind: string, tokens: number): void {
     const saved = this.pending.get(agent) ?? []
-    saved.push({ path, kind, left: RECOVERY_CALLS })
+    saved.push({ path, kind, tokens, left: RECOVERY_CALLS })
     this.pending.set(agent, saved)
   }
 
@@ -15,15 +16,15 @@ export class Recovery {
     this.take(agent, item => --item.left === 0)
   }
 
-  read(agent: string, text: string): string[] {
+  read(agent: string, text: string): { kind: string; tokens: number }[] {
     return this.take(agent, item => text.includes(item.path))
   }
 
-  private take(agent: string, match: (item: Saved) => boolean): string[] {
-    const kinds: string[] = []
+  private take(agent: string, match: (item: Saved) => boolean): { kind: string; tokens: number }[] {
+    const kinds: { kind: string; tokens: number }[] = []
     const kept = this.pending.get(agent)?.filter(item => {
       if (!match(item)) return true
-      kinds.push(item.kind)
+      kinds.push({ kind: item.kind, tokens: item.tokens })
       return false
     })
     if (kept?.length) this.pending.set(agent, kept)

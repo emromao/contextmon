@@ -2,7 +2,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, COMPACT_RESTART, PRICE } from './saved'
+import { addBy, addSaved, COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -112,8 +112,8 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const gain = back ? 0 : (sent?.removed ?? 0) * k * p, loss = back ? 0 : (sent?.over ?? 0) * k * p
     const extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
     const rewrite = extra * (w - PRICE.read)
-    // A compaction reads the context it summarises; with a live cache it then writes the context it goes on with.
-    const ceiling = sent?.ceiling ?? 0, compact = ceiling ? ceiling * PRICE.read + (expired ? 0 : COMPACT_RESTART * (w - PRICE.read)) : 0
+    // A compaction reads the context, writes the summary as output, and with a live cache writes the part of the restart that is new; its start stays cached.
+    const ceiling = sent?.ceiling ?? 0, avoided = ceiling ? ceiling * PRICE.read + COMPACT_SUMMARY * PRICE.out + (expired ? 0 : (COMPACT_RESTART - COMPACT_CACHED) * (w - PRICE.read)) : 0
     let shared = 0
     // Only a first request or one after expiry would write the start again without the switch; a plugin reload forgets the stream, so a body with an answer in it is no first request.
     if (sent?.start && (prev === undefined ? sent.start.fresh : expired)) {
@@ -123,7 +123,7 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
       void addBy($, 'shareStartParts', parts)
       void addBy($, 'shareStartCache', blockRead - parts)
     }
-    void addSaved($, { shared, cost, gain, loss, rewrite, compact, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
+    void addSaved($, { shared, cost, gain, loss, rewrite, avoided, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (!jumped) return
     await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}`, agent)
   } catch (error) {

@@ -4,7 +4,7 @@ import { estimateChars } from '../body'
 import { claudeDir, readConfig, RUN, SHORTEN_SWITCHES } from '../config'
 import { logError, logEvent } from '../events'
 import { sessionId } from '../prunestate'
-import { addShortened } from '../saved'
+import { addSaved, addShortened, PRICE } from '../saved'
 import { shortenTool, textOf } from './cut'
 import { optionsOf } from './options'
 import { Recovery } from './recovery'
@@ -13,9 +13,14 @@ import { plan, routeSteps } from './router'
 const commands = new Map<string, string>()
 const recovery = new Recovery()
 
-async function recovered($: EngineInterface, agent: string, text: string) {
-  for (const kind of recovery.read(agent, text)) {
+// The cut text would have been written to the cache once; later reads of it are left out, so this reads low.
+const writePrice = (sub: boolean) => sub ? PRICE.write5m : PRICE.write1h
+
+async function recovered($: EngineInterface, agentId: string | undefined, text: string) {
+  const agent = agentId ?? 'main', sub = agentId !== undefined
+  for (const { kind, tokens } of recovery.read(agent, text)) {
     await addShortened($, kind, { recovered: 1 })
+    await addSaved($, { shortBack: tokens * writePrice(sub) }, sub)
     await logEvent($, 'shorten-read', 0, kind, agent)
   }
 }
@@ -61,8 +66,9 @@ async function shorten($: EngineInterface, e: SessionAppendInput) {
     content[i] = { ...content[i]!, content: text }
     const tokens = estimateChars(before - text.length)
     await addShortened($, cut, { count: 1, before, after: text.length, tokens })
+    await addSaved($, { short: tokens * writePrice(e.agentId !== undefined) }, e.agentId !== undefined)
     await logEvent($, 'shorten', tokens, cut, agent)
-    recovery.cut(agent, savedAt, cut)
+    recovery.cut(agent, savedAt, cut, estimateChars(before))
   }
   return { ...e, message: { ...e.message, content } }
 }
@@ -73,11 +79,11 @@ export function registerShorten(on: On): void {
       commands.set(e.tool_use_id, e.command)
       if (commands.size > 500) commands.delete(commands.keys().next().value!)
     }
-    await recovered($, e.agentId ?? 'main', e.command)
+    await recovered($, e.agentId, e.command)
     return next(e)
   })
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
-    await recovered($, e.agentId ?? 'main', e.file_path)
+    await recovered($, e.agentId, e.file_path)
     return next(e)
   })
 
