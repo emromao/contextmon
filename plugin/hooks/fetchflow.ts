@@ -104,6 +104,8 @@ const measured = new Map<string, { raw: number; compactions: number }>()
 // The first call of the pick that pruneBreakEven refused last in each session: 1 event for each new first run.
 const heldBack = new Map<string, string>()
 const streamKey = (id: string, agent?: string) => `${id}:${agent ?? ''}`
+// The messages each stream sent last, without cache marks: prune-break names where the next request first differs.
+const sentBefore = new Map<string, string[]>()
 // shortcut: a request the hook does not rewrite leaves raw stale, so the next jump's extra write reads low; track every request when that matters.
 function growth(id: string, agent: string | undefined, text: string): number | undefined {
   const prev = measured.get(streamKey(id, agent))
@@ -113,6 +115,7 @@ function growth(id: string, agent: string | undefined, text: string): number | u
 export function resetFetch(): void {
   measured.clear()
   heldBack.clear()
+  sentBefore.clear()
   tail = Promise.resolve()
   dry = unsent = told = skipped = undefined
   resetSwitches()
@@ -587,18 +590,22 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               const removed = Math.max(0, estimate(messages, { start: from, end: messages.length }) - kept)
               // shortcut: the cuts of the jump (images, repeats, skills) are not priced, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
               const again = Math.max(0, kept - grown)
-              if (!paysBack(removed, again)) {
+              const pass = paysBack(removed, again)
+              const gate = () => logEvent($, 'prune-gate', removed, `${rule} kept ${kept} grown ${grown} head ${estimate(messages, { start: 0, end: from })} from ${from}/${messages.length} ${pass ? 'pass' : 'refuse'}`)
+              if (pass) void gate()
+              else {
                 why = `breakeven:${removed}/${again}`
                 const first = dryPlan.runs[0]!.first
                 if (heldBack.get(id) !== first) {
                   void logEvent($, 'prune-skip', removed, 'break-even')
+                  void gate()
                   // The gate's own price model (paysBack).
                   void addSaved($, { held: Math.max(0, (PRICE.write1h - PRICE.read) * again - PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS)) })
                 }
                 heldBack.set(id, first)
                 runs = undefined
               }
-            }
+            } else void logEvent($, 'prune-gate', 0, `${rule} unmeasured`)
           }
         }
         if (runs) {
@@ -684,6 +691,15 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
       const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
       logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
+      const key = streamKey(id, agent)
+      const sentNow = messages.map(m => JSON.stringify(m, (k, v) => k === 'cache_control' ? undefined : v))
+      const previous = sentBefore.get(key)
+      if (previous) {
+        let d = 0
+        while (d < previous.length && d < sentNow.length && previous[d] === sentNow[d]) d++
+        if (d < previous.length) void logEvent($, 'prune-break', estimate(messages, { start: 0, end: d }), `at ${d}/${messages.length} after ${estimate(messages, { start: d, end: messages.length })} prev ${previous.length} ${newFirst !== undefined ? 'jump' : 'nojump'}`)
+      } else if (sentBefore.size >= 200) sentBefore.delete(sentBefore.keys().next().value!)
+      sentBefore.set(key, sentNow)
       if (rewritten === undefined) return readback ? { readback: true as const } : undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
       const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined

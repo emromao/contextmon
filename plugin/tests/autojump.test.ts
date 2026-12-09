@@ -450,3 +450,49 @@ fetchTest('B8 pruneBreakEven counts the first call that the note keeps in place 
   expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
   expect(f.files.has(P1)).toBe(false)
 })
+
+fetchTest('G1 the gate logs its numbers for a refusal and for a pass', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costly))
+  await send(f, bodyOf(costlyEnd))
+  await send(f, bodyOf([...costlyEnd, tool('t3'), res('t3')]))
+  const refused = f.diag.filter(row => row.event === 'prune-gate')
+  expect(refused.length).toBe(1)
+  expect(String(refused[0]!.reason)).toMatch(/^turn-end kept \d+ grown \d+ head \d+ from \d+\/9 refuse$/)
+  expect(refused[0]!.tokens).toBe(f.rows.find(row => row.reason === 'break-even')!.tokens)
+})
+
+fetchTest('G2 a gate pass logs 1 prune-gate that ends in pass', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(fresh.slice(0, -2)))
+  await send(f)
+  const gates = f.diag.filter(row => row.event === 'prune-gate')
+  expect(gates.length).toBe(1)
+  expect(String(gates[0]!.reason)).toMatch(/^turn-end kept \d+ grown \d+ head \d+ from \d+\/8 pass$/)
+})
+
+fetchTest('G3 a jump with no measured request logs an unmeasured gate', async f => {
+  config(f, { pruneBreakEven: true })
+  await send(f, bodyOf(costlyEnd))
+  expect(f.diag.filter(row => row.event === 'prune-gate').map(row => [row.tokens, row.reason])).toEqual([[0, 'turn-end unmeasured']])
+})
+
+fetchTest('K1 a changed old message logs prune-break at its index', async f => {
+  config(f, { pruneThreshold: 500000 })
+  await send(f)
+  await send(f, bodyOf(fresh.map((m, i) => i === 1 ? a('changed') : m)))
+  const breaks = f.diag.filter(row => row.event === 'prune-break')
+  expect(breaks.length).toBe(1)
+  expect(String(breaks[0]!.reason)).toMatch(/^at 1\/8 after \d+ prev 8 nojump$/)
+  expect((breaks[0]!.tokens as number) > 0).toBe(true)
+})
+
+fetchTest('K2 an append-only request and a cache_control change log no prune-break', async f => {
+  config(f, { pruneThreshold: 500000 })
+  await send(f)
+  await send(f, bodyOf([...fresh, a('x'), u('y')]))
+  const marked = JSON.parse(bodyOf([...fresh, a('x'), u('y')]))
+  marked.messages[0].content[0].cache_control = { type: 'ephemeral' }
+  await send(f, JSON.stringify(marked))
+  expect(f.diag.filter(row => row.event === 'prune-break')).toEqual([])
+})
