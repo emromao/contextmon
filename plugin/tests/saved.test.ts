@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
+import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, readSaved, savedTable, sweepOld } from '../hooks/saved'
 import { fake } from './fake'
 
-const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0 }
+const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0 }
 const DAY = 86_400_000
 
 test('compactions counts crossings of the ceiling, going on at the fixed size after a compaction', () => {
@@ -11,6 +11,21 @@ test('compactions counts crossings of the ceiling, going on at the fixed size af
   expect([245_000, 245_001, 244_999 + room, 245_001 + room].map(n => compactions(n, 245_000))).toEqual([0, 1, 1, 2])
   expect(compactions(500_000, 0)).toBe(0)
   expect(compactions(500_000, COMPACT_RESTART)).toBe(0)
+})
+test('sawtooth: the body of a session with no prune, on the same period as compactions', () => {
+  const room = 245_000 - COMPACT_RESTART
+  expect([244_000, 245_000, 245_010, 245_010 + room].map(n => sawtooth(n, 245_000))).toEqual([244_000, 245_000, 77_010, 77_010])
+  expect(sawtooth(500_000, COMPACT_RESTART)).toBe(500_000)
+  expect(sawtooth(500_000, 0)).toBe(500_000)
+})
+test('Net saved is the sum of its 6 children', () => {
+  const t = { ...parseSaved('{"v":4}'), cost: 1000, gain: 50, loss: 7, alias: 20, aliasLine: 4, shared: 30, rewrite: 11, rerun: 9, short: 40, shortBack: 6, avoided: 100 }
+  const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
+  const value = (label: string) => Number(rows.find(r => r.split('│')[0]!.trimEnd() === label)!.split('│')[1]!.trim().split(' ')[0]!.replace('−', '-'))
+  const children = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided'].map(value)
+  expect(children).toEqual([59, 30, -11, -9, 34, 100])
+  expect(value('Net saved')).toBe(netSaved(t))
+  expect(children.reduce((a, b) => a + b)).toBe(netSaved(t))
 })
 test('v2 files count no days or cuts and start fresh on the next write', async () => {
   const path = '/h/.claude/contextmon/saved-1970-01-01-legacy.json'
@@ -37,17 +52,17 @@ test('weighted rows price total, main and sub against their own baseline', () =>
   const measured = { ...main, held: 100, alias: 10, aliasLine: 3, aliasTokens: 2, shared: 6 }
   expect(netSaved(measured)).toBe(22)
   const measuredRows = savedTable([{ days: 1, total: measured }])
-  expect([4, 5, 7].map(i => measuredRows[i]!.split('│')[1]!.trim().split(' ')[0])).toEqual(['22', '2', '1'])
+  expect([3, 4, 5, 6].map(i => measuredRows[i]!.split('│')[1]!.trim().split(' ')[0])).toEqual(['22', '22', '6', '−4'])
   const sub = { ...main, gain: 11 }
   const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, rerun: 4, steps: 2 }
   expect([netSaved(main), baseCost(main)]).toEqual([9, 99])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 11).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Cache rewrites','  Fetched again','Compactions avoided','Tokens removed','Subagent results cut','Requests priced'])
+  expect(rows.slice(1, 13).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Shared start','  Cache rewrites','  Fetched again','  Shortened','  Compactions avoided','Tokens removed','Subagent results cut','Requests priced'])
   expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['8','(4.3%)'],['9','(9.1%)'],['0','(0%)']])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
-  expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 0, rerun: 0 })
-  expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x","compact":7}')).toEqual({ v: 4, ...switchZero, sent: 5, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 7, rewrite: 0, rerun: 0 })
+  expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0 })
+  expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x","compact":7,"avoided":7}')).toEqual({ v: 4, ...switchZero, sent: 5, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, avoided: 7, rewrite: 0, rerun: 0 })
 })
 test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days without removing old files', async () => {
   const dir = '/h/.claude/contextmon'
@@ -59,23 +74,23 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   f.clock.ms = 10 * DAY
   await addSaved(f.$, { sent: 300, removed: 100, over: 0, agent: 20 })
   await addSaved(f.$, { rewrite: 50, rerun: 7 })
-  await addSaved(f.$, { sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 10 }, true)
-  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ v: 4, ...switchZero, sent: 500, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 60, rerun: 7, sub: { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 10, rerun: 0 } })
+  await addSaved(f.$, { sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 10 }, true)
+  expect(parseSaved(f.files.get(dir + '/saved-1970-01-11-ca-1.json')!)).toEqual({ v: 4, ...switchZero, sent: 500, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7, sub: { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 10, rerun: 0 } })
   f.clock.ms = 11 * DAY
   await addSaved(f.$, { sent: 100 })
   const s = await readSaved(f.$)
-  const zero = { ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 0, rerun: 0 }
-  const main = { ...switchZero, sent: 400, removed: 100, over: 0, agent: 20, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 50, rerun: 7 }
-  const sub = { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 10, rerun: 0 }
+  const zero = { ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0 }
+  const main = { ...switchZero, sent: 400, removed: 100, over: 0, agent: 20, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 50, rerun: 7 }
+  const sub = { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 10, rerun: 0 }
   expect(s).toEqual([
     { span: 1, days: 1, shorten: {}, by: {}, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
-    { span: 7, days: 2, shorten: {}, by: {}, total: { ...switchZero, sent: 600, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
-    { span: 30, days: 3, shorten: {}, by: {}, total: { ...switchZero, sent: 1600, removed: 1300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, compact: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 7, days: 2, shorten: {}, by: {}, total: { ...switchZero, sent: 600, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 30, days: 3, shorten: {}, by: {}, total: { ...switchZero, sent: 1600, removed: 1300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
   ])
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   expect(savedTable(s)[0]).toContain('7 days (2)')
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(12, 14)).toEqual(['Main session','Cost before cmon      │ —                     │ —                     │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(14, 16)).toEqual(['Main session','Cost before cmon      │ —                     │ —                     │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })

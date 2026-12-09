@@ -1,8 +1,8 @@
 import { expect } from 'claude-code/testing'
 
-import type { HookFor, On } from 'claude-code'
+import type { EngineInterface, HookFor, On } from 'claude-code'
 
-import { bodyTokens, PRICE } from '../hooks/saved'
+import { bodyTokens, PRICE, sawtooth } from '../hooks/saved'
 
 import { countMarks, type BodyMessage } from '../hooks/body'
 import { enterMainStep, registerCache } from '../hooks/cache'
@@ -38,6 +38,22 @@ for (const mode of ['main', 'sub']) {
     expect(mode === 'sub' ? day.sub : day).toMatchObject({ sent: left, removed: Math.max(0, full - left), over: Math.max(0, left - full) })
   }, { id: mode, files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneSubagents: true, cpcEnabled: true, cpcThresholdPct: 1 }) } })
 }
+
+fetchTest('a body past the ceiling prices removed against the sawtooth, the day file against the engine body', async f => {
+  f.$.session.usage = async () => ({ context: { window: 100_000 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
+  const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(300_000) }] }
+  const messages = [u('first'), call('big'), result, a('done'), u('next')]
+  await requestPrune(f.$, { keep: 0 })
+  const leave = enterMainStep(messages.length)
+  let first
+  try { await dispatch(f, eventOf(bodyOf(messages))); first = leave().sent } finally { leave() }
+  await settle()
+  const full = bodyTokens(given[0]!.init.body as string), left = bodyTokens(sent[0]!.init.body as string), base = sawtooth(full, 100_000)
+  expect(full).toBeGreaterThan(100_000)
+  expect(base).toBeLessThan(full)
+  expect(first).toMatchObject({ left, removed: base - left, over: 0 })
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!)).toMatchObject({ sent: left, removed: full - left, over: 0 })
+})
 
 fetchTest('other_requests_pass_as_the_same_object', async f => {
   await requestPrune(f.$, { keep: 0 })

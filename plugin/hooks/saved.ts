@@ -8,7 +8,7 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'compact', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared'] as const
+const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared', 'avoided', 'short', 'shortBack'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
@@ -22,8 +22,8 @@ export const PRICE = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 } as co
 
 /** The prune alone, used for the prune switches' shares. */
 export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) - (t.rerun ?? 0)
-// The gate's saving (held) is already in the real cost: adding it would count it twice.
-export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0)
+// The sum of the rows under it; the gate's saving (held) is already in the real cost: adding it would count it twice.
+export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0) + (t.short ?? 0) - (t.shortBack ?? 0) + (t.avoided ?? 0)
 /** The modelled cost before cmon. */
 export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 
@@ -33,11 +33,20 @@ export const IMAGE_TOKENS = 1600
 // Measured over 498 compactions of 30 days: the 75th percentile size before a compaction, and the median size after it.
 export const COMPACT_AT = 245_000
 export const COMPACT_RESTART = 77_000
+// 2640 compactions in local transcripts, 2026-12-09: the first request after a compaction, its median cache read (the start that stays in the cache) and median summary length in chars (the summary is model output).
+export const COMPACT_CACHED = 25_000
+export const COMPACT_SUMMARY = estimateChars(12_450)
 
 /** How many compactions a session with no prune has made when the engine's body holds `full` tokens: it compacts at the ceiling and goes on at COMPACT_RESTART. */
 export function compactions(full: number, ceiling: number): number {
   if (!(ceiling > COMPACT_RESTART) || full <= ceiling) return 0
   return 1 + Math.floor((full - ceiling) / (ceiling - COMPACT_RESTART))
+}
+
+/** The body size of a session with no prune when the engine's body holds `full` tokens; the same guard and period as compactions(). */
+export function sawtooth(full: number, ceiling: number): number {
+  if (!(ceiling > COMPACT_RESTART) || full <= ceiling) return full
+  return COMPACT_RESTART + (full - ceiling) % (ceiling - COMPACT_RESTART)
 }
 
 /** The tokens of a request body, estimated from its length with each base64 image as IMAGE_TOKENS. */
@@ -62,7 +71,7 @@ export function parseSaved(text: string): SavedFile {
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   if (o.v !== 4) return zero()
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), compact: n(p.compact), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared) })
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared), avoided: n(p.avoided), short: n(p.short), shortBack: n(p.shortBack) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
     for (const [kind, value] of Object.entries(o.shorten)) {
@@ -76,7 +85,7 @@ export function parseSaved(text: string): SavedFile {
   return { v: 4, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, compact: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -283,9 +292,11 @@ export function savedTable(spans: unknown): string[] {
       row('Cost after cmon', t => short(t.cost ?? 0).padStart(11)),
       weighted('Net saved', netSaved),
       weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
-      weighted('  Cache rewrites', t => (t.shared ?? 0) - (t.rewrite ?? 0)),
+      weighted('  Shared start', t => t.shared ?? 0),
+      weighted('  Cache rewrites', t => -(t.rewrite ?? 0)),
       weighted('  Fetched again', t => -(t.rerun ?? 0)),
-      weighted('Compactions avoided', t => t.compact ?? 0),
+      weighted('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
+      weighted('  Compactions avoided', t => t.avoided ?? 0),
       row('Tokens removed', t => signed(t.removed - t.over + (t.aliasTokens ?? 0)).padStart(11)),
       ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
       row('Requests priced', t => String(t.steps ?? 0).padStart(11)),

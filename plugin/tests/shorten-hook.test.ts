@@ -47,6 +47,8 @@ test('a JSON cut saves the full text and a Read counts recovery once', async ($,
   expect(JSON.parse(b.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!).shorten['json-min']).toEqual({
     count: 1, before: GRAFANA_DASHBOARD.length, after, tokens: estimateChars(GRAFANA_DASHBOARD.length - after), recovered: 1,
   })
+  // A main-session cut credits 1 hour write per token removed; the read back charges 1 per token of the full text.
+  expect(JSON.parse(b.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!)).toMatchObject({ short: estimateChars(GRAFANA_DASHBOARD.length - after) * 2, shortBack: estimateChars(GRAFANA_DASHBOARD.length) * 2 })
   expect(b.events).toEqual(['shorten', 'shorten-read'])
 })
 

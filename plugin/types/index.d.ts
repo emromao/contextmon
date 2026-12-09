@@ -6,8 +6,8 @@ export type Flag = { keep: number } | { inside: true }
 /** stopped: no new jump (replacements go on). off: no replacement at all. */
 export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 'skill' | 'repeat' | 'file'; note?: string; run?: string }
 /** The settings pane's values: the config file and the session's status, as last read. */
-/** sent, removed, over and agent count tokens; cost, gain, loss, rewrite, compact and rerun count weighted tokens; steps counts priced requests. */
-export type Saved = { held: number; alias: number; aliasLine: number; aliasTokens: number; shared: number; sent: number; removed: number; over: number; agent: number; rewrite: number; rerun: number; compact: number; cost: number; gain: number; loss: number; steps: number }
+/** sent, removed, over and agent count tokens; cost, gain, loss, rewrite, rerun, shared, avoided, short and shortBack count weighted tokens; steps counts priced requests. */
+export type Saved = { held: number; alias: number; aliasLine: number; aliasTokens: number; shared: number; sent: number; removed: number; over: number; agent: number; rewrite: number; rerun: number; avoided: number; short: number; shortBack: number; cost: number; gain: number; loss: number; steps: number }
 export type ShortenTally = { count: number; before: number; after: number; tokens: number; recovered: number }
 export type SavedFile = Saved & { v?: 4; sub?: Saved; by?: Record<string, number>; shorten?: Record<string, ShortenTally> }
 // main and sub sum only the files with the split; split counts their days.

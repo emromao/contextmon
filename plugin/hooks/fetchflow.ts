@@ -6,7 +6,7 @@ import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sweepOld } from './saved'
+import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
@@ -769,7 +769,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       // shortcut: in the main session a copy still in context before the next jump stays uncounted, so removed reads high until that jump; count in-context copies when that matters.
       const raw = bodyTokens(text)
       const full = Math.max(0, raw - (r.copies ?? 0))
-      // The estimate of compactions avoided only: it changes no prune figure.
+      // The ceiling sets the compactions avoided and the sawtooth baseline the prune figures are priced against.
       // shortcut: a subagent request takes the main session's window, read the subagent's own window when the engine gives it to the hook.
       let window = 0
       try { window = (await $.session.usage()).context.window } catch { /* no estimate without a reading */ }
@@ -784,7 +784,9 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       const left = bodyTokens(body)
       // Over is only a body the prune made bigger than the engine's: copies lower removed, they never turn into a loss.
       const removed = Math.max(0, full - left), over = Math.max(0, left - raw)
-      noteSent(agent, { left, removed, over, ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
+      // Priced against a session with no prune, which compacts: right after its compaction a request can count a loss.
+      const base = sawtooth(full, ceiling)
+      noteSent(agent, { left, removed: Math.max(0, base - left), over: Math.max(0, left - (base < full ? base : raw)), ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
       void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)
   }
