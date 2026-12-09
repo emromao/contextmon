@@ -1,8 +1,8 @@
-// The compact suggestion: past the threshold's context percent, prompts carry reminder lines at rising
-// percentages, and the first user prompt after a main turn ended carries one too, until compaction or opt-out.
+// The compact suggestion: past the threshold's token count, prompts carry reminder lines as context
+// grows, and the first user prompt after a main turn ended carries one too, until compaction or opt-out.
 // The session opens an AskUserQuestion dialog with the header Compact. contextmon guards it, closes it at its deadline
 // and adds its text for the model; after a yes the session compacts once the turn ended, and 1 continue prompt restarts the work. The state lives in $.state per session id, so a
-// reload keeps the last reminder percent and remembers `off`.
+// reload keeps the last reminder token count and remembers `off`.
 import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
 
 import { lastRequestMs, registerCache, resetCache, sessionTtl } from './cache'
@@ -36,7 +36,7 @@ import {
 } from './rules'
 
 const STATE = { plugin: 'contextmon', key: 'ask' } as const
-// The context percent at the last Workflow gate, until a compaction.
+// The token count at the last Workflow gate, until a compaction.
 const GATE = { plugin: 'contextmon', key: 'gate' } as const
 
 // The compaction the user chose, until the main turn ends. $.state holds it too, under PENDING: a mod
@@ -70,38 +70,35 @@ async function pendingOf($: EngineInterface, id: string): Promise<Pending | unde
 // The compaction taken at the turn end, until its continue prompt: `typed` once a main turn started meanwhile.
 let taken: { typed: boolean } | undefined
 
-/** The threshold's percent, 0 when the suggestion is disabled. */
+/** The threshold in tokens, 0 when the suggestion is disabled. */
 function thresholdOf(cfg: Config): number {
-  return cfg.cpcEnabled ? cfg.cpcThresholdPct : 0
+  return cfg.cpcEnabled ? cfg.cpcThresholdTokens : 0
 }
 
 function asState(v: unknown): AskState {
   return v === 'off' || isArmed(v) ? v : 'idle'
 }
 
-/** The context tokens and percent of the window, as the status line counts them. */
-async function context($: EngineInterface): Promise<{ tokens: number; pct: number }> {
-  const c = (await $.session.usage()).context
-  const tokens = c.tokens ?? 0
-  return { tokens, pct: c.percent ?? (c.window > 0 ? (100 * tokens) / c.window : 0) }
+async function context($: EngineInterface): Promise<number> {
+  return (await $.session.usage()).context.tokens ?? 0
 }
 
 /** Rearms under the threshold or adds a reminder: the context has grown enough, or a user prompt follows an ended main turn. */
 async function armLine($: EngineInterface, userPrompt: boolean): Promise<string | undefined> {
   const id = await $.session.id()
-  const [cfg, ctx, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
+  const [cfg, tokens, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
   const threshold = thresholdOf(cfg)
   const state = asState(held.value)
-  const next = rearm(state, threshold, ctx.pct)
+  const next = rearm(state, threshold, tokens)
   if (next !== state) {
     await $.state.set({ ...STATE, id }, next, { ifVersion: held.version })
     return undefined
   }
-  if (!lineDue(state, threshold, ctx.pct, cfg.cpcRemindPts, userPrompt)) return undefined
+  if (!lineDue(state, threshold, tokens, cfg.cpcRemindTokens, userPrompt)) return undefined
   // The one write that arms sends the line: a reload or a racing prompt never sends it twice.
-  if (!(await $.state.set({ ...STATE, id }, { armed: Math.round(ctx.pct) }, { ifVersion: held.version })).isSet) return undefined
-  void logEvent($, 'arm', ctx.tokens)
-  return reminderLine(ctx.pct, threshold, cfg.cpcUrgencyPts)
+  if (!(await $.state.set({ ...STATE, id }, { armed: Math.round(tokens) }, { ifVersion: held.version })).isSet) return undefined
+  void logEvent($, 'arm', tokens)
+  return reminderLine(tokens, threshold, cfg.cpcUrgencyTokens)
 }
 
 /** Waits on the open dialog until its deadline: `late` past it. Fails open: no deadline on a clock or file error. */
@@ -128,30 +125,30 @@ async function untilDeadline($: EngineInterface, id: string, cfg: Config, dialog
 /** The session's Compact dialog: the guards, the dialog with its deadline, then contextmon's text for the model. */
 async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   const id = await $.session.id()
-  const [cfg, ctx, held, agents] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.agent.list().catch(() => [])])
+  const [cfg, tokens, held, agents] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.agent.list().catch(() => [])])
   const threshold = thresholdOf(cfg)
   const state = asState(held.value)
-  const refuse = (deny: string, reason: string): ToolCallResult => (void logEvent($, 'refused', ctx.tokens, reason), { deny })
+  const refuse = (deny: string, reason: string): ToolCallResult => (void logEvent($, 'refused', tokens, reason), { deny })
   if (e.agentId !== undefined) return refuse(SUBAGENT_TEXT, 'subagent')
   if (threshold === 0 || state === 'off') return refuse(OFF_TEXT, 'off')
   if (state === 'idle') return refuse(NOT_NOW_TEXT, 'idle')
   if (agents.some(a => a.status === 'running' || a.status === 'pending')) return refuse(BUSY_TEXT, 'busy')
   const shape = checkShape(e)
   if (shape !== undefined) return refuse(shape, 'shape')
-  void logEvent($, 'ask', ctx.tokens)
+  void logEvent($, 'ask', tokens)
   const dialog = next()
   // Past the deadline nobody awaits the abandoned dialog: its rejection is not an error.
   dialog.catch(() => undefined)
   const r = await untilDeadline($, id, cfg, dialog)
   const o: Outcome = r === 'late' ? { kind: 'timeout' } : outcomeOf(e, r)
-  void logEvent($, o.kind, ctx.tokens)
+  void logEvent($, o.kind, tokens)
   // Esc: the engine's own result goes back unchanged, the state stays armed.
   if (r !== 'late' && (o.kind === 'esc' || 'deny' in r)) return r
   // After `next` resolved, contextmon's text rides on the result: a deny then reads as a withheld result.
   const say = (text: string): ToolCallResult => (r === 'late' ? { deny: text } : ({ ...r, context: [...(r.context ?? []), text] } as ToolCallResult))
   if (o.kind === 'timeout') {
     if (cfg.cpcOnTimeout !== 'compact') return say(TIMEOUT_TEXT)
-    await setPending($, id, { instructions: yesInstructions(e), tokens: ctx.tokens, atMs: await $.clock.now() })
+    await setPending($, id, { instructions: yesInstructions(e), tokens, atMs: await $.clock.now() })
     return say(END_TURN_TEXT)
   }
   if (o.kind === 'next') return say(NOT_NOW_TEXT)
@@ -159,7 +156,7 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
     await $.state.set({ ...STATE, id }, 'off').catch((err: unknown) => logError($, `contextmon: the compact suggestion's off mark: ${err}`))
     return say(OFF_CHOSEN_TEXT)
   }
-  await setPending($, id, { instructions: o.instructions, tokens: ctx.tokens, atMs: await $.clock.now() })
+  await setPending($, id, { instructions: o.instructions, tokens, atMs: await $.clock.now() })
   return say(END_TURN_TEXT)
 }
 
@@ -168,16 +165,16 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
   // A resume continues a run that already started: compacting before it saves nothing.
   if (e.agentId !== undefined || (e as { resumeFromRunId?: unknown }).resumeFromRunId !== undefined) return undefined
   const id = await $.session.id()
-  const [cfg, ctx, held, gated] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...GATE, id })])
+  const [cfg, tokens, held, gated] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...GATE, id })])
   const threshold = thresholdOf(cfg)
   const state = asState(held.value)
   const gatedAt = typeof gated.value === 'number' ? gated.value : undefined
-  if (!gateDue(state, threshold, ctx.pct, gatedAt, cfg.cpcWorkflowPts, cfg.cpcRemindPts)) return undefined
+  if (!gateDue(state, threshold, tokens, gatedAt, cfg.cpcWorkflowTokens, cfg.cpcRemindTokens)) return undefined
   // Under the threshold the state is idle, and the dialog refuses an idle state: the gate arms it.
-  if (state === 'idle') await $.state.set({ ...STATE, id }, { armed: Math.round(ctx.pct) }, { ifVersion: held.version })
-  await $.state.set({ ...GATE, id }, Math.round(ctx.pct))
-  void logEvent($, 'refused', ctx.tokens, 'gate')
-  return gateText(ctx.pct, threshold)
+  if (state === 'idle') await $.state.set({ ...STATE, id }, { armed: Math.round(tokens) }, { ifVersion: held.version })
+  await $.state.set({ ...GATE, id }, Math.round(tokens))
+  void logEvent($, 'refused', tokens, 'gate')
+  return gateText(tokens, threshold)
 }
 
 /** Runs after the turn.complete hook returned: compacts, then 1 continue prompt unless the user typed meanwhile. */

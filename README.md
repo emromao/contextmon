@@ -36,12 +36,12 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
 | `enabled` | bool | true | off: no reminder, no dialog, no gate |
-| `cpcThresholdPct` | int | 15 | 1-100: context percent where reminders start |
+| `cpcThresholdTokens` | int | 200000 | 10000-2000000: context tokens where reminders start |
 | `cpcTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
 | `cpcOnTimeout` | string | `compact` | `nothing` or `compact` |
-| `cpcRemindPts` | int | 10 | 5-50: growth that sends the next reminder; the first user prompt after an ended turn sends one with no growth |
-| `cpcUrgencyPts` | int | 18 | 5-50: the wording steps up at 1x and 2x |
-| `cpcWorkflowPts` | int | 5 | 0 to 10; 0: a new Workflow never waits |
+| `cpcRemindTokens` | int | 50000 | 5000-500000: growth in tokens that sends the next reminder; the first user prompt after an ended turn sends one with no growth |
+| `cpcUrgencyTokens` | int | 100000 | 5000-500000: the wording steps up at 1x and 2x |
+| `cpcWorkflowTokens` | int | 25000 | 0-200000 tokens; 0: a new Workflow never waits |
 | `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |
 | `pruneThreshold` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
@@ -89,13 +89,13 @@ The pane matches each row against its current settings. The defaults are Pruning
 
 **Compact suggestion**
 
-| Level | Enabled | Threshold (%) | Timeout (min) | On timeout | Remind every (points) | Urgency step (points) | Workflow wait (points) |
+| Level | Enabled | Threshold (tokens) | Timeout (min) | On timeout | Remind every (tokens) | Urgency step (tokens) | Workflow wait (tokens) |
 |---|---|---:|---:|---|---:|---:|---:|
 | off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 |
-| low | on | 30 | 10 | nothing | 10 | 20 | 3 |
-| medium | on | 25 | 5 | compact | 10 | 20 | 3 |
-| high | on | 15 | 5 | compact | 10 | 18 | 5 |
-| max | on | 15 | 2 | compact | 5 | 10 | 10 |
+| low | on | 300000 | 10 | nothing | 50000 | 100000 | 15000 |
+| medium | on | 250000 | 5 | compact | 50000 | 100000 | 15000 |
+| high | on | 200000 | 5 | compact | 50000 | 100000 | 25000 |
+| max | on | 200000 | 2 | compact | 25000 | 50000 | 50000 |
 
 **Shorten tool output**
 
@@ -184,7 +184,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 
 ### Known limits
 
-- `cpcThresholdPct` is a percent of the model's context window: 20 is 40,000 tokens on a 200,000-token window and 200,000 tokens on a 1,000,000-token window. Raise it for a small window.
+- The compact threshold counts context tokens, the same on any window. Since Claude Code 2.1.337 the engine’s context percent counts against the auto-compact window, so contextmon uses no percent for compact suggestions.
 - With `cpcOnTimeout` `compact`, a dialog nobody answers compacts the session at the end of the turn, and contextmon then submits 1 continue prompt, also in an unattended session.
 - A note sends the model to a prune file under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add a Read allow rule for `<claude config dir>/contextmon/prune/`.
 - The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
@@ -332,7 +332,7 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `cpcThresholdPct`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindPts`, `cpcUrgencyPts`, `cpcWorkflowPts`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
+- Config keys: `enabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.

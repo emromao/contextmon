@@ -25,7 +25,7 @@ test('continue_turn_reaches_hooks', async ($, on) => {
   expect(await $.tool.call(compactCall())).toEqual({ deny: NOT_NOW_TEXT })
 })
 
-test('does_not_repeat_before_plus_ten', async ($, on) => {
+test('does_not_repeat_before_plus_50k', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
   await start($, clock)
@@ -33,13 +33,13 @@ test('does_not_repeat_before_plus_ten', async ($, on) => {
   await $.prompt.submit({ text: 'note', wait: false, origin: { kind: 'plugin', name: 'other' } } as never)
   expect(b.reminders()).toBe(1)
   expect(b.prompts[0]!.context?.filter(c => c.includes('header "Compact"')).length).toBe(1)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000 })
   expect(b.events).toEqual(['arm'])
 })
 
 test('a_write_between_read_and_arm_sends_no_line', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 30 })
+  const b = engine(on, { tokens: 275000 })
   b.onSet = mark => {
     b.onSet = undefined
     b.versions.set(mark, (b.versions.get(mark) ?? (b.marks.has(mark) ? 1 : 0)) + 1)
@@ -52,39 +52,39 @@ test('a_write_between_read_and_arm_sends_no_line', async ($, on) => {
 
   const second = await $.prompt.submit(typed())
   await clock.settle()
-  expect(second.context?.[0]).toContain('context at 30%, past your compact threshold of 15%')
+  expect(second.context?.[0]).toContain('context at 275k tokens, past your compact threshold of 200k')
   expect(b.events.filter(event => event === 'arm')).toEqual(['arm'])
 })
 
 test('task_notification_arms_and_a_prompt_at_plus_ten_repeats', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 23.4 })
+  const b = engine(on, { tokens: 240000.4 })
   for (const kind of ['peer', 'task-notification']) {
     await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
   }
   expect(b.prompts[0]!.context ?? []).toEqual([])
-  expect(b.prompts[1]!.context?.[0]).toContain('context at 23%, past your compact threshold of 15%')
-  expect(b.marks.get('ca-1')).toEqual({ armed: 23 })
-  b.s.pct = 33
+  expect(b.prompts[1]!.context?.[0]).toContain('context at 240k tokens, past your compact threshold of 200k')
+  expect(b.marks.get('ca-1')).toEqual({ armed: 240000 })
+  b.s.tokens = 290000
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(2)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 33 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 290000 })
   // The events log writes after its own awaits: settle them first.
   await clock.settle()
   expect(b.events).toEqual(['arm', 'arm'])
   for (const kind of ['bridge', 'scheduled-trigger', 'sdk']) {
-    b.s.pct += 10
+    b.s.tokens += 50000
     await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
   }
   expect(b.reminders()).toBe(4)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 53 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 390000 })
 })
 
 test('main_compaction_resets_armed_but_not_off', async ($, on) => {
   const messages = [{ role: 'user' as const, text: 'before', toolUses: [] }]
-  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]) })
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 275000 }]]) })
   await $.session.compact({ trigger: 'auto', agentId: 'a1', messages })
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000 })
   await $.session.compact({ trigger: 'manual', messages })
   expect(b.marks.get('ca-1')).toBe('idle')
   b.marks.set('ca-1', 'off')
@@ -99,7 +99,7 @@ test('new_session_after_clear_starts_idle', async ($, on) => {
   b.s.id = 'ca-2'
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(1)
-  expect(b.marks.get('ca-2')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-2')).toEqual({ armed: 275000 })
   expect(b.marks.get('ca-1')).toBe('off')
 })
 
@@ -107,10 +107,10 @@ test('rearms_under_threshold', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
   await start($, clock)
-  b.s.pct = 10
+  b.s.tokens = 175000
   await $.prompt.submit(typed())
   expect(b.marks.get('ca-1')).toBe('idle')
-  b.s.pct = 30
+  b.s.tokens = 275000
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(2)
 })
@@ -118,13 +118,13 @@ test('rearms_under_threshold', async ($, on) => {
 test('reload_keeps_state', async ($, on) => {
   const clock = mock.clock(on)
   // What earlier environments of this session left in $.state: no second line, `off` kept.
-  const b = engine(on, { pct: 29, marks: new Map<string, unknown>([['ca-1', { armed: 20 }]]) })
+  const b = engine(on, { tokens: 270000, marks: new Map<string, unknown>([['ca-1', { armed: 225000 }]]) })
   await start($, clock)
   expect(b.reminders()).toBe(0)
-  b.s.pct = 30
+  b.s.tokens = 275000
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(1)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000 })
   b.marks.set('ca-1', 'off')
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(1)
@@ -150,7 +150,7 @@ test('refuses_off', async ($, on) => {
 
 test('refuses_disabled', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }]]), config: { cpcEnabled: false }, pct: 90 })
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 275000 }]]), config: { cpcEnabled: false }, tokens: 575000 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
   expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
@@ -159,7 +159,7 @@ test('refuses_disabled', async ($, on) => {
 
 test('refuses_idle', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 10 })
+  const b = engine(on, { tokens: 175000 })
   await start($, clock)
   expect(await $.tool.call(compactCall())).toEqual({ deny: NOT_NOW_TEXT })
   expect(b.open.length).toBe(0)
@@ -175,7 +175,7 @@ test('refuses_background_work', async ($, on) => {
 
 test('a_postponed_ask_comes_back_at_the_first_user_prompt_after_the_turn_ended', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 21 })
+  const b = engine(on, { tokens: 230000 })
   await start($, clock)
   // The turn still runs, a subagent's turn ended, the user stopped the turn: no line.
   await $.turn.complete({ ...(turnEnd() as object), agentId: 'a1' } as never)
@@ -188,10 +188,10 @@ test('a_postponed_ask_comes_back_at_the_first_user_prompt_after_the_turn_ended',
   // Never by itself: only a user prompt carries the line.
   for (const kind of ['task-notification', 'scheduled-trigger']) await $.prompt.submit({ text: 'note', wait: false, origin: { kind } } as never)
   expect(b.reminders()).toBe(1)
-  b.s.pct = 24
+  b.s.tokens = 245000
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(2)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 24 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 245000 })
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(2)
 })
@@ -225,7 +225,7 @@ test('refuses_bad_shape', async ($, on) => {
 test('yes_compacts_after_turn', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
-  b.marks.set('gate:ca-1', 30)
+  b.marks.set('gate:ca-1', 275000)
   await start($, clock)
   const call = $.tool.call(compactCall())
   await clock.settle()
@@ -252,7 +252,7 @@ test('yes_compacts_after_turn', async ($, on) => {
 test('reload_keeps_pending', async ($, on) => {
   const clock = mock.clock(on)
   // A reload (/reload-plugins) after the yes: this instance's memory is empty, $.state still holds the choice.
-  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 30 }], ['pending:ca-1', { instructions: 'keep the plan', tokens: 5 }]]) })
+  const b = engine(on, { marks: new Map<string, unknown>([['ca-1', { armed: 275000 }], ['pending:ca-1', { instructions: 'keep the plan', tokens: 5 }]]) })
   await start($, clock)
   await $.turn.complete(turnEnd())
   await clock.settle()
@@ -286,7 +286,7 @@ test('next_goes_on', async ($, on) => {
   expect((await $.tool.call(bash('on'))).result).toEqual(BASH_OK)
   await $.turn.complete(turnEnd())
   await clock.settle()
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30, ended: true })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000, ended: true })
   expect(b.compacts.length).toBe(0)
   expect(b.continues()).toEqual([])
   await $.prompt.submit(typed())
@@ -316,7 +316,7 @@ test('esc_passes_through', async ($, on) => {
   const r = await call
   expect(r.isError).toBe(true)
   expect(r.context).toBe(undefined)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 30 })
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000 })
   await clock.settle()
   expect(b.events.at(-1)).toBe('esc')
   expect((await $.tool.call(bash('on'))).result).toEqual(BASH_OK)
@@ -387,7 +387,7 @@ test('compact_failure_still_continues', async ($, on) => {
 
 test('other_dialogs_untouched', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 10 })
+  const b = engine(on, { tokens: 175000 })
   await start($, clock)
   const call = $.tool.call(compactCall({ header: 'Library' }))
   await clock.settle()
@@ -400,13 +400,13 @@ test('other_dialogs_untouched', async ($, on) => {
 
 test('workflow_gate_near_the_threshold_arms_the_dialog_then_lets_the_same_call_pass', async ($, on) => {
   const clock = mock.clock(on)
-  const b = engine(on, { pct: 12 })
+  const b = engine(on, { tokens: 185000 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
   const first = (await $.tool.call(workflow())) as { deny?: string }
-  expect(first.deny).toBe(gateText(12, 15))
-  expect(b.marks.get('ca-1')).toEqual({ armed: 12 })
-  expect(b.marks.get('gate:ca-1')).toBe(12)
+  expect(first.deny).toBe(gateText(185000, 200000))
+  expect(b.marks.get('ca-1')).toEqual({ armed: 185000 })
+  expect(b.marks.get('gate:ca-1')).toBe(185000)
   const call = $.tool.call(compactCall())
   await clock.settle()
   expect(b.open.length).toBe(1)
@@ -417,23 +417,23 @@ test('workflow_gate_near_the_threshold_arms_the_dialog_then_lets_the_same_call_p
 })
 
 test('workflow_gate_skips_a_resume_a_subagent_a_small_context_and_off', async ($, on) => {
-  const b = engine(on, { pct: 30 })
+  const b = engine(on, { tokens: 275000 })
   expect(await $.tool.call(workflow({ resumeFromRunId: 'wf_abc123' }))).toEqual({ result: WORKFLOW_OK })
   expect(await $.tool.call(workflow({ agentId: 'a1' }))).toEqual({ result: WORKFLOW_OK })
-  b.s.pct = 9
+  b.s.tokens = 170000
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
-  b.s.pct = 30
+  b.s.tokens = 275000
   b.marks.set('ca-1', 'off')
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
   expect(b.events).toEqual([])
 })
 
 test('workflow_gate_opens_again_after_a_compaction', async ($, on) => {
-  const b = engine(on, { pct: 30, marks: new Map<string, unknown>([['gate:ca-1', 30]]) })
+  const b = engine(on, { tokens: 275000, marks: new Map<string, unknown>([['gate:ca-1', 275000]]) })
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
   expect(b.marks.get('gate:ca-1')).toBeNull()
-  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(30, 15))
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(275000, 200000))
 })
 
 test('a_failed_turn_end_clears_the_pending_mark', async ($, on) => {
@@ -455,7 +455,7 @@ test('a_failed_turn_end_clears_the_pending_mark', async ($, on) => {
 /** A mark an earlier process left in $.state, `minutes` old, then 1 finished main turn. */
 async function oldMark($: Engine, on: On, minutes?: number) {
   const clock = mock.clock(on)
-  const marks = new Map<string, unknown>([['ca-1', { armed: 30 }]])
+  const marks = new Map<string, unknown>([['ca-1', { armed: 275000 }]])
   const b = engine(on, { marks })
   const atMs = minutes === undefined ? {} : { atMs: clock.now() - minutes * 60_000 }
   marks.set('pending:ca-1', { instructions: 'keep the plan', tokens: 5, ...atMs })
