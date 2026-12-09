@@ -316,7 +316,7 @@ For tests and diagnosis only.
 | `prune` | `manual`, `turn-end`, `idle`, `inside`, `sub-inside`, `sub-silent` or `sub-turn-end` | Normal: no action. |
 | `prune-cut`, `prune-adopt` | A cut kind and count, or an adopted run count | Normal: no action. |
 | `prune-read`, `prune-rerun`, `prune-cache` | Tool name or total and extra cache writes | Normal: no action. |
-| `prune-gate`, `prune-break` | The break-even gate's numbers, or where the sent body first changed | Normal: no action. |
+| `prune-gate` | The break-even gate's numbers | Normal: no action. |
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
@@ -344,7 +344,6 @@ For tests and diagnosis only.
   - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-gate`: the break-even gate of an automatic jump; `tokens` is the removed estimate and the reason is `<rule> kept <n> grown <n> head <n> from <i>/<count> [unmeasured] pass|refuse`, or `<rule> off|marks|idle` with `tokens` 0 when the gate does not run. `unmeasured`: the stream has no measured request (the first after a plugin reload or a restart), so grown is 0 and the whole kept tail counts as written again.
-  - `prune-break`: a request whose sent messages differ from the stream's previous request before its end; `tokens` estimates the messages before the first change and the reason is `at <i>/<count> after <n> prev <count> jump|nojump role <role> len <before>><now>`, with the JSON lengths of the first changed message. A request with no jump whose only change is the previous request's last message logs none: it writes nothing extra.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump.
     [tools/breaks.py](tools/breaks.py) compares request records and reports cache breaks by cause and weighted cost.
     Run `python3 tools/breaks.py --days 3`.

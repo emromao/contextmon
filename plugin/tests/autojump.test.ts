@@ -486,30 +486,3 @@ fetchTest('G4 a jump with the gate off logs why it was not gated', async f => {
   await send(f, bodyOf(costlyEnd))
   expect(f.diag.filter(row => row.event === 'prune-gate').map(row => [row.tokens, row.reason])).toEqual([[0, 'turn-end off']])
 })
-
-fetchTest('K1 a changed old message logs prune-break at its index', async f => {
-  config(f, { pruneThreshold: 500000 })
-  await send(f)
-  await send(f, bodyOf(fresh.map((m, i) => i === 1 ? a('changed') : m)))
-  const breaks = f.diag.filter(row => row.event === 'prune-break')
-  expect(breaks.length).toBe(1)
-  expect(String(breaks[0]!.reason)).toMatch(/^at 1\/8 after \d+ prev 8 nojump role assistant len \d+>\d+$/)
-  expect((breaks[0]!.tokens as number) > 0).toBe(true)
-})
-
-fetchTest('K3 a request that changes only the previous last message logs no prune-break', async f => {
-  config(f, { pruneThreshold: 500000 })
-  await send(f)
-  await send(f, bodyOf([...fresh.slice(0, -1), u('changed last'), a('x'), u('y')]))
-  expect(f.diag.filter(row => row.event === 'prune-break')).toEqual([])
-})
-
-fetchTest('K2 an append-only request and a cache_control change log no prune-break', async f => {
-  config(f, { pruneThreshold: 500000 })
-  await send(f)
-  await send(f, bodyOf([...fresh, a('x'), u('y')]))
-  const marked = JSON.parse(bodyOf([...fresh, a('x'), u('y')]))
-  marked.messages[0].content[0].cache_control = { type: 'ephemeral' }
-  await send(f, JSON.stringify(marked))
-  expect(f.diag.filter(row => row.event === 'prune-break')).toEqual([])
-})
