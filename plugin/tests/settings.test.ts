@@ -22,11 +22,11 @@ test('bad_config_file_reads_as_defaults', async ($, on) => {
 
 test('config_change_applies_at_the_next_prompt', async ($, on) => {
   const clock = mock.clock(on)
-  const config: Partial<Config> = { cpcThresholdTokens: 400000 }
-  const b = engine(on, { config, tokens: 275000 })
+  const config: Partial<Config> = { cpcThresholdTokens: 200000 }
+  const b = engine(on, { config, tokens: 175000 })
   await start($, clock)
   expect(b.reminders()).toBe(0)
-  config.cpcThresholdTokens = 200000
+  config.cpcThresholdTokens = 150000
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(1)
 })

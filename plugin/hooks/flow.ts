@@ -71,23 +71,26 @@ async function pendingOf($: EngineInterface, id: string): Promise<Pending | unde
 let taken: { typed: boolean } | undefined
 
 /** The threshold in tokens, 0 when the suggestion is disabled. */
-function thresholdOf(cfg: Config): number {
-  return cfg.cpcEnabled ? cfg.cpcThresholdTokens : 0
+export function thresholdOf(cfg: Config, window: number): number {
+  if (!cfg.cpcEnabled) return 0
+  // The engine compacts a small window before a fixed threshold.
+  return window > 0 ? Math.min(cfg.cpcThresholdTokens, Math.floor(window / 2)) : cfg.cpcThresholdTokens
 }
 
 function asState(v: unknown): AskState {
   return v === 'off' || isArmed(v) ? v : 'idle'
 }
 
-async function context($: EngineInterface): Promise<number> {
-  return (await $.session.usage()).context.tokens ?? 0
+async function context($: EngineInterface) {
+  const { tokens, window } = (await $.session.usage()).context
+  return { tokens: tokens ?? 0, window }
 }
 
 /** Rearms under the threshold or adds a reminder: the context has grown enough, or a user prompt follows an ended main turn. */
 async function armLine($: EngineInterface, userPrompt: boolean): Promise<string | undefined> {
   const id = await $.session.id()
-  const [cfg, tokens, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
-  const threshold = thresholdOf(cfg)
+  const [cfg, { tokens, window }, held] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id })])
+  const threshold = thresholdOf(cfg, window)
   const state = asState(held.value)
   const next = rearm(state, threshold, tokens)
   if (next !== state) {
@@ -125,8 +128,8 @@ async function untilDeadline($: EngineInterface, id: string, cfg: Config, dialog
 /** The session's Compact dialog: the guards, the dialog with its deadline, then contextmon's text for the model. */
 async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   const id = await $.session.id()
-  const [cfg, tokens, held, agents] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.agent.list().catch(() => [])])
-  const threshold = thresholdOf(cfg)
+  const [cfg, { tokens, window }, held, agents] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.agent.list().catch(() => [])])
+  const threshold = thresholdOf(cfg, window)
   const state = asState(held.value)
   const refuse = (deny: string, reason: string): ToolCallResult => (void logEvent($, 'refused', tokens, reason), { deny })
   if (e.agentId !== undefined) return refuse(SUBAGENT_TEXT, 'subagent')
@@ -165,8 +168,8 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
   // A resume continues a run that already started: compacting before it saves nothing.
   if (e.agentId !== undefined || (e as { resumeFromRunId?: unknown }).resumeFromRunId !== undefined) return undefined
   const id = await $.session.id()
-  const [cfg, tokens, held, gated] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...GATE, id })])
-  const threshold = thresholdOf(cfg)
+  const [cfg, { tokens, window }, held, gated] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...GATE, id })])
+  const threshold = thresholdOf(cfg, window)
   const state = asState(held.value)
   const gatedAt = typeof gated.value === 'number' ? gated.value : undefined
   if (!gateDue(state, threshold, tokens, gatedAt, cfg.cpcWorkflowTokens, cfg.cpcRemindTokens)) return undefined
