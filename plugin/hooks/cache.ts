@@ -131,6 +131,7 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
       void addBy($, 'shareStartCache', blockRead - parts)
     }
     void addSaved($, { shared, cost, gain, loss, rewrite, avoided, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
+    if (avoided) void logEvent($, 'compact-avoided', Math.round(avoided), `ceiling ${ceiling} body ${input + read + write}${expired ? ' expired' : ''}`, agent)
     if (!jumped) return
     await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}`, agent)
   } catch (error) {
