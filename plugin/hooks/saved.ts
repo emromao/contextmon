@@ -267,9 +267,9 @@ const short = (n: number): string => {
 const share = (n: number, of: number): string => {
   if (of <= 0) return '—'
   const p = (100 * Math.abs(n)) / of
-  return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? '< 0.1' : digits(p)}%`
+  return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? '<0.1' : digits(p)}%`
 }
-// A value fits 11 columns ("421M / 549M") and a share 8 ("(< 0.1%)"); both align right.
+// A value fits 11 columns ("421M / 549M") and a share 8 ("(−<0.1%)"); both align right. The panel draws each field at that width.
 const withShare = (v: string, p: string): string => `${v.padStart(11)} ${`(${p})`.padStart(8)}`
 const shortCells = (tokens: string, cuts: string, reads: string): string => `${tokens.padStart(6)} ${cuts.padStart(4)} ${reads.padStart(5)}`
 const SHORT_COLS = shortCells('tokens', 'cuts', 'reads')
