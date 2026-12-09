@@ -5,7 +5,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 import { bodyTokens, PRICE, sawtooth } from '../hooks/saved'
 
 import { countMarks, type BodyMessage } from '../hooks/body'
-import { enterMainStep, registerCache } from '../hooks/cache'
+import { enterMainStep, noteSent, registerCache, resetCache } from '../hooks/cache'
 import { callHash } from '../hooks/reads'
 import { FETCH_TEXT, requestDry, requestPrune, resetFetch } from '../hooks/fetchflow'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
@@ -53,6 +53,33 @@ fetchTest('a body past the ceiling prices removed against the sawtooth, the day 
   expect(base).toBeLessThan(full)
   expect(first).toMatchObject({ left, removed: base - left, over: 0 })
   expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!)).toMatchObject({ sent: left, removed: full - left, over: 0 })
+})
+
+fetchTest('the ceiling is compared with the body in real tokens: the stream ratio scales it', async f => {
+  resetCache()
+  f.$.session.usage = async () => ({ context: { window: 100_000 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  // A priced request with k = 2: real tokens are twice the estimate.
+  await hook(f.$, { turnId: 't', index: 0, model: 'm', messageCount: 1 }, (() => {
+    noteSent(undefined, { left: 100, removed: 0, over: 0, ceiling: 0, readback: false })
+    return (async function* () { return { usage: { cache_read_input_tokens: 200 } } })()
+  }) as never).next()
+  await settle()
+  const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(200_000) }] }
+  const messages = [u('first'), call('big'), result, a('done'), u('next')]
+  await requestPrune(f.$, { keep: 0 })
+  const leave = enterMainStep(messages.length)
+  let first
+  try { await dispatch(f, eventOf(bodyOf(messages))); first = leave().sent } finally { leave() }
+  await settle()
+  const full = bodyTokens(given[0]!.init.body as string), left = bodyTokens(sent[0]!.init.body as string), base = sawtooth(full * 2, 100_000) / 2
+  // Below the ceiling in estimated tokens, past it in real ones.
+  expect(full).toBeLessThan(100_000)
+  expect(full * 2).toBeGreaterThan(100_000)
+  expect(first).toMatchObject({ left, removed: Math.max(0, base - left) })
+  expect(base).toBeLessThan(full)
+  resetCache()
 })
 
 fetchTest('other_requests_pass_as_the_same_object', async f => {

@@ -393,9 +393,9 @@ fetchTest('B2 pruneBreakEven lets a jump run that pays back', async f => {
   expect(f.rows.map(row => row.reason)).toEqual(['turn-end'])
 })
 
-fetchTest('B3 pruneBreakEven leaves a jump alone when no earlier request was measured', async f => {
+fetchTest('B3 pruneBreakEven passes a jump with no measured request when it pays back its whole kept tail', async f => {
   config(f, { pruneBreakEven: true })
-  await send(f, bodyOf(costlyEnd))
+  await send(f)
   expect(f.rows.map(row => row.reason)).toEqual(['turn-end'])
 })
 
@@ -471,10 +471,20 @@ fetchTest('G2 a gate pass logs 1 prune-gate that ends in pass', async f => {
   expect(String(gates[0]!.reason)).toMatch(/^turn-end kept \d+ grown \d+ head \d+ from \d+\/8 pass$/)
 })
 
-fetchTest('G3 a jump with no measured request logs an unmeasured gate', async f => {
+fetchTest('G3 a jump with no measured request is gated with the whole kept tail written again', async f => {
   config(f, { pruneBreakEven: true })
   await send(f, bodyOf(costlyEnd))
-  expect(f.diag.filter(row => row.event === 'prune-gate').map(row => [row.tokens, row.reason])).toEqual([[0, 'turn-end unmeasured']])
+  const gates = f.diag.filter(row => row.event === 'prune-gate')
+  expect(gates.length).toBe(1)
+  expect(String(gates[0]!.reason)).toMatch(/^turn-end kept \d+ grown 0 head \d+ from \d+\/9 unmeasured refuse$/)
+  expect(f.rows.map(row => row.reason)).toEqual(['break-even'])
+  expect(f.files.has(P1)).toBe(false)
+})
+
+fetchTest('G4 a jump with the gate off logs why it was not gated', async f => {
+  config(f)
+  await send(f, bodyOf(costlyEnd))
+  expect(f.diag.filter(row => row.event === 'prune-gate').map(row => [row.tokens, row.reason])).toEqual([[0, 'turn-end off']])
 })
 
 fetchTest('K1 a changed old message logs prune-break at its index', async f => {
@@ -483,8 +493,15 @@ fetchTest('K1 a changed old message logs prune-break at its index', async f => {
   await send(f, bodyOf(fresh.map((m, i) => i === 1 ? a('changed') : m)))
   const breaks = f.diag.filter(row => row.event === 'prune-break')
   expect(breaks.length).toBe(1)
-  expect(String(breaks[0]!.reason)).toMatch(/^at 1\/8 after \d+ prev 8 nojump$/)
+  expect(String(breaks[0]!.reason)).toMatch(/^at 1\/8 after \d+ prev 8 nojump role assistant len \d+>\d+$/)
   expect((breaks[0]!.tokens as number) > 0).toBe(true)
+})
+
+fetchTest('K3 a request that changes only the previous last message logs no prune-break', async f => {
+  config(f, { pruneThreshold: 500000 })
+  await send(f)
+  await send(f, bodyOf([...fresh.slice(0, -1), u('changed last'), a('x'), u('y')]))
+  expect(f.diag.filter(row => row.event === 'prune-break')).toEqual([])
 })
 
 fetchTest('K2 an append-only request and a cache_control change log no prune-break', async f => {

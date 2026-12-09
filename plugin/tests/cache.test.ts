@@ -4,7 +4,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 import { registerEntry } from '../hooks/entry'
 import { COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE } from '../hooks/saved'
 import { fake, settle } from './fake'
-import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, resetCache, registerCache, sessionTtl, ttlOf, usageCost } from '../hooks/cache'
+import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, ratio, resetCache, registerCache, sessionTtl, ttlOf, usageCost } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -181,6 +181,45 @@ for (const agent of [undefined, 'worker']) {
     }
   })
 }
+
+for (const agent of [undefined, 'kept-sub']) {
+  test('the first jump of an unknown stream books at most its kept tail, a known stream all its extra write: ' + (agent ?? 'main'), async () => {
+    resetCache()
+    const id = agent ?? 'kept-main', f = fake({ id })
+    Object.assign(f.$.session, { usage: async () => ({}) })
+    let hook!: HookFor<'turn.step'>
+    registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+    // k = 200 / 100 = 2: the kept tail of 30 estimated tokens is 60 real ones.
+    for (const [i, kept, extra] of [[0, 30, 60], [1, 30, 200], [2, undefined, 200]] as const) {
+      await hook(f.$, { turnId: 't', index: i, model: 'm', messageCount: 1, agentId: agent }, (() => {
+        if (agent) noteSubJump(agent, 0, kept)
+        else noteJump(0, kept)
+        noteSent(agent, { left: 100, removed: 0, over: 0, ceiling: 0, readback: false })
+        return (async function* () { return { usage: { cache_creation_input_tokens: 200 } } })()
+      }) as never).next()
+      await settle()
+      expect(f.rows.at(-1)?.reason).toBe('write 200, extra ' + extra)
+    }
+  })
+}
+
+test('ratio is the real over estimated tokens of the stream\'s last measured request, 1 when none', async () => {
+  resetCache()
+  const f = fake({ id: 'ratio' })
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  expect(ratio()).toBe(1)
+  for (const agent of [undefined, 'ratio-sub']) {
+    await hook(f.$, { turnId: 't', index: 0, model: 'm', messageCount: 1, agentId: agent }, (() => {
+      noteSent(agent, { left: 100, removed: 0, over: 0, ceiling: 0, readback: false })
+      return (async function* () { return { usage: { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 40 } } })()
+    }) as never).next()
+    await settle()
+  }
+  expect([ratio(), ratio('ratio-sub'), ratio('other')]).toEqual([1.5, 1.5, 1])
+  resetCache()
+  expect([ratio(), ratio('ratio-sub')]).toEqual([1, 1])
+})
 
 for (const agent of [undefined, 'priced-sub']) {
   test('every request prices usage and calibrates its note: ' + (agent ?? 'main'), async () => {

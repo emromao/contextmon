@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { dropJump, mainStep, noteJump, noteSent, noteSubJump } from './cache'
+import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
@@ -366,6 +366,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
+      // As in the main gate: the body from the first changed message is written again.
+      let same = 0
+      while (same < done.messages.length && done.messages[same] === messages[same]) same++
+      const subKept = estimate(done.messages, { start: Math.min(same, picked.runs[0]!.start), end: done.messages.length })
       copies += sumCopies(plan.runs)
       pool.runs.push(...plan.runs)
       if (pool.runs.length > SUB_RUNS_MAX) pool.runs.splice(0, pool.runs.length - SUB_RUNS_MAX)
@@ -382,7 +386,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       }
       jump = plan.calls
       void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason, agent)
-      if (agent !== undefined) noteSubJump(agent, growth(id, agent, text))
+      if (agent !== undefined) noteSubJump(agent, growth(id, agent, text), subKept)
     } catch {
       if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
       stopSub($, id, 'write')
@@ -541,6 +545,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
         }
         let runs: Span[] | undefined
+        let gateKept: number | undefined
         if (flag) {
           const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag)
           if (typeof picked === 'string') {
@@ -576,8 +581,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             why = '-'
             runs = picked.runs
             rule = picked.reason
-            // An expired cache writes all again with or without the jump. With no measured request the new part of this one is unknown, so the jump runs.
-            const grown = config.pruneBreakEven && canMark && !idleGap ? growth(id, agent, text) : undefined
+            // An expired cache writes all again with or without the jump. With no measured request (after a reload) the new part is unknown: the whole kept tail counts as written again.
+            const gated = config.pruneBreakEven && canMark && !idleGap
+            const measuredGrowth = gated ? growth(id, agent, text) : undefined
+            const grown = gated ? measuredGrowth ?? 0 : undefined
             if (grown !== undefined) {
               const dryPlan = planJump(messages, runs, { file: shownPrunePath((await pruneDir($)) + '/p0.md'), name: 'p0', sessionId: id, iso: '' })
               // Measured on the body the jump sends, from its first changed message: the notes and the text a run keeps are written again.
@@ -587,11 +594,12 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               // The cache mark stands before the first run, so a call that the note keeps in place is written again too.
               const from = Math.min(same, runs[0]!.start)
               const kept = estimate(after, { start: from, end: after.length })
+              gateKept = kept
               const removed = Math.max(0, estimate(messages, { start: from, end: messages.length }) - kept)
               // shortcut: the cuts of the jump (images, repeats, skills) are not priced, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
               const again = Math.max(0, kept - grown)
               const pass = paysBack(removed, again)
-              const gate = () => logEvent($, 'prune-gate', removed, `${rule} kept ${kept} grown ${grown} head ${estimate(messages, { start: 0, end: from })} from ${from}/${messages.length} ${pass ? 'pass' : 'refuse'}`)
+              const gate = () => logEvent($, 'prune-gate', removed, `${rule} kept ${kept} grown ${grown} head ${estimate(messages, { start: 0, end: from })} from ${from}/${messages.length}${measuredGrowth === undefined ? ' unmeasured' : ''} ${pass ? 'pass' : 'refuse'}`)
               if (pass) void gate()
               else {
                 why = `breakeven:${removed}/${again}`
@@ -605,7 +613,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
                 heldBack.set(id, first)
                 runs = undefined
               }
-            } else void logEvent($, 'prune-gate', 0, `${rule} unmeasured`)
+            } else void logEvent($, 'prune-gate', 0, `${rule} ${!config.pruneBreakEven ? 'off' : !canMark ? 'marks' : 'idle'}`)
           }
         }
         if (runs) {
@@ -637,7 +645,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               jump = plan.calls
               void logEvent($, 'prune', plan.tokens, rule)
               void addBy($, rule === 'inside' ? 'pruneInsideTurn' : rule === 'idle' ? 'pruneIdle' : 'pruneEnabled', plan.tokens)
-              noteJump(growth(id, agent, text))
+              noteJump(growth(id, agent, text), gateKept)
             } else why = 'failed'
           }
         }
@@ -697,7 +705,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (previous) {
         let d = 0
         while (d < previous.length && d < sentNow.length && previous[d] === sentNow[d]) d++
-        if (d < previous.length) void logEvent($, 'prune-break', estimate(messages, { start: 0, end: d }), `at ${d}/${messages.length} after ${estimate(messages, { start: d, end: messages.length })} prev ${previous.length} ${newFirst !== undefined ? 'jump' : 'nojump'}`)
+        // A change of only the previous last message, with no jump, costs nothing: usage shows no extra write.
+        if (d < previous.length && !(newFirst === undefined && d === previous.length - 1)) void logEvent($, 'prune-break', estimate(messages, { start: 0, end: d }), `at ${d}/${messages.length} after ${estimate(messages, { start: d, end: messages.length })} prev ${previous.length} ${newFirst !== undefined ? 'jump' : 'nojump'} role ${messages[d]?.role ?? '-'} len ${previous[d]!.length}>${sentNow[d]?.length ?? 0}`)
       } else if (sentBefore.size >= 200) sentBefore.delete(sentBefore.keys().next().value!)
       sentBefore.set(key, sentNow)
       if (rewritten === undefined) return readback ? { readback: true as const } : undefined
@@ -790,7 +799,10 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       let window = 0
       try { window = (await $.session.usage()).context.window } catch { /* no estimate without a reading */ }
       const ceiling = r.sub === true ? window : Math.min(COMPACT_AT, window)
-      const count = compactions(full, ceiling)
+      // shortcut: the ratio of the sent body stands in for the removed text's own ratio, measure the removed text when the row drifts.
+      const kk = ratio(agent)
+      const real = full * kk
+      const count = compactions(real, ceiling)
       const key = streamKey(await $.session.id(), agent)
       const prev = measured.get(key)
       const fresh = prev !== undefined && count > prev.compactions
@@ -801,7 +813,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       // Over is only a body the prune made bigger than the engine's: copies lower removed, they never turn into a loss.
       const removed = Math.max(0, full - left), over = Math.max(0, left - raw)
       // Priced against a session with no prune, which compacts: right after its compaction a request can count a loss.
-      const base = sawtooth(full, ceiling)
+      const base = sawtooth(real, ceiling) / kk
       noteSent(agent, { left, removed: Math.max(0, base - left), over: Math.max(0, left - (base < full ? base : raw)), ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
       void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
     })().catch(() => undefined)
