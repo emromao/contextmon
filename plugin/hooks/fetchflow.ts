@@ -366,6 +366,10 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
+      // As in the main gate: the body from the first changed message is written again.
+      let same = 0
+      while (same < done.messages.length && done.messages[same] === messages[same]) same++
+      const subKept = estimate(done.messages, { start: Math.min(same, picked.runs[0]!.start), end: done.messages.length })
       copies += sumCopies(plan.runs)
       pool.runs.push(...plan.runs)
       if (pool.runs.length > SUB_RUNS_MAX) pool.runs.splice(0, pool.runs.length - SUB_RUNS_MAX)
@@ -382,7 +386,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       }
       jump = plan.calls
       void logEvent($, 'prune', plan.tokens, 'sub-' + picked.reason, agent)
-      if (agent !== undefined) noteSubJump(agent, growth(id, agent, text))
+      if (agent !== undefined) noteSubJump(agent, growth(id, agent, text), subKept)
     } catch {
       if (file !== undefined) await $.process.run(['rm', '-f', '--', file], RUN).catch(() => undefined)
       stopSub($, id, 'write')
