@@ -7,7 +7,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
   const runs: string[][] = []
   const events: string[] = []
   const rows: Record<string, unknown>[] = []
-  // The diagnostic prune-gate and prune-break rows, kept apart so that rows holds the decisions.
+  // The diagnostic prune-gate rows, kept apart so that rows holds the decisions.
   const diag: Record<string, unknown>[] = []
   const toasts: string[] = []
   const logs: string[] = []
@@ -63,7 +63,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
         if (argv[0] === 'rm') for (const path of argv.slice(3)) files.delete(path)
         try {
           const row = JSON.parse(argv.at(-1)!) as Record<string, unknown> | null
-          if (row?.event === 'prune-gate' || row?.event === 'prune-break') diag.push(row)
+          if (row?.event === 'prune-gate') diag.push(row)
           else if (typeof row?.event === 'string') {
             events.push(row.event)
             rows.push(row)
