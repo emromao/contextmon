@@ -5,7 +5,7 @@ export type Block = { type: string; [field: string]: unknown }
 
 const TOOLS: readonly string[] = ['Bash', 'Grep', 'Glob', 'WebFetch']
 export const FILE_VIEWS: readonly string[] = ['cat', 'sed', 'head', 'tail', 'nl']
-// An MCP tool whose first or last word is one of these reads or writes one thing: the Skip Trim MCP r/w row passes it whole.
+// An MCP tool with one of these words reads or writes one thing: the Skip Trim MCP r/w row passes it whole.
 const RW_WORDS: ReadonlySet<string> = new Set('get read fetch retrieve export create update delete put write edit set add remove post upload download'.split(' '))
 
 export const textOf = (content: unknown): string | undefined => {
@@ -24,7 +24,7 @@ export function shortenTool(tool: string): boolean {
   const name = /^mcp__.+?__(.+)$/.exec(tool)?.[1]
   if (name === undefined) return false
   const words = name.replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_]+/)
-  return !RW_WORDS.has(words[0]!) && !RW_WORDS.has(words[words.length - 1]!)
+  return !words.some(word => RW_WORDS.has(word))
 }
 
 /** Whether a Bash command is a file view the model asked for: its first word is cat, sed, head, tail or nl. */

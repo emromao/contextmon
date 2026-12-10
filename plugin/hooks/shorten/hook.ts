@@ -25,7 +25,7 @@ async function recovered($: EngineInterface, agentId: string | undefined, text: 
   }
 }
 
-async function shorten($: EngineInterface, e: SessionAppendInput) {
+export async function shorten($: EngineInterface, e: SessionAppendInput) {
   const agent = e.agentId ?? 'main'
   const results = e.message.content.flatMap((block, i) => {
     if (block.type !== 'tool_result') return []

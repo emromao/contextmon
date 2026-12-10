@@ -22,11 +22,12 @@ test('shorten_tools: shell, search, fetch and MCP tools but the read/write ones;
   }
 })
 
-test('mcp_rw_skip: an MCP tool whose first or last word is a read/write word passes whole', () => {
+test('mcp_rw_skip: an MCP tool with a read/write word passes whole', () => {
   const rw = ['getRecord', 'get-record', 'get_record', 'GETRecord', 'recordFetch', 'retrieve_page', 'get_page', 'read', 'export_page', 'issue_read', 'create_page', 'put', 'update_page', 'delete_page', 'write_file', 'edit_file', 'set_value', 'add_comment', 'remove_tag', 'post', 'upload_file', 'download_file']
   const trimmed = ['search_content', 'list_issues', 'lookup', 'recall', 'list_my_repos', 'readme_lookup', 'getter']
   for (const name of rw) expect(shortenTool(`mcp__srv__${name}`)).toBe(false)
   for (const name of trimmed) expect(shortenTool(`mcp__srv__${name}`)).toBe(true)
+  expect(shortenTool('mcp__a__b__get_x')).toBe(false)
   // The server part is no tool word: a server named get or read still trims.
   expect(shortenTool('mcp__get__search_content')).toBe(true)
   expect(shortenTool('mcp__plugin_x_read__lookup')).toBe(true)
