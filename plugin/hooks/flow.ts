@@ -276,7 +276,7 @@ export function registerFlow(on: On): void {
           $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
         } else {
           void logEvent($, 'dropped', p.tokens)
-          await $.ui.toast(`contextmon: the compaction you chose did not run: the turn ended (${e.reason}). Ask again in the next Compact dialog.`)
+          await $.ui.toast(`contextmon: the pending compaction was dropped: the turn ended (${e.reason}). Ask again in the next Compact dialog.`)
         }
       }
       // The turn ended with the ask still open (held, refused, answered "Next boundary") or its yes dropped: the next user prompt carries the line again.

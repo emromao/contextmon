@@ -345,6 +345,21 @@ test('afk_is_timeout', async ($, on) => {
   expect(b.events.at(-1)).toBe('timeout')
 })
 
+test('an_aborted_timeout_compaction_drops_with_a_source_neutral_toast', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { config: { cpcOnTimeout: 'compact' } })
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact', { afkTimeoutMs: 60_000 })
+  expect((await call).context).toEqual([END_TURN_TEXT])
+  await $.turn.complete(turnEnd('aborted'))
+  await clock.settle()
+  expect(b.compacts.length).toBe(0)
+  expect(b.events.at(-1)).toBe('dropped')
+  expect(b.toasts).toContain('contextmon: the pending compaction was dropped: the turn ended (aborted). Ask again in the next Compact dialog.')
+})
+
 test('aborted_turn_drops', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
@@ -358,7 +373,7 @@ test('aborted_turn_drops', async ($, on) => {
   expect(b.compacts.length).toBe(0)
   expect(b.continues()).toEqual([])
   expect(b.events.at(-1)).toBe('dropped')
-  expect(b.toasts).toContain('contextmon: the compaction you chose did not run: the turn ended (aborted). Ask again in the next Compact dialog.')
+  expect(b.toasts).toContain('contextmon: the pending compaction was dropped: the turn ended (aborted). Ask again in the next Compact dialog.')
   // The next user prompt carries the line again.
   expect(b.marks.get('ca-1')).toEqual({ armed: 275000, ended: true })
   expect((await $.tool.call(bash('later'))).result).toEqual(BASH_OK)
