@@ -1,0 +1,283 @@
+// The loop handoff guard of the main session: reads after N requests with reads are refused with the
+// brief template; writes, subagents' calls and other Agent types pass; a contextmon:scout brief needs its 5
+// fields; a new prompt or a scout's report resets the count. N = 2 in every test.
+import { expect, test } from 'claude-code/testing'
+import type { EngineInterface, On } from 'claude-code'
+
+import { fake, settle } from './fake'
+import { handoffText, nudgeText, repeatHandoffText } from '../hooks/handoff/count'
+import { noteMainStep, registerLoopHandoff } from '../hooks/handoff/hook'
+import { registerCache } from '../hooks/cache'
+
+const OPUS = 'claude-opus-5-5'
+const HAIKU = 'claude-haiku-5-5'
+const RAN = { result: 'ran' }
+const DENY = { deny: handoffText(2) }
+const REPEAT = { deny: repeatHandoffText }
+const BRIEF = 'Goal: why the pod restarts\nHypothesis: none\nKnown: it restarts\nChecks: the logs\nStop: the cause found'
+
+type Hook = ($: EngineInterface, e: unknown, next: unknown) => unknown
+
+/** A matcher as the engine reads it: an array any of its values, a RegExp a present value as a string, else each key equal. */
+function matches(matcher: unknown, value: unknown): boolean {
+  if (Array.isArray(matcher)) return matcher.some(one => matches(one, value))
+  if (matcher instanceof RegExp) return value !== undefined && matcher.test(String(value))
+  if (typeof matcher !== 'object' || matcher === null) return matcher === value
+  return Object.entries(matcher).every(([key, want]) => matches(want, (value as Record<string, unknown> | undefined)?.[key]))
+}
+
+/** The guard and the step usage under the config `values` (the switch On, N = 2 unless set); `logs` holds the event lines. */
+function guardEngine(values: Record<string, unknown> = {}) {
+  const { $: base, rows: logs, logs: uiLogs } = fake()
+  const agents: { id: string; type: string; description: string; status: string; parentId?: string }[] = []
+  const box = { values: { loopHandoff: true, loopHandoffCalls: 2, loopHandoffStop: 2, ...values } as Record<string, unknown>, main: OPUS, fail: false }
+  const $ = {
+    ...base,
+    session: {
+      ...base.session,
+      model: async () => {
+        if (box.fail) throw new Error('model boom')
+        return box.main
+      },
+      usage: async () => ({ context: { tokens: 50_000, window: 200_000 } }),
+    },
+    agent: { list: async () => agents },
+    fs: { ...base.fs, read: async (path: string) => path.endsWith('/contextmon/config.json') ? JSON.stringify(box.values) : base.fs.read(path) },
+  } as unknown as EngineInterface
+  const hooks: { event: string; matcher: unknown; hook: Hook }[] = []
+  const on = ((event: string, matcher: unknown, hook?: Hook) => {
+    hooks.push(hook === undefined ? { event, matcher: {}, hook: matcher as Hook } : { event, matcher, hook })
+    return { catch: () => undefined }
+  }) as unknown as On
+  registerCache(on)
+  registerLoopHandoff(on)
+  const first = (event: string, e: unknown) => hooks.find(h => h.event === event && matches(h.matcher, e))
+  /** One tool call; the tool beneath answers `result`. */
+  const call = async (e: Record<string, unknown>, result: unknown = RAN) => {
+    const hook = first('tool.call', e)
+    return hook === undefined ? result : hook.hook($, e, async () => result)
+  }
+  const read = (agentId?: string) => call({ tool: 'Read', file_path: '/var/log/app.log', ...(agentId === undefined ? {} : { agentId }) })
+  const bash = (command: string) => call({ tool: 'Bash', command })
+  const agent = (type: string, prompt: string, result: unknown = RAN) => call({ tool: 'Agent', description: 'check the logs', prompt, subagent_type: type }, result)
+  const submit = async () => {
+    const e = { text: 'go', origin: { kind: 'composer' } }
+    const hook = first('prompt.submit', e)
+    return hook === undefined ? e : hook.hook($, e, async (x: typeof e) => x)
+  }
+  const complete = async (agentId: string) => {
+    const e = { agentId, turnId: 't1', answer: 'found it', durationMs: 1, isAborted: false, reason: 'answer' }
+    const hook = first('turn.complete', e)
+    return hook === undefined ? { text: e.answer } : hook.hook($, e, async () => ({ text: e.answer }))
+  }
+  /** One model request of subagent `agentId`, for its step totals. */
+  const step = async (agentId: string, model: string) => {
+    const e = { turnId: 't1', index: 0, model, messageCount: 1, agentId }
+    const usage = { input_tokens: 100, cache_read_input_tokens: 2000, cache_creation_input_tokens: 300, output_tokens: 40, model }
+    const bottom = async function* () {
+      return { turnId: 't1', index: 0, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage }
+    }
+    const gen = first('turn.step', e)!.hook($, e, bottom) as AsyncGenerator<unknown, unknown>
+    let r = await gen.next()
+    while (r.done !== true) r = await gen.next()
+  }
+  return { box, agents, logs, uiLogs, read, bash, agent, submit, complete, step }
+}
+
+const done = (agentId: string) => ({ result: { status: 'completed', agentId, content: [{ type: 'text', text: 'found it' }] } })
+const launched = (agentId: string) => ({ result: { status: 'async_launched', agentId } })
+
+test('loop_handoff_refuses: 2 requests pass, the next gives one brief and log with main\'s context', async () => {
+  const k = guardEngine({ loopHandoffStop: 1 })
+  await k.submit()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.bash('kubectl logs pod-1 --tail 50')).toEqual(RAN)
+  noteMainStep()
+  expect(await Promise.all([k.read(), k.read()])).toEqual([DENY, REPEAT])
+  await settle()
+  expect(k.logs.map(l => [l.event, l.tool, l.agent, l.calls, l.tokens])).toEqual([['handoff-stop', 'Read', undefined, '3', 50_000]])
+  noteMainStep()
+  expect(await k.read()).toEqual(DENY)
+})
+
+test('loop_handoff_nudge: after the target the first read carries 1 note, once per count; a new prompt gives it again', async () => {
+  const k = guardEngine({ loopHandoffStop: 4 })
+  const NOTE = { ...RAN, context: [nudgeText(2, 2)] }
+  await k.submit()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await Promise.all([k.read(), k.read()])).toEqual([NOTE, RAN])
+  noteMainStep()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual({ deny: handoffText(4) })
+  await k.submit()
+  await k.read()
+  noteMainStep()
+  await k.read()
+  noteMainStep()
+  expect(await k.read()).toEqual(NOTE)
+})
+
+test('loop_handoff_stop: a non-number stop falls back to 20', async () => {
+  const k = guardEngine({ loopHandoffStop: 'invalid' })
+  await k.submit()
+  for (let i = 0; i < 20; i++) {
+    expect(await k.read()).toEqual(i === 2 ? { ...RAN, context: [nudgeText(2, 2)] } : RAN)
+    noteMainStep()
+  }
+  expect(await k.read()).toEqual({ deny: handoffText(20) })
+})
+
+test('loop_handoff_write: a write after the refusal runs', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read()
+  noteMainStep()
+  await k.read()
+  noteMainStep()
+  expect(await k.read()).toEqual(DENY)
+  expect(await k.bash('echo hi > out.txt')).toEqual(RAN)
+  expect(await k.bash('kubectl apply -f x.yaml')).toEqual(RAN)
+})
+
+test('loop_handoff_writes: a name in Always a write never counts and is never refused; a non-string is empty', async () => {
+  const k = guardEngine({ loopHandoffWrites: 'deploy-wrap other' })
+  await k.submit()
+  for (let i = 0; i < 4; i++) expect(await k.bash("deploy-wrap web1 'cat /etc/x'")).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.bash("deploy-wrap web1 'cat /etc/x'")).toEqual(RAN)
+  expect(await k.read()).toEqual(DENY)
+  const bad = guardEngine({ loopHandoffWrites: ['deploy-wrap'] })
+  await bad.submit()
+  await bad.bash("deploy-wrap web1 'cat /etc/x'")
+  noteMainStep()
+  await bad.read()
+  noteMainStep()
+  expect(await bad.bash("deploy-wrap web1 'cat /etc/x'")).toEqual(DENY)
+})
+
+test('loop_handoff_parallel: reads in one request all run, including more than N', async () => {
+  const k = guardEngine()
+  await k.submit()
+  expect(await k.read()).toEqual(RAN)
+  expect(await k.read()).toEqual(RAN)
+  expect(await Promise.all([k.read(), k.read(), k.read(), k.read()])).toEqual([RAN, RAN, RAN, RAN])
+})
+
+test('loop_handoff_prompt: a new prompt resets the count', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read()
+  noteMainStep()
+  await k.read()
+  noteMainStep()
+  expect(await k.read()).toEqual(DENY)
+  await k.submit()
+  expect(await k.read()).toEqual(RAN)
+  expect(await k.read()).toEqual(RAN)
+})
+
+test('loop_handoff_scout_return: a foreground scout\'s return resets, logged once with its requests', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read()
+  noteMainStep()
+  await k.read()
+  noteMainStep()
+  expect(await k.read()).toEqual(DENY)
+  await k.step('sc-f', HAIKU)
+  await k.step('sc-f', HAIKU)
+  k.agents.push({ id: 'sc-f', type: 'contextmon:scout', description: 'check the logs', status: 'completed' })
+  // A foreground scout's run ends (turn.complete), then its Agent call resolves: one return line.
+  await k.complete('sc-f')
+  expect(await k.agent('contextmon:scout', BRIEF, done('sc-f'))).toEqual(done('sc-f'))
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual(DENY)
+  await settle()
+  const returns = k.logs.filter(l => l.event === 'scout-return')
+  expect(returns.map(l => [l.agent, l.model, l.calls, l.read, l.write, l.in, l.out])).toEqual([['sc-f', HAIKU, '2', '4000', '600', '200', '80']])
+})
+
+test('loop_handoff_background: a background scout\'s launch does not reset, its completion does', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read()
+  noteMainStep()
+  await k.read()
+  noteMainStep()
+  expect(await k.agent('contextmon:scout', BRIEF, launched('sc-b'))).toEqual(launched('sc-b'))
+  expect(await k.read()).toEqual(DENY)
+  k.agents.push({ id: 'sc-b', type: 'contextmon:scout', description: 'check the logs', status: 'completed' })
+  k.agents.push({ id: 'ex-1', type: 'Explore', description: 'find the files', status: 'completed' })
+  await k.complete('ex-1')
+  expect(await k.read()).toEqual(REPEAT)
+  await k.complete('sc-b')
+  expect(await k.read()).toEqual(RAN)
+  expect(await k.read()).toEqual(RAN)
+})
+
+test('loop_handoff_brief: a scout brief without Stop: is refused naming Stop, a full one runs, an Explore brief runs', async () => {
+  const k = guardEngine()
+  await k.submit()
+  const refused = (await k.agent('contextmon:scout', 'Goal: x\nHypothesis: none\nKnown: y\nChecks: z')) as { deny: string }
+  expect(refused.deny).toContain('Stop:')
+  expect(refused.deny).not.toContain('lacks a filled Goal:')
+  expect(await k.agent('contextmon:scout', BRIEF)).toEqual(RAN)
+  expect(await k.agent('Explore', 'find the files')).toEqual(RAN)
+  await settle()
+  expect(k.logs.map(l => [l.event, l.tool])).toEqual([['handoff-brief', 'Agent']])
+})
+
+test('loop_handoff_subagent: a subagent\'s reads never count', async () => {
+  const k = guardEngine()
+  await k.submit()
+  for (let i = 0; i < 5; i++) {
+    expect(await k.read('sub-1')).toEqual(RAN)
+    noteMainStep()
+  }
+  expect(await k.read()).toEqual(RAN)
+  noteMainStep()
+  expect(await k.read()).toEqual(RAN)
+})
+
+test('loop_handoff_off: the switch turned Off between 2 calls: no refusal', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read()
+  noteMainStep()
+  await k.read()
+  noteMainStep()
+  k.box.values = { ...k.box.values, loopHandoff: false }
+  expect(await k.read()).toEqual(RAN)
+  expect(await k.read()).toEqual(RAN)
+  expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)
+})
+
+test('loop_handoff_haiku: a Haiku main model is idle and a non-Haiku model guards', async () => {
+  const k = guardEngine()
+  await k.submit()
+  k.box.main = 'Custom-HAIKU-model'
+  expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)
+  k.box.main = OPUS
+  expect((await k.agent('contextmon:scout', 'Goal: x') as { deny: string }).deny).toContain('Stop:')
+})
+
+test('loop_handoff_throw: a throw inside the check lets the call run, and logs the error', async () => {
+  const k = guardEngine()
+  k.box.fail = true
+  await k.submit()
+  for (let i = 0; i < 4; i++) expect(await k.read()).toEqual(RAN)
+  expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)
+  expect(k.uiLogs.some(line => line.includes('loop handoff') && line.includes('model boom'))).toBe(true)
+})

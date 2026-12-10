@@ -2,6 +2,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
+import { noteMainStep, noteSubStep } from './handoff/hook'
 import { addBy, addSaved, COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
@@ -204,7 +205,10 @@ export function registerCache(on: On): void {
         const { grown, kept } = subJumps.get(step.agentId) ?? {}, jumped = subJumps.delete(step.agentId)
         const sent = subSent.get(step.agentId)
         subSent.delete(step.agentId)
-        if (result?.usage) void priceStep($, result.usage, at, { jumped, grown, kept, sent }, step.agentId)
+        if (result?.usage) {
+          noteSubStep(step.agentId, result.usage)
+          void priceStep($, result.usage, at, { jumped, grown, kept, sent }, step.agentId)
+        }
       }
       await alarm(streams, $, step.agentId, at, result.usage)
       return result
@@ -214,6 +218,7 @@ export function registerCache(on: On): void {
     try {
       void at.then(t => { if (Number.isFinite(t)) last = t })
       const result = yield* next(step)
+      noteMainStep()
       const jump = leave()
       if (result.usage) void priceStep($, result.usage, at, jump)
       await alarm(streams, $, undefined, at, result.usage)

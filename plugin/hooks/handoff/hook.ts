@@ -1,0 +1,171 @@
+import type { EngineInterface, On, TurnUsage } from 'claude-code'
+
+import { readConfig, type Config } from '../config'
+import { logError, logEvent } from '../events'
+import { TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, repeatHandoffText } from './count'
+
+type StepTotals = { model: string; calls: number; read: number; write: number; input: number; output: number }
+
+const totals = new Map<string, StepTotals>()
+
+/** Adds one response's `usage` to agent `agentId`'s totals. */
+export function noteSubStep(agentId: string, usage: TurnUsage): void {
+  const t = totals.get(agentId) ?? { model: usage.model, calls: 0, read: 0, write: 0, input: 0, output: 0 }
+  totals.set(agentId, {
+    model: usage.model,
+    calls: t.calls + 1,
+    read: t.read + usage.cache_read_input_tokens,
+    write: t.write + usage.cache_creation_input_tokens,
+    input: t.input + usage.input_tokens,
+    output: t.output + usage.output_tokens,
+  })
+}
+
+const SCOUT = 'contextmon:scout'
+
+// Closed main requests with reads since the last prompt or scout report.
+let count = 0
+let readInStep = false
+let refusedInStep = false
+// The target note was given since the last prompt or scout report.
+let nudged = false
+
+export function noteMainStep(): void {
+  if (readInStep) count += 1
+  readInStep = false
+  refusedInStep = false
+}
+
+function reset(): void {
+  count = 0
+  readInStep = false
+  refusedInStep = false
+  nudged = false
+}
+
+// Each scout's totals at its last logged return: a later return (a SendMessage reply) logs only its own requests.
+const logged = new Map<string, StepTotals>()
+
+/** The target and hard stop for requests with reads, or undefined when the guard is Off or idle. */
+async function limit($: EngineInterface, given?: Config) {
+  const cfg = given ?? await readConfig($)
+  if (!cfg.loopHandoff || /haiku/i.test(await $.session.model())) return undefined
+  return { target: cfg.loopHandoffCalls, stop: Math.max(cfg.loopHandoffCalls, cfg.loopHandoffStop) }
+}
+
+/** A main read's verdict: the refusal at the stop, the target note, or undefined: the call runs. */
+async function refusal($: EngineInterface, tool: string, values: Config): Promise<{ deny: string } | { note: string } | undefined> {
+  const limits = await limit($, values)
+  if (limits === undefined) return undefined
+  const { target, stop } = limits
+  if (count < stop) {
+    readInStep = true
+    if (nudged || count < target) return undefined
+    nudged = true
+    return { note: nudgeText(count, target) }
+  }
+  if (refusedInStep) return { deny: repeatHandoffText }
+  // Claim the brief before awaiting usage so parallel calls cannot duplicate it.
+  refusedInStep = true
+  const calls = count + 1
+  try {
+    const tokens = (await $.session.usage()).context.tokens
+    void logEvent($, 'handoff-stop', tokens ?? 0, undefined, undefined, { tool, calls: String(calls) })
+  } catch (err) {
+    logError($, `contextmon: the loop handoff's refusal log: ${err}`)
+  }
+  return { deny: handoffText(stop) }
+}
+
+/** Scout `id` reported to main: the count starts again, and its requests since its last report are logged. */
+async function scoutReturned($: EngineInterface, id: string): Promise<void> {
+  if (!(await readConfig($)).loopHandoff) return
+  reset()
+  const t = totals.get(id)
+  if (t === undefined) return
+  const was = logged.get(id)
+  logged.set(id, t)
+  const calls = t.calls - (was?.calls ?? 0)
+  if (calls <= 0) return
+  void logEvent($, 'scout-return', 0, undefined, id, {
+    model: t.model, calls: String(calls),
+    read: String(t.read - (was?.read ?? 0)), write: String(t.write - (was?.write ?? 0)),
+    in: String(t.input - (was?.input ?? 0)), out: String(t.output - (was?.output ?? 0)),
+  })
+}
+
+/** Registers the guard: the reads and scout calls of main, the prompt reset and the scout runs' end. */
+export function registerLoopHandoff(on: On): void {
+  const starts = new Map<string, number>()
+  on('classic.SessionStart', { source: ['startup', 'compact', 'clear'] }, async ($, e, next) => {
+    const r = await next(e)
+    try {
+      const limits = await limit($)
+      if (!limits) return r
+      const now = await $.clock.now()
+      for (const [key, at] of starts) if (now - at >= 60_000) starts.delete(key)
+      const key = e.session_id + '\0' + e.source
+      if (starts.has(key)) return r
+      starts.set(key, now)
+      const rule = `contextmon loop handoff: before a task, estimate how many model requests with read-only tool calls it needs (file reads, searches, log and status commands, test runs; parallel calls in 1 request, or 1 REPL script with all its reads, count as 1). Target: ${limits.target} or fewer in this session, a guideline. When the estimate is clearly above ${limits.target}, send the checks and test runs to a contextmon:scout subagent from the start, with this brief:
+
+${TEMPLATE}
+
+A small overrun is fine when a scout would cost more than it saves. Never skip or shrink a check to stay under the target: hand it off instead. Keep the diagnosis, the decisions and every change in this session. For a follow-up, send a message to the same scout (SendMessage) in place of a new one.`
+      return { ...r, additionalContext: [...(r.additionalContext ?? []), rule] }
+    } catch (err) {
+      logError($, `contextmon: the loop handoff rule: ${err}`)
+      return r
+    }
+  })
+  // A RegExp: some releases' tool name types hold no Grep or Glob.
+  on('tool.call', { tool: /^(Read|Grep|Glob|Bash|Agent)$/ }, async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    if (e.tool === 'Agent') {
+      if (e.subagent_type !== SCOUT) return next(e)
+      let gaps: string[] = []
+      try {
+        if ((await limit($)) !== undefined) gaps = briefGaps(e.prompt)
+      } catch (err) {
+        logError($, `contextmon: the loop handoff's brief check: ${err}`)
+      }
+      if (gaps.length > 0) {
+        void logEvent($, 'handoff-brief', 0, undefined, undefined, { tool: 'Agent' })
+        return { deny: briefText(gaps) }
+      }
+      const r = await next(e)
+      // A background launch (`async_launched`) is no report: its run's turn.complete is.
+      const result = (r as { result?: { status?: string; agentId?: string } }).result
+      if (result?.status === 'completed' && result.agentId !== undefined)
+        await scoutReturned($, result.agentId).catch((err: unknown) => logError($, `contextmon: the loop handoff's scout return: ${err}`))
+      return r
+    }
+    let verdict: { deny: string } | { note: string } | undefined
+    try {
+      const values = await readConfig($)
+      if (!values.loopHandoff) return next(e)
+      const always = new Set(values.loopHandoffWrites.split(/\s+/).filter(Boolean))
+      if (countable(e.tool, { command: e.tool === 'Bash' ? e.command : undefined }, always)) verdict = await refusal($, e.tool, values)
+    } catch (err) {
+      logError($, `contextmon: the loop handoff: ${err}`)
+    }
+    if (verdict !== undefined && 'deny' in verdict) return { deny: verdict.deny }
+    const r = await next(e)
+    if (verdict === undefined || r.deny !== undefined) return r
+    return { ...r, context: [...(r.context ?? []), verdict.note] }
+  })
+  on('prompt.submit', { text: /(?:)/ }, async (_$, e, next) => {
+    reset()
+    return next(e)
+  })
+  // A scout of main's (not one a subagent spawned) ended a run: its report reached main.
+  on('turn.complete', { agentId: /./ }, async ($, e, next) => {
+    try {
+      const agent = (await $.agent.list()).find(one => one.id === e.agentId)
+      if (agent?.type === SCOUT && agent.parentId === undefined) await scoutReturned($, agent.id)
+    } catch (err) {
+      logError($, `contextmon: the loop handoff's scout end: ${err}`)
+    }
+    return next(e)
+  })
+}

@@ -15,6 +15,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
+  loopHandoff: boolean; loopHandoffCalls: number; loopHandoffStop: number; loopHandoffWrites: string
   coldGuard: boolean; coldGuardMinTokens: number
   scratchpadAlias: boolean
   shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
@@ -29,6 +30,7 @@ export const DEFAULTS: Config = {
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
   coldGuard: false, coldGuardMinTokens: 100000,
+  loopHandoff: false, loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '',
   scratchpadAlias: false,
   shortenJson: false, shortenJsonTable: false,
   shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10,
@@ -38,6 +40,7 @@ export const DEFAULTS: Config = {
 export type LevelTable = Record<Level, Partial<Config>>
 
 const pruneOff = {
+  loopHandoff: false, loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '',
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
@@ -46,7 +49,7 @@ const pruneOff = {
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
 // high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max; scratchpadAlias waits for a bench, so no level sets it on.
-const pruneHigh = { ...pruneMedium, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeats: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true }
+const pruneHigh = { ...pruneMedium, loopHandoff: true, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeats: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
   max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true },
@@ -69,7 +72,7 @@ export function levelOf(cfg: Config, table: Record<string, Partial<Config>>): st
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { coldGuardMinTokens: [10000, 1000000], cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
+export const RANGES = { loopHandoffCalls: [1, 100], loopHandoffStop: [1, 100], coldGuardMinTokens: [10000, 1000000], cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -78,6 +81,7 @@ export const RUN = { cwd: '/', timeoutMs: 5000 }
 export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K] | undefined {
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
+    if (key === 'loopHandoffWrites') return typeof raw === 'string' ? raw : undefined
     if (key === 'cpcOnTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]

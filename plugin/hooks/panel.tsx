@@ -65,6 +65,10 @@ export const ABOUT: Record<SettingKey, string> = {
   subBatchRule: 'Subagents get a rule to batch read-only calls',
   entryRepeats: 'Keep 1 in 10 output style reminders',
   entrySkills: 'Prune loaded skills after a compaction',
+  loopHandoff: 'Loop handoff',
+  loopHandoffCalls: 'Handoff target (requests)',
+  loopHandoffStop: 'Hard stop at requests',
+  loopHandoffWrites: 'Always a write (command names)',
   coldGuard: 'Ask before a send re-caches a cold cache',
   coldGuardMinTokens: 'Smallest context to ask about (tokens)',
   shareStartCache: 'Cache instructions across sessions',
@@ -87,11 +91,13 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Subagent', keys: ['subBatchRule'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },
   { title: 'Cold cache', keys: ['coldGuard', 'coldGuardMinTokens'] },
+  { title: 'Loop handoff', keys: ['loopHandoff', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'] },
   { title: 'Scratchpad', keys: ['scratchpadAlias'] },
   { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
+  loopHandoffCalls: [8], loopHandoffStop: [20],
   coldGuardMinTokens: [100000],
   cpcThresholdTokens: [100000, 150000, 200000, 300000, 400000],
   cpcTimeoutMin: [0, 5, 10, 20],
@@ -277,6 +283,7 @@ export function registerPanel(on: On): void {
     const changed = (key: keyof Config) => v.cfg[key] !== DEFAULTS[key]
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
+      if (key === 'loopHandoffWrites') return <Input key={key + '-other'} value={String(value)} placeholder="command names" submitLabel="save" onSubmit={text => fire(save($, key, text))} />
       if (typeof value === 'boolean') {
         return framed(
           <Button key={key} plain label="On | Off" onPress={() => fire(save($, key, !value))}>
