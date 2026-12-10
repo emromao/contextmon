@@ -1,0 +1,39 @@
+import type { EngineInterface, On, PromptSubmitInput } from 'claude-code'
+
+import { lastRequestMs, sessionTtl } from './cache'
+import { claudeDir, readConfig, RUN } from './config'
+import { logError, logEvent } from './events'
+import { TTL_MS } from './rules'
+
+const SCRIPT = 'f=$(ls -t -- "$1"/projects/*/"$2".jsonl 2>/dev/null | head -n 1); [ -n "$f" ] || exit 0; tail -c 8388608 -- "$f" | grep \'"isSidechain":false\' | grep -o \'"timestamp":"[^" ]*"\' | tail -n 1 | cut -d \'"\' -f 4'
+
+export async function coldGuard($: EngineInterface, e: PromptSubmitInput, lastMs: number | undefined) {
+  if (e.origin.kind !== 'composer' || e.command !== undefined || e.isMeta || e.turnId !== undefined) return
+  const cfg = await readConfig($)
+  if (!cfg.coldGuard) return
+  const tokens = (await $.session.usage()).context.tokens
+  if (tokens === undefined || tokens < cfg.coldGuardMinTokens) return
+  const id = await $.session.id()
+  if (lastMs === undefined) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return
+    const { stdout, exitCode } = await $.process.run(['sh', '-c', SCRIPT, 'sh', await claudeDir($), id], RUN)
+    if (exitCode !== 0) return
+    lastMs = Date.parse(stdout.trim())
+    if (!Number.isFinite(lastMs)) return
+  }
+  const ttl = await sessionTtl($, id)
+  if (await $.clock.now() - lastMs <= TTL_MS[ttl]) return
+  const question = `Cache cold (TTL ${ttl}): this send re-caches ~${Math.round(tokens / 1000)}K tokens. Send it?`
+  const cancel = e.attachments?.length ? 'Cancel (attachments are lost)' : 'Cancel'
+  const choice = await $.ui.ask(question, ['Send', cancel]).then(answer => answer === 'Send' ? 'send' : 'cancel', () => 'error')
+  await logEvent($, 'cold-ask', tokens, choice)
+  // An ask that fails sends: a broken dialog must not block every prompt.
+  if (choice === 'cancel') return { drop: 'Not sent: the cache is cold. Your text is back in the prompt.' }
+}
+
+export function registerColdGuard(on: On): void {
+  on('prompt.submit', { origin: [{ kind: 'composer' }] }, async ($, e, next) => {
+    const result = await coldGuard($, e, lastRequestMs()).catch(error => void logError($, `contextmon: cold guard: ${error}`))
+    return result ?? next(e)
+  })
+}

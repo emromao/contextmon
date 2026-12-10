@@ -85,7 +85,7 @@ test('a failed subagent step leaves no notes for its next request', async () => 
   expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!).sub).toMatchObject({ steps: 1, gain: 0, rewrite: 0 })
 })
 
-test('registerCache: a main step sets lastRequestMs, a subagent step does not', async ($, on) => {
+test('registerCache: a main step sets lastRequestMs, a subagent step does not, a swap clears it', async ($, on) => {
   const inFlight: number[] = []
   let now = 1000
   // The test registrar cannot put a second unfiltered turn.step beneath this one.
@@ -107,6 +107,9 @@ test('registerCache: a main step sets lastRequestMs, a subagent step does not', 
   for await (const _ of $.turn.step({ ...step, agentId: 'a1' })) {}
   expect(lastRequestMs()).toBe(1000)
   expect(inFlight[1]).toBe(0)
+  // A resumed session must read its own transcript time, not the old session's request.
+  resetCache()
+  expect(lastRequestMs()).toBeUndefined()
 })
 
 test('registerCache: the step of a jump logs what its request read from the cache and wrote', async ($, on) => {
