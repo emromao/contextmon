@@ -205,9 +205,9 @@ test('addShortened shares the day file and sums cuts and recoveries across spans
   expect(spans?.[0]?.shorten).toEqual(totals)
   expect(savedTable(spans).slice(-4)).toEqual([' ','Shortened             │ tokens cuts reads     │ tokens cuts reads     │ tokens cuts reads','json-min              │      0    1     0     │     5k    1     0     │     5k    1     0','log                   │     4k    2     1     │     4k    2     1     │     4k    2     1'])
 })
-test('sweepOld removes other shorten folders past 30 days without a prune folder', async () => {
+test('sweepOld ages shorten files before removing empty sibling folders without a prune folder', async () => {
   const root = '/h/.claude/contextmon/shorten'
   const f = fake({ files: { [root + '/old/log']: '' } })
   await sweepOld(f.$, 'ca-1')
-  expect(f.runs).toEqual([['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', '+30', '!', '-name', 'ca-1', '-exec', 'rm', '-rf', '--', '{}', '+']])
+  expect(f.runs).toEqual([['find', root, '-type', 'f', '-mtime', '+30', '-delete'], ['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', 'ca-1', '-empty', '-delete']])
 })

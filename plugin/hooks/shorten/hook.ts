@@ -25,7 +25,7 @@ async function recovered($: EngineInterface, agentId: string | undefined, text: 
   }
 }
 
-async function shorten($: EngineInterface, e: SessionAppendInput) {
+export async function shorten($: EngineInterface, e: SessionAppendInput) {
   const agent = e.agentId ?? 'main'
   const results = e.message.content.flatMap((block, i) => {
     if (block.type !== 'tool_result') return []
@@ -63,7 +63,9 @@ async function shorten($: EngineInterface, e: SessionAppendInput) {
   if (!cuts.length) return e
   const content = [...e.message.content]
   for (const { cut, text, i, savedAt, before } of cuts) {
-    content[i] = { ...content[i]!, content: text }
+    const block = content[i]!
+    const parts = block.content
+    content[i] = { ...block, content: Array.isArray(parts) && parts.length === 1 ? [{ ...parts[0], text }] : text }
     const tokens = estimateChars(before - text.length)
     await addShortened($, cut, { count: 1, before, after: text.length, tokens })
     await addSaved($, { short: tokens * writePrice(e.agentId !== undefined) }, e.agentId !== undefined)

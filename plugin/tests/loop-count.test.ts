@@ -260,6 +260,10 @@ test('git subcommands that write are writes; their read forms are reads', () => 
 
 test('a redirect before the command name is a write', () => {
   expect(isWrite('> out.txt echo hi')).toBe(true)
+})
+
+test('handoff recognizes a write even when the command exceeds the shortening limit', () => {
+  expect(isWrite('printf ' + 'x'.repeat(10_000) + ' > out')).toBe(true)
   expect(countable('Bash', { command: '> out.txt echo hi' })).toBe(false)
 })
 

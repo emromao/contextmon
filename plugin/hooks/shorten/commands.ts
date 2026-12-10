@@ -1,5 +1,7 @@
-import { commands } from './bash-parse'
+import { commands as parse } from './bash-parse'
 import { FILE_VIEWS } from './cut'
+
+const commands = (command: string, withText = false) => command.length > 10_000 ? undefined : parse(command, withText)
 
 /**
  * The command inside its wrappers, as typed: bash-parse peels a `( … )`, assignments and the wrappers it knows

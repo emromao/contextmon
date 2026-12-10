@@ -4,7 +4,9 @@ import type { Engine } from 'claude-code/testing'
 
 import { estimateChars } from '../hooks/body'
 import type { Config } from '../hooks/config'
+import { shorten } from '../hooks/shorten/hook'
 import { engine } from './engine'
+import { fake } from './fake'
 import { GRAFANA_DASHBOARD } from './shorten-fixtures'
 
 const saved = '/h/.claude/contextmon/shorten/ca-1/t1.txt'
@@ -89,4 +91,16 @@ test('an unsafe tool id passes without a write', async ($, on) => {
   const bad = block(GRAFANA_DASHBOARD, '../x')
   expect(await append($, 'WebFetch', [bad])).toEqual([bad])
   expect(b.files.size).toBe(0)
+})
+
+test('a cut keeps one text block and joins multiple text blocks', async () => {
+  const { $ } = fake({ files: { '/h/.claude/contextmon/config.json': '{"shortenJson":true}' } })
+  const part = { type: 'text', text: GRAFANA_DASHBOARD, cache_control: { type: 'ephemeral' } }
+  const content = [{ ...block(), content: [part] }, { ...block('', 't2'), content: [part, { type: 'text', text: '' }] }]
+  // Inspect the hook's rewrite before session.append normalizes block metadata.
+  const row = await shorten($, { door: 'tool-result', origin: { kind: 'tool', tool: 'Glob' }, uuid: 'row', message: { type: 'user', role: 'user', content } })
+  const [single, multi] = row.message.content
+  expect(typeof multi!.content).toBe('string')
+  expect(multi!.content as string).toContain('[shortened:')
+  expect(single!.content).toEqual([{ ...part, text: (multi!.content as string).replace('t2.txt', 't1.txt') }])
 })

@@ -246,8 +246,13 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
     }
     const shorten = `${dir}/shorten`
     if (shorten.startsWith('/') && ID.test(ownId) && await $.fs.exists(shorten)) {
-      const found = await $.process.run(['find', shorten, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${days}`, '!', '-name', ownId, '-exec', 'rm', '-rf', '--', '{}', '+'], RUN)
-      if (found.exitCode !== 0) throw new Error(`find exited ${found.exitCode}: ${found.stderr}`)
+      for (const args of [
+        ['-type', 'f', '-mtime', `+${days}`, '-delete'],
+        ['-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', ownId, '-empty', '-delete'],
+      ]) {
+        const found = await $.process.run(['find', shorten, ...args], RUN)
+        if (found.exitCode !== 0) throw new Error(`find exited ${found.exitCode}: ${found.stderr}`)
+      }
     }
     const root = await pruneRoot($)
     if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return

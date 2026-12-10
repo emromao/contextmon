@@ -5,7 +5,7 @@
 //
 // Structured data is never cut by lines: a JSON, YAML, TOML, INI, .env, XML, PEM, base64 or CSV result reaches
 // the model whole, or, for JSON, in a lossless form, so the model never rebuilds a document from a cut copy.
-// Pure: the same text, path, bars and options give the same string. The router calls it for a structured shapeOf.
+// Pure: the same text, path, bars and options give the same string. Only JSON can take a cut.
 import { type Limits, within } from './cut'
 import type { ShortenOptions } from './options'
 import { jsonBody, type Shape } from './shape'
@@ -23,7 +23,7 @@ const OUTSIDE_STRINGS = /("[^"\\]*(?:\\.[^"\\]*)*")|[ \t\n\r]+/g
 const minify = (body: string) => body.replace(OUTSIDE_STRINGS, '$1')
 
 type Scalar = string | number | boolean | null
-const isScalar = (v: unknown): v is Scalar => v === null || ['string', 'number', 'boolean'].includes(typeof v)
+const isScalar = (v: unknown): v is Scalar => typeof v === 'string' ? !/\p{Cc}/u.test(v) : v === null || typeof v === 'number' || typeof v === 'boolean'
 const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const COLUMN = /^[\w.$@-]+$/
 
@@ -45,13 +45,14 @@ function cell(v: Scalar): string {
  * objects with the same keys in the same order and scalar values, in a body JSON.stringify writes back as it is
  * (no big integer, 1.50, duplicate key, escape or key order it would change).
  */
-function tableOf(body: string, min: string): string | undefined {
+function tableOf(body: string, min: string, lines: number): string | undefined {
   const items: unknown = JSON.parse(body)
-  if (!Array.isArray(items) || items.length < 2 || !isPlain(items[0])) return undefined
+  if (!Array.isArray(items) || items.length < 2 || items.length + 2 > lines || !isPlain(items[0])) return undefined
   const keys = Object.keys(items[0])
+  if (keys.length === 0 || !keys.every(key => COLUMN.test(key))) return undefined
   const shape = JSON.stringify(keys)
   const same = items.every(item => isPlain(item) && JSON.stringify(Object.keys(item)) === shape && Object.values(item).every(isScalar))
-  if (keys.length === 0 || !keys.every(key => COLUMN.test(key)) || !same || JSON.stringify(items) !== min) return undefined
+  if (!same || JSON.stringify(items) !== min) return undefined
   return join(`[${items.length}]{${keys.join(',')}}:`, ...items.map(item => keys.map(key => cell(item[key] as Scalar)).join(',')))
 }
 
@@ -61,7 +62,7 @@ function jsonCut(text: string, savedAt: string, limits: Limits, opts: ShortenOpt
   if (found === undefined) return undefined
   const { prefix, body, suffix } = found
   const min = minify(body)
-  const table = opts.jsonTable ? tableOf(body, min) : undefined
+  const table = opts.jsonTable ? tableOf(body, min, limits.lines) : undefined
   const forms: StructuredCut[] = []
   if (table !== undefined && table.length <= min.length * (1 - TABLE_GAIN)) {
     const note = `[shortened: a JSON array as a lossless table (a quoted cell is always a string); the JSON is in ${savedAt}]`
@@ -81,7 +82,7 @@ function jsonCut(text: string, savedAt: string, limits: Limits, opts: ShortenOpt
  * or, with row jsonTable, the table when 15% smaller, if it fits the bars and is minGain smaller; over the bars after that, the JSON passes whole.
  * YAML, TOML, INI, .env, XML, PEM, base64 and CSV always pass whole.
  */
-export function structuredCut(shape: Shape, text: string, savedAt: string, limits: Limits, opts: ShortenOptions): StructuredCut | undefined {
+export function structuredCut(text: string, savedAt: string, limits: Limits, opts: ShortenOptions, shape: Shape = 'json'): StructuredCut | undefined {
   if (shape !== 'json' || within(text, limits)) return undefined
   return jsonCut(text, savedAt, limits, opts)
 }

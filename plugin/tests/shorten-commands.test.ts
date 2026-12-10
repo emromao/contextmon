@@ -38,3 +38,7 @@ test('a pipeline of views reads files, a mixed command does not', () => {
   expect(viewsFiles('cd x; cat a | head; echo ---; nl b')).toBe(true)
   expect(viewsFiles('cat a; ./worker')).toBe(false)
 })
+
+test('an oversized command is not parsed', () => {
+  expect(peel('echo ' + 'x'.repeat(9996), [])).toBeUndefined()
+})

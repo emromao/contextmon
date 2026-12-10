@@ -119,10 +119,9 @@ export function namesFile(command: string): boolean {
 
 // An object or array that JSON.parse takes; a bare number or string is no data.
 function parses(text: string): boolean {
-  const t = text.trim()
-  if (!/^[[{]/.test(t)) return false
+  if (!/^[ \t\r\n]*[[{]/.test(text)) return false
   try {
-    JSON.parse(t)
+    JSON.parse(text)
     return true
   } catch {
     return false
@@ -147,7 +146,7 @@ function around(prefix: string, rest: string): JsonBody | undefined {
   const first = t.indexOf('\n')
   if (first < 0) return undefined
   const last = t.lastIndexOf('\n')
-  const dropped = (line: string) => line.length <= SHORT_LINE && !parses(line)
+  const dropped = (line: string) => line.length <= SHORT_LINE && line.trim() !== '' && !parses(line)
   if (dropped(t.slice(0, first)) && parses(rest.slice(first + 1))) return { prefix: prefix + rest.slice(0, first + 1), body: rest.slice(first + 1), suffix: '' }
   if (dropped(t.slice(last + 1)) && parses(t.slice(0, last))) return { prefix, body: rest.slice(0, last), suffix: rest.slice(last) }
   return undefined
@@ -163,7 +162,7 @@ const HEADER_BLOCKS_MAX = 51
  * the router both read the body through this, and print prefix and suffix verbatim.
  */
 export function jsonBody(text: string): JsonBody | undefined {
-  let prefix = /^\s*\n/.exec(text)?.[0] ?? ''
+  let prefix = /^[ \t\r\n]*\n/.exec(text)?.[0] ?? ''
   let rest = text.slice(prefix.length)
   for (let blocks = 0; ; blocks++) {
     const found = around(prefix, rest)
