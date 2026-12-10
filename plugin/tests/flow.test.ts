@@ -5,9 +5,10 @@ import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS } from '../hooks/config'
-import { thresholdOf } from '../hooks/flow'
+import { registerFlow, thresholdOf } from '../hooks/flow'
 import { BUSY_TEXT, CONTINUE_TEXT, END_TURN_TEXT, gateText, NOT_NOW_TEXT, OFF_CHOSEN_TEXT, OFF_TEXT, SHAPE_TEXT, SUBAGENT_TEXT } from '../hooks/rules'
 import { BASH_OK, bash, compactCall, engine, start, turnEnd, typed, workflow, WORKFLOW_OK } from './engine'
+import { fake } from './fake'
 
 const OPTS = [{ label: 'Yes, compact', description: 'x' }, { label: 'Next boundary' }, { label: 'Not this session' }]
 
@@ -263,18 +264,23 @@ test('reload_keeps_pending', async ($, on) => {
   expect(b.continues()).toEqual([CONTINUE_TEXT])
 })
 
-test('other_compacts_with_text', async ($, on) => {
+test('a_typed_answer_goes_to_the_model_and_compacts_nothing', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on)
   await start($, clock)
   const call = $.tool.call(compactCall())
   await clock.settle()
-  b.open[0]!.other('keep only the plan')
-  expect((await call).context).toEqual([END_TURN_TEXT])
+  b.open[0]!.other('no, wait: I must read the diff first')
+  const r = await call
+  expect(r.context).toBe(undefined)
+  expect((r.result as { response?: string }).response).toBe('no, wait: I must read the diff first')
+  expect(b.marks.get('pending:ca-1')).toBe(undefined)
+  expect((await $.tool.call(bash('on'))).result).toEqual(BASH_OK)
   await $.turn.complete(turnEnd())
   await clock.settle()
-  expect(b.compacts.map(c => c.instructions)).toEqual(['keep only the plan'])
-  expect(b.continues()).toEqual([CONTINUE_TEXT])
+  expect(b.compacts.length).toBe(0)
+  expect(b.continues()).toEqual([])
+  expect(b.events).toContain('other')
 })
 
 test('next_goes_on', async ($, on) => {
@@ -352,6 +358,9 @@ test('aborted_turn_drops', async ($, on) => {
   expect(b.compacts.length).toBe(0)
   expect(b.continues()).toEqual([])
   expect(b.events.at(-1)).toBe('dropped')
+  expect(b.toasts).toContain('contextmon: the compaction you chose did not run: the turn ended (aborted). Ask again in the next Compact dialog.')
+  // The next user prompt carries the line again.
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000, ended: true })
   expect((await $.tool.call(bash('later'))).result).toEqual(BASH_OK)
 })
 
@@ -531,4 +540,48 @@ test('the threshold fits the window and the Workflow gate uses it', async ($, on
   expect([200000, 1000000, 0].map(window => thresholdOf(DEFAULTS, window))).toEqual([100000, 200000, 200000])
   engine(on, { tokens: 90000, window: 200000 })
   expect(await $.tool.call(workflow())).toEqual({ deny: gateText(90000, 100000) })
+})
+
+test('the_dialog_refuses_a_context_that_dropped_under_the_gate_line_since_it_armed', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000 })
+  b.s.tokens = 50000
+  expect(await $.tool.call(compactCall())).toEqual({ deny: NOT_NOW_TEXT })
+  expect(b.open.length).toBe(0)
+  await clock.settle()
+  expect(b.events.at(-1)).toBe('refused')
+})
+
+test('a_gate_armed_dialog_at_the_threshold_minus_the_workflow_wait_opens', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { tokens: 175000 })
+  await start($, clock)
+  expect(await $.tool.call(workflow())).toEqual({ deny: gateText(175000, 200000) })
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  expect(b.open.map(d => d.header)).toEqual(['Compact'])
+  b.open[0]!.answer('Next boundary')
+  expect((await call).context).toEqual([NOT_NOW_TEXT])
+})
+
+// Direct calls on this module copy: a test's bottom hook cannot answer a landed session.load.
+test('a_landed_swap_clears_the_pending_mark_a_skipped_swap_keeps_it', async () => {
+  const f = fake()
+  let load!: (...args: unknown[]) => Promise<unknown>
+  registerFlow(((event: string, ...rest: unknown[]) => { if (event === 'session.load') load = rest.at(-1) as never }) as On)
+  const ref = { plugin: 'contextmon', key: 'pending', id: 'ca-1' } as const
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  await load(f.$, { messages: [] }, async () => ({ skip: 'veto' }))
+  expect((await f.$.state.get(ref)).value).toEqual({ instructions: 'keep the plan', tokens: 5 })
+  await load(f.$, { id: 'ca-1' }, async () => ({ id: 'ca-1' }))
+  expect((await f.$.state.get(ref)).value).toBeNull()
+})
+
+// Last in the file: the headless mark stays until a prompt of a reminder origin.
+test('an_sdk_prompt_turns_the_workflow_gate_off', async ($, on) => {
+  engine(on)
+  await $.prompt.submit({ text: 'run', wait: false, origin: { kind: 'sdk' } } as never)
+  expect((await $.tool.call(workflow())).result).toEqual(WORKFLOW_OK)
 })

@@ -106,7 +106,7 @@ test('alarm: a reset clears two counted misses', async () => {
 
 test('alarm: a landed swap clears the counted misses, a skipped load keeps them', async () => {
   let load!: HookFor<'session.load'>
-  const swap = (result: object) => load({} as never, { messages: [] } as never, (async () => result) as never)
+  const swap = (result: object) => load(fake().$ as never, { messages: [] } as never, (async () => result) as never)
   const alarmsAfter = async (result: object) => {
     const f = fixture()
     registerFlow(((event: string, ...rest: unknown[]) => { if (event === 'session.load') load = rest.at(-1) as never }) as On)
