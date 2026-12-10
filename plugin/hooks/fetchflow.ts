@@ -423,7 +423,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; carriedPrune?: boolean; pruned: boolean; copies?: number; agent?: number; sub?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; carriedPrune?: boolean; pruned: boolean; copies?: number; agent?: number; sub?: true; main?: boolean; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -714,7 +714,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (rewritten === undefined) return readback ? { readback: true as const } : undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
       const pruned = messages !== before || carriedPrune
-      return { body: rewritten, copies, pruned, carriedPrune, agent: agentTokens, readback, ...(first === undefined ? {} : { first }) }
+      return { body: rewritten, copies, pruned, carriedPrune, agent: agentTokens, readback, main: kind === 'main', ...(first === undefined ? {} : { first }) }
     } finally {
       durationsMs.push(Date.now() - started)
       if (durationsMs.length > 200) durationsMs.shift()
@@ -810,10 +810,12 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       const count = compactions(real, ceiling)
       const key = streamKey(await $.session.id(), agent)
       const prev = measured.get(key)
-      const fresh = prev !== undefined && count > prev.compactions
-      if (!prev && measured.size >= 200) measured.delete(measured.keys().next().value!)
+      // A side request of the main stream (a title, a suggestion) carries a small copy of the context: it neither books a credit nor moves the count.
+      const own = r.sub === true || r.main === true
+      const fresh = own && prev !== undefined && count > prev.compactions
+      if (own && !prev && measured.size >= 200) measured.delete(measured.keys().next().value!)
       // The count only grows, so a ratio or copies that dip and come back book no second credit; a host compaction at least halves the engine's body and starts it again.
-      measured.set(key, { raw, compactions: prev !== undefined && raw >= prev.raw / 2 ? Math.max(count, prev.compactions) : count })
+      if (own) measured.set(key, { raw, compactions: prev !== undefined && raw >= prev.raw / 2 ? Math.max(count, prev.compactions) : count })
       // The prune alone: what this request left out of the engine's own body, with no model of a session without it.
       const left = bodyTokens(body)
       // Over is only a body the prune made bigger than the engine's: copies lower removed, they never turn into a loss.
