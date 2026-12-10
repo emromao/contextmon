@@ -189,8 +189,8 @@ export function ratio(agent?: string): number { return ratios.get(agent ?? 'main
 
 export function seedMain(atMs: number): void { streams.set('main', { prefix: 0, atMs, misses: 0 }) }
 
-/** Forgets the misses counted: after a swap they say nothing of the new conversation. */
-export function resetCache(): void { streams.clear(); ratios.clear() }
+/** Forgets the misses and the last request time: after a swap they say nothing of the new conversation. */
+export function resetCache(): void { streams.clear(); ratios.clear(); last = undefined }
 
 export function registerCache(on: On): void {
   on('turn.step', async function* ($, step, next) {
