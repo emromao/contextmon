@@ -79,7 +79,8 @@ async function refusal($: EngineInterface, tool: string, values: Config): Promis
 
 /** Scout `id` reported to main: the count starts again, and its requests since its last report are logged. */
 async function scoutReturned($: EngineInterface, id: string): Promise<void> {
-  if (!(await readConfig($)).loopHandoff) return
+  // Idle on a Haiku main model too, so a scout run by hand books no handoff.
+  if ((await limit($)) === undefined) return
   reset()
   const t = totals.get(id)
   if (t === undefined) return

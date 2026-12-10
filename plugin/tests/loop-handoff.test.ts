@@ -269,6 +269,12 @@ test('loop_handoff_haiku: a Haiku main model is idle and a non-Haiku model guard
   await k.submit()
   k.box.main = 'Custom-HAIKU-model'
   expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)
+  // A scout run by hand on a Haiku main books no handoff.
+  await k.step('sc-h', HAIKU)
+  k.agents.push({ id: 'sc-h', type: 'contextmon:scout', description: 'check the logs', status: 'completed' })
+  await k.complete('sc-h')
+  await settle()
+  expect(k.logs.filter(l => l.event === 'scout-return')).toEqual([])
   k.box.main = OPUS
   expect((await k.agent('contextmon:scout', 'Goal: x') as { deny: string }).deny).toContain('Stop:')
 })
