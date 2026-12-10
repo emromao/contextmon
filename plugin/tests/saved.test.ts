@@ -134,6 +134,18 @@ test('sweepOld removes saved files past 30 days in 1 call', async () => {
   expect(f.runs).toEqual([['rm', '-f', '--', dir + '/saved-1969-12-01-gone.json', dir + '/saved-1969-11-30-gone.json']])
 })
 
+test('sweepOld uses a shorter cleanupPeriodDays and ignores invalid values', async () => {
+  const old = '/config/contextmon/saved-1970-01-03-old.json', recent = '/config/contextmon/saved-1970-01-05-recent.json'
+  for (const days of [7, 1.5]) {
+    const f = fake({ env: { CLAUDE_CONFIG_DIR: '/config' }, files: { [old]: '{}', [recent]: '{}' } })
+    Object.assign(f.$, { settings: { read: async ({ key }: { key: string }) => key === 'cleanupPeriodDays' ? days : undefined } })
+    f.clock.ms = 10 * DAY
+    await sweepOld(f.$, 'ca-1')
+    expect(f.files.has(old)).toBe(days !== 7)
+    expect(f.files.has(recent)).toBe(true)
+  }
+})
+
 test('readSaved reuses successful past reads but retries failures and rereads today', async () => {
   const dir = '/h/.claude/contextmon/saved-1970-01-'
   const past = dir + '01-cache.json', today = dir + '02-cache.json', retry = dir + '01-retry.json'

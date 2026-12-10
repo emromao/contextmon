@@ -1,6 +1,8 @@
 // contextmon's settings: one JSON file under the Claude config dir, read on every use.
 import type { EngineInterface } from 'claude-code'
 
+import { usePrices } from './saved'
+
 export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored', 'pruneRepeatParts'] as const
 
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable'] as const
@@ -14,6 +16,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   cpcEnabled: boolean; cpcThresholdTokens: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindTokens: number; cpcUrgencyTokens: number; cpcWorkflowTokens: number
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
+  priceWeights: 'plan' | 'list'
   shareStartCache: boolean; shareStartParts: boolean
   loopHandoff: boolean; loopHandoffCalls: number; loopHandoffStop: number; loopHandoffWrites: string
   coldGuard: boolean; coldGuardMinTokens: number
@@ -28,7 +31,7 @@ export const DEFAULTS: Config = {
   cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000,
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
-  shareStartCache: false, shareStartParts: false,
+  priceWeights: 'plan', shareStartCache: false, shareStartParts: false,
   coldGuard: false, coldGuardMinTokens: 100000,
   loopHandoff: false, loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '',
   scratchpadAlias: false,
@@ -82,6 +85,7 @@ export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K]
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
     if (key === 'loopHandoffWrites') return typeof raw === 'string' ? raw : undefined
+    if (key === 'priceWeights') return raw === 'plan' || raw === 'list' ? raw : undefined
     if (key === 'cpcOnTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
     const [min, max] = RANGES[key as keyof typeof RANGES]
@@ -156,11 +160,13 @@ export function configPath(claudeDir: string): string {
 
 /** The settings now; never rejects: a missing or unreadable file reads as the defaults. */
 export async function readConfig($: EngineInterface): Promise<Config> {
+  let text: string | undefined
   try {
-    return parseConfig(await $.fs.read(configPath(await claudeDir($))))
-  } catch {
-    return parseConfig(undefined)
-  }
+    text = await $.fs.read(configPath(await claudeDir($)))
+  } catch { /* A missing or unreadable file uses the defaults. */ }
+  const config = parseConfig(text)
+  usePrices(config.priceWeights)
+  return config
 }
 
 /** Sets one key in the file, whole or not at all: a temp file in the same folder, then a rename over it. */

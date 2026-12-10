@@ -71,6 +71,7 @@ export const ABOUT: Record<SettingKey, string> = {
   loopHandoffWrites: 'Always a write (command names)',
   coldGuard: 'Ask before a send re-caches a cold cache',
   coldGuardMinTokens: 'Smallest context to ask about (tokens)',
+  priceWeights: 'Weights for metrics and prune break-even',
   shareStartCache: 'Cache instructions across sessions',
   shareStartParts: 'Also cache style, agent and skill lists',
   scratchpadAlias: 'A short link stands in for the long scratchpad path',
@@ -89,7 +90,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Subagent', keys: ['subBatchRule'] },
-  { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },
+  { title: 'Cache', keys: ['priceWeights', 'shareStartCache', 'shareStartParts'] },
   { title: 'Cold cache', keys: ['coldGuard', 'coldGuardMinTokens'] },
   { title: 'Loop handoff', keys: ['loopHandoff', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'] },
   { title: 'Scratchpad', keys: ['scratchpadAlias'] },
@@ -113,6 +114,7 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
 // A whole-number key whose 0 turns its feature off shows a word for 0.
 const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { cpcWorkflowTokens: 'disabled' }
 const CHOICES: Partial<Record<keyof Config, readonly { value: string; label: string }[]>> = {
+  priceWeights: [{ value: 'plan', label: 'plan' }, { value: 'list', label: 'list' }],
   cpcOnTimeout: [{ value: 'nothing', label: 'nothing' }, { value: 'compact', label: 'compact' }],
 }
 
@@ -299,7 +301,7 @@ export function registerPanel(on: On): void {
     const optionRows = (key: keyof Config) => {
       if (v.open !== key) return []
       const current = String(v.cfg[key])
-      const toValue = (picked: string): unknown => key === 'cpcOnTimeout' ? picked : Number(picked)
+      const toValue = (picked: string): unknown => typeof v.cfg[key] === 'string' ? picked : Number(picked)
       const rows = choicesOf(key).map(o => (
         <Box flexDirection="row" gap={1} marginLeft={NAME_WIDTH + 3}>
           <Button key={`pick-${key}:${o.value}`} label={`${o.value === current ? '●' : ' '} ${o.label}`}
@@ -347,7 +349,7 @@ export function registerPanel(on: On): void {
     return (
       <Box flexDirection="column">
         <Box width="100%" backgroundColor={HEADING_BG}>
-          <Text bold color={HEADING_FG}>Metrics</Text>
+          <Text bold color={HEADING_FG}>Metrics · weights: {v.cfg.priceWeights}</Text>
         </Box>
         <Box flexDirection="column" marginY={1}>
           {savedTable(v.saved).map((line, i, all) => {

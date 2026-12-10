@@ -3,6 +3,20 @@ import { blocksOf, estimate, isFinished, runsIn, turnsOf, type BodyMessage } fro
 import { autoPick, paysBack, type JumpRules } from '../hooks/jumps'
 import { a, call, res, sys, tcall, u } from './fetchhelp'
 
+import { PRICE, usePrices } from '../hooks/saved'
+
+test('list weights pay back a jump that plan weights refuse', () => {
+  try {
+    usePrices('list')
+    expect(PRICE.read).toBe(0.1)
+    expect(paysBack(1000, 2000)).toBe(true)
+  } finally {
+    usePrices('plan')
+  }
+  expect(PRICE.read).toBe(0.04)
+  expect(paysBack(1000, 2000)).toBe(false)
+})
+
 const notes = new Set<number>()
 const rules: JumpRules = { thresholdTokens: 500_000, keepTurns: 0, idle: true, insideTurn: true }
 const tokens = (messages: BodyMessage[]) => estimate(messages, { start: 0, end: messages.length })

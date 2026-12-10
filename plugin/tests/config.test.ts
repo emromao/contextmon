@@ -48,7 +48,8 @@ test('prune settings: defaults, bounds and invalid values', () => {
 })
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
+  for (const [raw, expected] of [['plan', 'plan'], ['list', 'list'], ['other', 'plan']]) expect(parseConfig(JSON.stringify({ priceWeights: raw })).priceWeights).toBe(expected)
+  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdTokens":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindTokens":4,"cpcUrgencyTokens":"20","cpcWorkflowTokens":200001}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdTokens":20000.6}').cpcThresholdTokens).toBe(20001)
@@ -91,8 +92,8 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
   expect(Object.fromEntries(t.files)).toEqual({ [CONFIG]: '{"other":1}' })
 })
 
-test('the levels set every setting; the pane state and the base level stay out of them', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.on }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced').sort())
+test('the levels set every setting; the pane state and price weights stay out of them', () => {
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.on }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'priceWeights').sort())
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ loopHandoff: level === 'high' || level === 'max', loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '' })
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
