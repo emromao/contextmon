@@ -1,11 +1,11 @@
-import { shownPrunePath } from './alias'
+import { shownInNote } from './alias'
 import type { EngineInterface } from 'claude-code'
 import type { StoredCut } from '../types'
 import { blocksOf, estimateChars, type Block, type BodyMessage, type Span } from './body'
 import type { Config } from './config'
 import { addBy, IMAGE_TOKENS } from './saved'
 import { logEvent } from './events'
-import { wrapNote } from './notes'
+import { archiveLines, wrapNote } from './notes'
 import { hashText } from './reads'
 
 const fileStart = '<system-reminder>\nResult of calling the Read tool:'
@@ -135,7 +135,8 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[], origin: re
       if ('cache_control' in c.block || blocks.length === 1 || !all.some(x => x.key === c.key && x.nth > c.nth)) continue
       blocks.splice(c.j, 1)
     } else {
-      const text = c.kind === 'agent' ? c.text.slice(0, c.start) + cut.note + '</result>' + c.text.slice(c.end) : cut.note!
+      const note = shownInNote(cut.note!)
+      const text = c.kind === 'agent' ? c.text.slice(0, c.start) + note + '</result>' + c.text.slice(c.end) : note
       blocks[c.j] = { type: 'text', text, ...('cache_control' in c.block ? { cache_control: c.block.cache_control } : {}) }
     }
     if (out === messages) out = messages.slice()
@@ -180,7 +181,7 @@ export function imageWriter($: EngineInterface, file: string) {
     try {
       // A crash in this write leaves a partial file that no note names: the state is saved after it.
       await $.fs.write(path, { base64: image.data })
-      return shownPrunePath(path)
+      return path
     } catch { /* A failed archive leaves the block whole. */ }
   }
 }
@@ -232,8 +233,9 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
     } else {
       const b = 'b' + ++section, text = c.text.slice(c.start, c.end)
       const first = line + 1
-      line += 1 + text.split('\n').length
-      jump!.fileText += '\n## ' + b + ' ' + kind + ' ' + c.label.replace(/\s+/g, ' ') + '\n' + text + '\n'
+      const archived = archiveLines(text)
+      line += 1 + archived.length
+      jump!.fileText += '\n## ' + b + ' ' + kind + ' ' + c.label.replace(/\s+/g, ' ') + '\n' + archived.join('\n') + '\n'
       const where = jump!.file + ' (section ' + b + ', lines L' + first + '-' + line + ')'
       line++
       note = kind === 'agent' ? '[contextmon prune: the result left the context; read ' + where + ' to get it back.]' : '[contextmon prune: the text of the skill in ' + c.label + ' was here. It left the context; load the skill again when you need its rules, or read ' + where + '.]'

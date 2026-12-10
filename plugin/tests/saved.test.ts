@@ -212,3 +212,33 @@ test('sweepOld ages shorten files before removing empty sibling folders without 
   await sweepOld(f.$, 'ca-1')
   expect(f.runs).toEqual([TMP_SWEEP('/h/.claude/contextmon'), ['find', root, '-type', 'f', '-mtime', '+30', '-delete'], ['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', 'ca-1', '-empty', '-delete']])
 })
+
+for (const tail of ['/p1.md', '', '"']) test(`a legacy alias in the current fork protects the parent folder and tags (alias followed by ${JSON.stringify(tail)})`, async () => {
+  const parent = '12345678-1234-1234-1234-123456789abc', alias = '12345678p'
+  const record = ROOT.replace(/prune$/, 'links/') + alias
+  const f = fake({ files: { [ROOT + '/fork/state.json']: JSON.stringify({ runs: [{ note: 'read /tmp/s1/' + alias + tail }] }), [TAGS + '/' + parent + '.t1']: '', [record]: '' },
+    answer: argv => argv[0] === 'find' ? { stdout: ROOT + '/' + parent } : argv[0] === 'readlink' && argv.at(-1) === record ? { stdout: parent + '\n' } : undefined })
+  const list = f.$.fs.list
+  f.$.fs.list = async path => path === ROOT ? [{ name: 'fork', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+  await sweepOld(f.$, 'fork')
+  expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
+})
+
+test('an alias with no record does not stop the sweep of other old folders', async () => {
+  const old = '12345678-1234-1234-1234-123456789abc'
+  const f = fake({ files: { [ROOT + '/fork/state.json']: JSON.stringify({ runs: [{ note: 'read /tmp/s1/87654321p/p1.md' }] }) },
+    answer: argv => argv[0] === 'find' ? { stdout: ROOT + '/' + old } : argv[0] === 'readlink' ? { exitCode: 1, stderr: 'gone' } : undefined })
+  const list = f.$.fs.list
+  f.$.fs.list = async path => path === ROOT ? [{ name: 'fork', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+  await sweepOld(f.$, 'fork')
+  expect(f.runs.filter(argv => argv[0] === 'rm').flat()).toContain(ROOT + '/' + old)
+})
+
+test('sweepOld keeps an old parent and its tag while another session names it', async () => {
+  const f = sweepFake()
+  const list = f.$.fs.list
+  f.$.fs.list = async path => path === ROOT ? [{ name: 'ca-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+  f.files.set(ROOT + '/ca-1/state.json', JSON.stringify({ runs: [{ note: 'read ' + ROOT + '/old1/p1.md' }] }))
+  await sweepOld(f.$, 'ca-1')
+  expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
+})

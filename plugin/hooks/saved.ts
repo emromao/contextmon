@@ -259,8 +259,23 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
     const root = await pruneRoot($)
     if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return
     const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${days}`], RUN)
-    const ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
+    let ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
     if (!ids.length) return
+    for (const { name, kind } of await $.fs.list(root)) {
+      if (kind !== 'dir' || !ID.test(name)) continue
+      const path = root + '/' + name + '/state.json'
+      if (!await $.fs.exists(path)) continue
+      const state = JSON.stringify(JSON.parse(await $.fs.read(path)))
+      const refs = new Set(state.split(/[^A-Za-z0-9_-]+/))
+      for (const alias of new Set(Array.from(state.matchAll(/\/s\d+\/([0-9a-f]{8}p)(?![\w-])/g), m => m[1]!))) {
+        const owner = await $.process.run(['readlink', '--', dir + '/links/' + alias], RUN)
+        // A record that is gone names no folder: it must not stop the sweep of the rest.
+        if (owner.exitCode === 0) refs.add(owner.stdout.trimEnd())
+      }
+      ids = ids.filter(id => id === name || !refs.has(id))
+      if (!ids.length) return
+    }
+    // shortcut: an adoption that lands between the state read and the delete can lose its parent; the sweep only takes folders idle past the retention, lock the prune root when that matters.
     const tags = await tagsDir($)
     const names = await $.fs.exists(tags) ? (await $.fs.list(tags)).map(({ name }) => name) : []
     // A folder removed while its tags remain releases a resumed session as "state lost": tags go first.

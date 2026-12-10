@@ -34,7 +34,7 @@ Switch shares estimate savings against the 7-day cost before cmon. `pruneEnabled
 
 **Loop handoff.** `loopHandoff` sends long read-only loops to `contextmon:scout`, leaving decisions and edits in the main session. After `loopHandoffCalls` requests with reads (default 8), the next read carries a reminder. After `loopHandoffStop` (default 20, never below the target), further reads are refused until a new prompt or scout report. Both settings accept 1–100; parallel reads in one request count once. `loopHandoffWrites` lists space-separated command names that always count as writes (default empty). Pruning levels high and max enable handoff; otherwise it defaults off. A Haiku main session never hands off.
 
-`scratchpadAlias` counts the output and cache write saved by short paths in tool arguments, less the cost of writing the alias instructions. The net counts under Text removed; Tokens removed includes the estimated path tokens saved.
+`scratchpadAlias` counts the output and cache write saved by short paths followed by `/` in tool arguments, less the cost of writing the alias instructions. The net counts under Text removed; Tokens removed includes the estimated path tokens saved.
 `shareStartCache` and `shareStartParts` split the estimated write cost avoided by reading the extended prefix on first or expired requests. Moved sections count toward Parts, the remaining block toward Cache; both count under Shared start.
 
 From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; pruneSubagents is off by default, and from 0.4.42 the levels high and max turn it on. A config file that sets a key keeps its value.
@@ -151,9 +151,9 @@ When a prune removes the run that starts at the first assistant message of the c
 | At least the newest 4 tool messages in the running turn. Calls and results count as separate messages. | inside-turn, subagent inside a turn | plugin/tests/fetchflow.test.ts "the_inside_flag_prunes_a_running_turn_and_keeps_4_tool_messages" |
 | The first assistant message's calls and input if the run starts there and the next message holds all their results. | all | plugin/tests/notes.test.ts "2 calls in the first message"; plugin/tests/notes.test.ts "a first message with 2 calls whose results stand in 2 messages is not kept" |
 | Images in messages before the first assistant message, such as the first prompt of a session. | all | plugin/tests/cuts.test.ts "an image in the first prompt stays" |
-| The user's refusal comment when an error result starts with the engine's refusal text, which ends in “To tell you how to proceed, the user said:”. This is a text match: tool output that starts with the same text reads as a refusal. | all | plugin/tests/notes.test.ts "a refusal comment stays whole"; plugin/tests/notes.test.ts "an error cannot quote refusal words: page says: To tell you how to proceed, the user said:" |
+| Up to 1,000 characters labelled “the refused call's result said” when an error result starts with the engine's refusal text, which ends in “To tell you how to proceed, the user said:”. This is a text match: tool output that starts with the same text reads as a refusal. | all | plugin/tests/notes.test.ts "a refusal comment is labelled as result text and capped"; plugin/tests/notes.test.ts "an error cannot quote refusal words: page says: To tell you how to proceed, the user said:" |
 
-A prune replaces a run's removed tool calls and results with a note that names the prune file.
+A prune replaces a run's removed tool calls and results with a note that names the prune file. Call labels are JSON-quoted; archived output, text and thinking lines start with `| `. Stored notes use the real file path; a verified alias shortens it when the note is sent.
 
 ### Seat
 
@@ -211,12 +211,13 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A note sends the model to a prune file under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add a Read allow rule for `<claude config dir>/contextmon/prune/`.
 - The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
 - 2 processes that run the same session ID share 1 state file: the last writer wins.
-- shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. Store a position anchor when a measurement shows it.
+- shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. After a rewind, a pasted identical image may be replaced by its note.
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
 - The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
+- A route must not reuse tool call IDs within a session: the prune matches stored runs by ID. A new compaction summary retires runs no longer present and cuts from earlier requests.
 - A cut image whose file is deleted cannot come back.
 - An image in the first prompt of a session, or in the first prompt after a compaction, is not cut: the session's start context follows that prompt, and a cut there writes all of it to the cache again.
-- With `pruneRestored` on, a file attached to the first prompt after a compaction is cut with the restored files.
+- With `pruneRestored` on, a file attached to the first prompt after a compaction is cut with the restored files, but file blocks after the first assistant message stay.
 - A new cut of `pruneImages`, `pruneAgentOutput`, `pruneSkills` or `pruneRepeats` applies only at or after the cache mark of its request, or anywhere after the cache lifetime; `pruneRestored` cuts only at the first request after a compaction, so turning it on later cuts nothing until the next compaction.
 - `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
 - `pruneRepeatParts` found no repeated section in 12 measured sessions.
@@ -288,7 +289,7 @@ contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `ch
 
 **Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed, and the images of removed tool results, such as screenshots, are stored beside them. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Each event write sets the `contextmon` folder to `0700` and `events.jsonl` to `0600`. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
 
-Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days, or `cleanupPeriodDays` when lower. The same lifetime applies to shortened tool output and `saved-*` files. `events.jsonl` is capped at 1 MiB.
+Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days, or `cleanupPeriodDays` when lower. The sweep keeps a prune folder and its tags while another session’s state names its ID, canonical path, or recorded short path. A fork that adopts an idle parent after the sweep reads its state but before deletion can still lose that parent. The same lifetime applies to shortened tool output and `saved-*` files. `events.jsonl` is capped at 1 MiB.
 
 ## Files
 
@@ -332,7 +333,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | “contextmon: could not save the ... level: ...” | Saving the level’s settings or clearing the session’s opt-out failed. | Check the error shown and the selected level in `/contextmon`. For a write error, check the config directory is writable before retrying. |
 | “contextmon: ... stays ...” | The typed value was not a whole number in the displayed range. | Enter a whole number between the two limits shown. |
 | `/contextmon prune` says the hook saw no model request. | The hook has not seen a request yet. | Send one prompt. If nothing changes, check the seat and route in [Seat](#seat). |
-| A request returns status 400 or is rejected after a prune. | The API refused the pruned request. The status alone does not say why. | If failures repeat, run `/contextmon prune release`. The next request is cold. If the full conversation exceeds the window, release alone will not fix it. |
+| A request returns status 400 or is rejected after a prune. | The API refused the pruned request. The status alone does not say why. | If failures repeat, run `/contextmon prune release`. The next request is cold. If the full conversation exceeds the window, release alone will not fix it. Release recommends `/compact` when the measured full conversation exceeds the window. |
 | The prune saved nothing. | Automatic pruning is off, eligible tool output is below `pruneThreshold`, or new jumps have stopped for this session. | Check `pruneEnabled` and `pruneThreshold` in `/contextmon`. Where no pane opens, its status text shows the session state. Check `events.jsonl` for skips, stops or release. |
 
 ### Event reasons

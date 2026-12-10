@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
@@ -135,11 +135,20 @@ export function isModelRequest(origin: { plugin: string }, e: { url: string; ini
   return isEngineMessages(origin, e) && typeof e.init?.body === 'string'
 }
 
+async function sizeWarning($: EngineInterface, raw?: number): Promise<string> {
+  if (raw === undefined) return ''
+  try {
+    const { window } = (await $.session.usage()).context
+    if (window > 0 && raw > window) return ' The conversation is larger than the context window: run /compact.'
+  } catch { /* No warning without a window estimate. */ }
+  return ''
+}
+
 /** No source is left to apply the stored prune: the request goes whole, and the prune stays off in this session. */
-async function giveUp($: EngineInterface, cause: Cause): Promise<void> {
+async function giveUp($: EngineInterface, cause: Cause, text?: string): Promise<void> {
   await queue(() => releaseNow($, cause)).catch(() => undefined)
   try {
-    $.ui.toast(`contextmon: the stored prune could not be applied (${cause}). This session sends the full conversation from now on, and the prune is off in it.`)
+    $.ui.toast(`contextmon: the stored prune could not be applied (${cause}). This session sends the full conversation from now on, and the prune is off in it.` + await sizeWarning($, text === undefined ? undefined : bodyTokens(text)))
   } catch { /* A toast must not stop the request. */ }
 }
 
@@ -169,10 +178,10 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
     file = next.file
     const image = imageWriter($, file)
     const { images, imageChars } = await storeImages(messages, runs, image)
-    const plan = planJump(messages, runs, { ...next, shown: shownPrunePath(next.file), images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
+    const plan = planJump(messages, runs, { ...next, images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
-    const archive = { file: shownPrunePath(file), fileText: plan.fileText, image, origin: original }
+    const archive = { file, fileText: plan.fileText, image, origin: original }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentOutput || config.pruneRepeats)
       ? await planCuts(done.messages, config, state.cuts ?? [], { start: cutStart, end: done.messages.indexOf(cutEnd) }, archive) : undefined
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
@@ -354,7 +363,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       const next = await claimNext($, await ensureDir($))
       file = next.file
       const { images } = await storeImages(messages, picked.runs, imageWriter($, file))
-      const plan = planJump(messages, picked.runs, { ...next, images, shown: shownPrunePath(next.file), sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      const plan = planJump(messages, picked.runs, { ...next, images, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -675,15 +684,19 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         // Stored whatever pruneRestored says: a later flip then finds the summary seen and cuts nothing below the mark.
         // shortcut: with pruneEnabled off the summary stays unseen, so turning it on later cuts the restored files 1 time below the mark; store it then too when that shows.
         if (seen !== undefined && state.restored !== seen) {
-          // The copy count starts again after a compaction, so a stored repeat cut would name another copy; a cut of this request's jump is counted on the new body.
-          const kept = cuts.filter(c => c.kind !== 'repeat' || (newFirst !== undefined && c.run === newFirst))
+          // The copy count starts again after a compaction, so a stored cut would name another copy; a cut of this request's jump is counted on the new body.
+          const kept = cuts.filter(c => newFirst !== undefined && c.run === newFirst)
           const dropped = kept.length !== cuts.length
           cuts = kept
           if (config.pruneEnabled) {
             // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
-            const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: messages.length }) : undefined
+            const firstAssistant = messages.findIndex(m => m.role === 'assistant')
+            const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: firstAssistant < 0 ? messages.length : firstAssistant }) : undefined
             if (added) cuts = [...cuts, ...added.cuts]
-            await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined, restored: seen })
+            const latest = await loadState($)
+            const index = latest.runs.length > 1 ? runIndex(body.messages) : undefined
+            const runs = latest.runs.filter(r => findRun(body.messages, r.first, r.last, index) !== undefined)
+            await saveState($, { ...latest, runs, cuts: cuts.length ? cuts : undefined, restored: seen })
             if (added) cutEvents($, added.stats)
           } else if (dropped) await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined })
         }
@@ -775,7 +788,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return res
   }
   if ('deny' in r) {
-    await giveUp($, r.deny)
+    await giveUp($, r.deny, text)
     return send()
   }
   const body = faulty === '1' ? fault(r.body, text) : r.body
@@ -876,7 +889,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
         // shortcut: this retry books its cost and no saving of the runs that stay; measure it as a first send when prune-status events show in the log.
         const retry = await rewrite($, text, agent)
         if (retry && 'deny' in retry) {
-          await giveUp($, retry.deny)
+          await giveUp($, retry.deny, text)
           checkAbort()
           return next(e)
         }
@@ -941,7 +954,7 @@ export async function requestRelease($: EngineInterface): Promise<string> {
       if (!config.pruneEnabled || !config.pruneRepeatParts) return FETCH_TEXT.nothing
     }
     const ok = await releaseNow($)
-    return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly)
+    return FETCH_TEXT.released + (ok ? '' : FETCH_TEXT.partly) + await sizeWarning($, measured.get(streamKey(id))?.raw)
   })
 }
 
@@ -958,7 +971,7 @@ export async function catchFetch<E extends { url: string; init?: Record<string, 
   }
   const body = e.init?.body
   const cause = await mayPass($, typeof body === 'string' ? body : undefined, 'error')
-  if (cause !== 'pass') await giveUp($, cause)
+  if (cause !== 'pass') await giveUp($, cause, typeof body === 'string' ? body : undefined)
   return undefined
 }
 

@@ -4,6 +4,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { estimateChars } from '../hooks/body'
 import { addSaved, PRICE, readSaved } from '../hooks/saved'
+import { replaceStored } from '../hooks/replace'
+import { call, res } from './fetchhelp'
 import { aliasLine, shownPrunePath, registerAlias } from '../hooks/alias'
 import { fake } from './fake'
 
@@ -81,10 +83,10 @@ test('tool calls count repeated alias uses and starts book the line cost', async
   registerAlias(((event: string, fn: never) => { if (event === 'tool.call') hook = fn }) as On)
   const before = (await readSaved(t.$))![0]!.total
   await aliasLine(t.$, start(), false)
-  const input = { tool: 'Bash', tool_use_id: 't1', command: path + ' ' + path, agentId: 'sub' } as const
+  const input = { tool: 'Bash', tool_use_id: 't1', command: path + 'aea0p/p1.md ' + path + '/x', agentId: 'sub' } as const
   await hook(t.$, input, ((e: unknown) => { expect(e).toBe(input); return {} }) as never)
   await addSaved(t.$, {})
-  const week = (await readSaved(t.$))![0]!, tokens = estimateChars(2 * (TARGET.length - path.length))
+  const week = (await readSaved(t.$))![0]!, tokens = estimateChars(TARGET.length - path.length)
   expect(week.total.aliasLine - before.aliasLine).toBe(estimateChars(SESSION_TEXT.length) * PRICE.write1h)
   expect(week.sub).toMatchObject({ aliasTokens: tokens, alias: tokens * (PRICE.out + PRICE.write1h) })
 })
@@ -388,6 +390,8 @@ test('only a verified main start shortens prune notes', async () => {
     await aliasLine(t.$, start({ permission_mode: mode === 'default' ? 'default' : 'bypassPermissions' }), mode === 'sub')
     expect(w.get(SHORT)).toEqual(mode === 'ok' ? link(DIR) : mode === 'taken' ? link('/other') : undefined)
     expect(shownPrunePath(DIR + '/p1.md')).toBe((mode === 'ok' ? SHORT : DIR) + '/p1.md')
+    const note = 'read ' + DIR + '/p1.md'
+    expect(replaceStored([call('t'), res('t')], [{ first: 't', last: 't', note }]).messages[0]!.content).toEqual([{ type: 'text', text: 'read ' + (mode === 'ok' ? SHORT : DIR) + '/p1.md' }])
     if (mode === 'ok') expect(w.get(RECORD)).toEqual(link(SID))
   }
 })

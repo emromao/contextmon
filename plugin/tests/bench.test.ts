@@ -43,11 +43,11 @@ test('stored replay on a 4 MB body with 300 runs scans the body once', () => {
 })
 
 test('tool-heavy main', () => {
-  expect(measure(30, 3, 2000)).toEqual({ reason: 'turn-end', runs: 30, tokens: 75700, before: 202491, after: 14254 })
+  expect(measure(30, 3, 2000)).toEqual({ reason: 'turn-end', runs: 30, tokens: 75700, before: 202491, after: 14614 })
 })
 
 test('long single turn', () => {
-  expect(measure(1, 60, 1500, true)).toEqual({ reason: 'inside', runs: 1, tokens: 37626, before: 101565, after: 5221 })
+  expect(measure(1, 60, 1500, true)).toEqual({ reason: 'inside', runs: 1, tokens: 37626, before: 101565, after: 5453 })
 })
 
 test('small session', () => {
