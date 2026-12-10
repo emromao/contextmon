@@ -55,6 +55,7 @@ async function status($: EngineInterface): Promise<string> {
 }
 
 export function registerCommand(on: On): void {
+  // shortcut: session.start does not tell a new process from a reload, so a killed process keeps its pending mark; clear it at startup when the engine gives the start reason.
   on('session.start', async ($, e, next) => {
     try {
       await $.command.register({ name: 'contextmon', description: 'Settings for compact suggestions, pruning and shortening tool output; on, off, prune', argumentHint: '[on|off|prune [n|inside|dry|release]]' })
