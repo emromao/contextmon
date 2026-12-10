@@ -17,7 +17,7 @@ const MSGS = [u('list xyz'), call('t1', 'I check first.'), res('t1'), sys('hook 
 test('split results replay as a plain note', () => {
   const calls = { role: 'assistant', content: [...blocksOf(call('1')), ...blocksOf(call('2'))] }
   const run = { first: '1', last: '2', kept: true as const, note: 'saved note' }
-  expect(replaceStored([calls, res('1'), res('2')], [run]).messages).toEqual([u(run.note)])
+  for (const ids of [['1', '2'], ['2', '1']]) expect(replaceStored([calls, ...ids.map(id => res(id))], [run]).messages).toEqual([u(run.note)])
 })
 
 test('the_file_holds_every_removed_part_in_order', () => {

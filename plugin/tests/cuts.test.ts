@@ -125,6 +125,15 @@ test('sections: exact duplicates only, within a system message', () => {
   expect(dedupeSections([{ role: 'system', content: [block, marked] }])[0]?.content).toEqual([block, { ...marked, text: '' }])
   expect(dedupeSections([sys(section + section), u(section + section)])).toEqual([sys(section), u(section + section)])
 })
+fetchTest('a refused section-only rewrite retries whole without releasing', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRepeatParts: true }))
+  answers.push(400, 200)
+  const messages = [sys(section + section), u('open')]
+  expect((await send(f, messages)).value.status).toBe(200)
+  expect(out().messages[0]).toEqual(messages[0])
+  await send(f, messages)
+  expect(out().messages[0]).toEqual(sys(section))
+})
 fetchTest('pruneRepeatParts: a system message changes without a jump', async f => {
   f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRepeatParts: true }))
   await send(f, [sys(section + section), u('open')])

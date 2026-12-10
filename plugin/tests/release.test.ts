@@ -122,6 +122,9 @@ fetchTest('a refused mark is not retried or added on the next request', async f 
   await send(f, messages)
   expect(sent[1]).toBe(given[1])
   expect((await loadState(f.$)).off).toBeUndefined()
+  await jump(f)
+  expect((await loadState(f.$)).runs).toHaveLength(1)
+  expect((sent[2]!.init.body as string).match(/cache_control/g)).toHaveLength((given[2]!.init.body as string).match(/cache_control/g)!.length)
 })
 
 fetchTest('a_jump_between_the_send_and_a_400_stops_the_resend', async f => {

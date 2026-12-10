@@ -394,9 +394,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   if (canMark) {
     if (aheadAt !== undefined) {
       if (marks >= 3) body = dropFirstMark(body, messages)
-      ahead = setMark(messages, aheadAt, stamp)
+      ahead = setMark(messages, aheadAt, stamp, body)
     }
-    mark = setMark(messages, markAt, stamp)
+    mark = setMark(messages, markAt, stamp, body)
   }
   const sections = config.pruneRepeatParts ? dedupeSections(messages) : messages
   const rewritten = sections !== messages || warnedAt >= 0 || stored.notes.size || jump || mark !== undefined ? JSON.stringify({ ...body, messages: sections }) : undefined
@@ -414,7 +414,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; pruned: boolean; copies?: number; agent?: number; sub?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; carriedPrune?: boolean; pruned: boolean; copies?: number; agent?: number; sub?: true; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -510,7 +510,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         let markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
         marks = countMarks(body)
         const stamp = engineMark(body)
-        const canMark = !noMark && marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
+        const hasMarkSlot = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
+        const canMark = !noMark && hasMarkSlot
         if (dry === id && kind === 'main') {
           dry = undefined
           try {
@@ -613,7 +614,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           }
         }
         if (runs) {
-          if (!canMark) {
+          if (automatic ? !canMark : !hasMarkSlot) {
             why = 'marks'
             void logEvent($, 'prune-skip', 0, why)
           } else {
@@ -650,9 +651,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           // only a mark of this request writes it. A request holds 4 marks, so the first mark gives way.
           if (aheadAt !== undefined) {
             if (marks >= 3) body = dropFirstMark(body, messages)
-            ahead = setMark(messages, aheadAt, stamp)
+            ahead = setMark(messages, aheadAt, stamp, body)
           }
-          mark = setMark(messages, markAt, stamp)
+          mark = setMark(messages, markAt, stamp, body)
         }
       } catch {
         if (newFirst !== undefined) return { deny: 'error' } as const
@@ -665,6 +666,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (activeMain) lastMainAt = now
       let agentTokens = 0
       const before = messages
+      let carriedPrune = stored.replaced.length > 0 || newFirst !== undefined
       if (kind === 'main') {
         const opener = blocksOf(body.messages.find(m => m.role === 'user') ?? { role: 'user', content: [] })[0]
         const summary = opener?.type === 'text' && typeof opener.text === 'string' && opener.text.startsWith('This session is being continued from a previous conversation') ? opener.text : undefined
@@ -689,6 +691,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (cuts.length) {
           agentTokens = estimateChars(agentCutChars(messages, cuts))
           messages = applyCuts(messages, cuts, body.messages)
+          carriedPrune ||= messages !== before
         }
         // shortcut: a flip of pruneRepeatParts, or a repeat cut whose later copy left, rewrites the request 1 time; store the decision per section when that costs.
         if (config.pruneEnabled && config.pruneRepeatParts) messages = dedupeSections(messages)
@@ -697,8 +700,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
       if (rewritten === undefined) return readback ? { readback: true as const } : undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
-      const pruned = messages !== before || state.runs.length > 0 || newFirst !== undefined
-      return { body: rewritten, copies, pruned, agent: agentTokens, readback, ...(first === undefined ? {} : { first }) }
+      const pruned = messages !== before || carriedPrune
+      return { body: rewritten, copies, pruned, carriedPrune, agent: agentTokens, readback, ...(first === undefined ? {} : { first }) }
     } finally {
       durationsMs.push(Date.now() - started)
       if (durationsMs.length > 200) durationsMs.shift()
@@ -835,6 +838,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     }
     const second = again.value?.status
     if (second !== undefined && second < 400) {
+      if (!r.carriedPrune) return again
       void logEvent($, 'prune-status', 0, `status ${status}`)
       if (r.first !== undefined) dropJump()
       await queue(() => releaseNow($, 'refused', storedRefusal)).catch(() => undefined)

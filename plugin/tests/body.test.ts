@@ -19,6 +19,9 @@ test('a copied note mark keeps mixed lifetimes in order', () => {
   const system = [{ type: 'text', cache_control: long }]
   setMark(messages, 1, engineMark({ system, messages }))
   expect(messages.flatMap(m => blocksOf(m).flatMap(b => b.cache_control ? [b.cache_control] : []))).toEqual([long, long, short])
+  messages.push(u('after'))
+  setMark(messages, 5, engineMark({ system, messages }))
+  expect(blocksOf(messages[5]!)[0]!.cache_control).toEqual(short)
 })
 
 test('parse_body_takes_only_a_messages_object', () => {

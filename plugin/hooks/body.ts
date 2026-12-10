@@ -161,11 +161,15 @@ export function runIndex(messages: readonly BodyMessage[]) {
   return { calls, results }
 }
 
-export function findRun(messages: readonly BodyMessage[], first: string, last: string, index?: ReturnType<typeof runIndex>): Span | undefined {
-  const start = index ? index.calls.get(first) ?? -1 : messages.findIndex(m => m.role === 'assistant' && blocksOf(m).some(b => b?.type === 'tool_use' && b.id === first))
-  const coreEnd = index ? index.results.get(last) ?? -1 : messages.findIndex(m => m.role === 'user' && blocksOf(m).some(b => b?.type === 'tool_result' && b.tool_use_id === last))
-  if (start < 0 || start >= coreEnd) return undefined
-  let end = coreEnd + 1
+export function findRun(messages: readonly BodyMessage[], first: string, last: string, index = runIndex(messages)): Span | undefined {
+  const start = index.calls.get(first), lastCall = index.calls.get(last)
+  if (start === undefined || lastCall === undefined || lastCall < start) return
+  let end = lastCall + 1
+  for (const id of toolIds(messages.slice(start, end))) {
+    const result = index.results.get(id)
+    if (result === undefined || result < index.calls.get(id)!) return
+    end = Math.max(end, result + 1)
+  }
   while (end < messages.length && isRider(messages[end]!)) end++
   if (isPairedRun(messages, { start, end })) return { start, end }
 }
@@ -220,12 +224,19 @@ export function markTarget(messages: readonly BodyMessage[], index: number): num
   }
 }
 
-export function setMark(messages: BodyMessage[], index: number, mark: unknown): number | undefined {
+export function setMark(messages: BodyMessage[], index: number, mark: unknown, body?: Body): number | undefined {
   const i = markTarget(messages, index)
   if (i === undefined) return undefined
   const m = messages[i]!
   const content = blocksOf(m).slice()
   const j = content.findLastIndex(isMarkable)
+  if (isObject(mark) && mark.ttl === '1h') {
+    const short = (b: unknown) => isObject(b) && isObject(b.cache_control) && b.cache_control.ttl !== '1h'
+    if ([body?.tools, body?.system].some(bs => Array.isArray(bs) && bs.some(short)) ||
+        messages.slice(0, i).some(m => Array.isArray(m.content) && m.content.some(short)) || content.slice(0, j).some(short)) {
+      mark = { ...mark, ttl: '5m' }
+    }
+  }
   content[j] = { ...content[j]!, cache_control: mark }
   messages[i] = { ...m, content }
   return i
