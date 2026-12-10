@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio } from './cache'
+import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio, streamPrice } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
@@ -255,7 +255,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     for (const { tool, tokens } of reads) void logEvent($, 'prune-read', tokens, tool, agent)
     for (const { tool, tokens } of reruns) void logEvent($, 'prune-rerun', tokens, tool, agent)
     // The read-back step books its whole cost after the reply.
-    if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
+    if (reruns.length && !readback) void addSaved($, { rerun: streamPrice(agent).write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
   const earlier = [...state.runs, ...pool.runs]
   const excluded = excludedTools(body)
@@ -548,7 +548,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           // Booked when first seen: the command already ran again, whatever happens to this request, and checkCalls judges a call 1 time.
           // shortcut: a main session on the 5 min cache counts a 1 hour write; use its measured lifetime when the prices differ.
           // The read-back step books its whole cost after the reply.
-          if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
+          if (reruns.length && !readback) void addSaved($, { rerun: streamPrice().write1h * reruns.reduce((n, { tokens }) => n + tokens, 0) })
         }
         let runs: Span[] | undefined
         let gateKept: number | undefined
@@ -823,7 +823,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       // Priced against a session with no prune, which compacts: right after its compaction a request can count a loss.
       const base = sawtooth(real, ceiling) / kk
       noteSent(agent, { left, removed: Math.max(0, base - left), over: Math.max(0, left - (base < full ? base : raw)), ceiling: fresh ? ceiling : 0, readback: r.readback === true, start })
-      void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0 }, r.sub === true)
+      void addSaved($, { sent: left, removed, over, agent: r.agent ?? 0, plainCut: removed, plainOver: over }, r.sub === true)
     })().catch(() => undefined)
   }
   if (r.sub) {

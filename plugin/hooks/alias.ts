@@ -4,6 +4,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { estimateChars } from './body'
+import { streamPrice } from './cache'
 import { addSaved, PRICE } from './saved'
 import { claudeDir, readConfig, RUN } from './config'
 import { logError } from './events'
@@ -173,7 +174,8 @@ export function registerAlias(on: On): void {
         const n = JSON.stringify(input).split(alias.path + '/').length - 1
         if (n) {
           const tokens = estimateChars(n * alias.savedChars)
-          void addSaved($, { alias: tokens * (PRICE.out + PRICE.write1h), aliasTokens: tokens }, agentId !== undefined)
+          const price = streamPrice(agentId)
+          void addSaved($, { alias: tokens * (price.out + price.write1h), aliasTokens: tokens, plainCut: tokens }, agentId !== undefined)
         }
       }
     } catch (err) { logError($, `contextmon: counting scratchpad aliases: ${err}`) }

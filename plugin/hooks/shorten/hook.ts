@@ -4,7 +4,8 @@ import { estimateChars } from '../body'
 import { claudeDir, readConfig, RUN, SHORTEN_SWITCHES } from '../config'
 import { logError, logEvent } from '../events'
 import { sessionId } from '../prunestate'
-import { addSaved, addShortened, PRICE } from '../saved'
+import { streamPrice } from '../cache'
+import { addSaved, addShortened } from '../saved'
 import { shortenTool, textOf } from './cut'
 import { optionsOf } from './options'
 import { Recovery } from './recovery'
@@ -14,13 +15,13 @@ const commands = new Map<string, string>()
 const recovery = new Recovery()
 
 // The cut text would have been written to the cache once; later reads of it are left out, so this reads low.
-const writePrice = (sub: boolean) => sub ? PRICE.write5m : PRICE.write1h
+const writePrice = (agentId?: string) => agentId !== undefined ? streamPrice(agentId).write5m : streamPrice().write1h
 
 async function recovered($: EngineInterface, agentId: string | undefined, text: string) {
   const agent = agentId ?? 'main', sub = agentId !== undefined
   for (const { kind, tokens } of recovery.read(agent, text)) {
     await addShortened($, kind, { recovered: 1 })
-    await addSaved($, { shortBack: tokens * writePrice(sub) }, sub)
+    await addSaved($, { shortBack: tokens * writePrice(agentId) }, sub)
     await logEvent($, 'shorten-read', 0, kind, agent)
   }
 }
@@ -68,7 +69,7 @@ export async function shorten($: EngineInterface, e: SessionAppendInput) {
     content[i] = { ...block, content: Array.isArray(parts) && parts.length === 1 ? [{ ...parts[0], text }] : text }
     const tokens = estimateChars(before - text.length)
     await addShortened($, cut, { count: 1, before, after: text.length, tokens })
-    await addSaved($, { short: tokens * writePrice(e.agentId !== undefined) }, e.agentId !== undefined)
+    await addSaved($, { short: tokens * writePrice(e.agentId) }, e.agentId !== undefined)
     await logEvent($, 'shorten', tokens, cut, agent)
     recovery.cut(agent, savedAt, cut, estimateChars(before))
   }

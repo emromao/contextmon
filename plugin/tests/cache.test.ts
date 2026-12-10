@@ -2,9 +2,9 @@ import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { registerEntry } from '../hooks/entry'
-import { COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE } from '../hooks/saved'
+import { COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE, priceOf } from '../hooks/saved'
 import { fake, settle } from './fake'
-import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, ratio, resetCache, registerCache, sessionTtl, ttlOf, usageCost } from '../hooks/cache'
+import { dropJump, enterMainStep, lastRequestMs, mainStep, noteSent, noteJump, noteSubJump, ratio, resetCache, registerCache, sessionTtl, streamPrice, ttlOf, usageCost } from '../hooks/cache'
 
 const row = (h: number, m: number) => `"cache_creation":{"ephemeral_1h_input_tokens":${h},"ephemeral_5m_input_tokens":${m}}`
 test('ttlOf: the last row with a cache write decides; a 5 min write wins', () => {
@@ -276,6 +276,19 @@ test('a request after a plugin reload credits no shared start: its body already 
   }) as never).next()
   await settle()
   expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-reload.json')!)).toMatchObject({ shared: 0, steps: 1 })
+})
+
+test('a request prices at the model that answered and counts its plain tokens', async () => {
+  resetCache()
+  const f = fake({ id: 'model' })
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  const usage = { model: 'gpt-6.2-astra', input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 5 }
+  await hook(f.$, { turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1 }, (() => (async function* () { return { usage } })()) as never).next()
+  await settle()
+  const p = priceOf('gpt-6.2-astra')
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-model.json')!)).toMatchObject({ cost: 10 * p.in + 20 * p.read + 5 * p.write5m + 2 * p.out, plain: 37 })
+  expect([streamPrice(), streamPrice('other')]).toEqual([p, PRICE])
 })
 
 test('a request prices its 1 hour and its 5 minute writes apart', () => {

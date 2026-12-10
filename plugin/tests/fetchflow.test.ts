@@ -52,7 +52,7 @@ fetchTest('a body past the ceiling prices removed against the sawtooth, the day 
   expect(full).toBeGreaterThan(100_000)
   expect(base).toBeLessThan(full)
   expect(first).toMatchObject({ left, removed: base - left, over: 0 })
-  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!)).toMatchObject({ sent: left, removed: full - left, over: 0 })
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-ca-1.json')!)).toMatchObject({ sent: left, removed: full - left, over: 0, plainCut: full - left, plainOver: 0 })
 })
 
 fetchTest('the ceiling is compared with the body in real tokens: the stream ratio scales it', async f => {

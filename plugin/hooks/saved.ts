@@ -8,7 +8,7 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared', 'avoided', 'short', 'shortBack'] as const
+const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared', 'avoided', 'short', 'shortBack', 'plain', 'plainCut', 'plainOver'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
@@ -23,12 +23,24 @@ export const PRICE = { ...plan }
 export function usePrices(set: 'plan' | 'list'): void {
   Object.assign(PRICE, set === 'plan' ? plan : list)
 }
+// Uncached input list prices (2026-12-10) over Claude Opus 5.5's $4 per 1M tokens; the first id that starts the model's id wins.
+// shortcut: Claude Haiku 5.5 counts its price for prompts up to 100,000 tokens; split it when a long Haiku prompt matters.
+const MODELS: readonly [string, number][] = [['claude-fable-5-2', 2], ['claude-mythos-5-2', 2], ['claude-opus-5-5', 1], ['claude-sonnet-5-5', 0.5], ['claude-haiku-5-5', 0.025], ['claude-opus-4-8', 1.25], ['gpt-6.2-astra', 2], ['gpt-6.1-terra', 0.125]]
+// OpenAI lists a cached input at 5% of the input price and an output at 5 times; it reports no cache write, so a write counts as input.
+const openai = { in: 1, read: 0.05, write5m: 1, write1h: 1, out: 5 }
+/** The weights of 1 model: OpenAI's ratios for a GPT model, else the selected set, times the model's input price; an unknown model keeps PRICE. */
+export function priceOf(model?: string): typeof PRICE {
+  const factor = model === undefined ? undefined : MODELS.find(([id]) => model.startsWith(id))?.[1]
+  if (factor === undefined) return PRICE
+  const set = model!.startsWith('gpt-') ? openai : PRICE
+  return { in: set.in * factor, read: set.read * factor, write5m: set.write5m * factor, write1h: set.write1h * factor, out: set.out * factor }
+}
 
 /** The prune alone, used for the prune switches' shares. */
 export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) - (t.rerun ?? 0)
 // The sum of the rows under it; the gate's saving (held) is already in the real cost: adding it would count it twice.
 export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0) + (t.short ?? 0) - (t.shortBack ?? 0) + (t.avoided ?? 0)
-/** The modelled cost before cmon. */
+/** The modelled cost before cmon in weighted tokens: the base of each weighted share. */
 export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 
 // An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
@@ -75,7 +87,7 @@ export function parseSaved(text: string): SavedFile {
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   if (o.v !== 4) return zero()
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared), avoided: n(p.avoided), short: n(p.short), shortBack: n(p.shortBack) })
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared), avoided: n(p.avoided), short: n(p.short), shortBack: n(p.shortBack), plain: n(p.plain), plainCut: n(p.plainCut), plainOver: n(p.plainOver) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
     for (const [kind, value] of Object.entries(o.shorten)) {
@@ -89,7 +101,7 @@ export function parseSaved(text: string): SavedFile {
   return { v: 4, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -166,7 +178,7 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
 export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undefined> {
   try {
     const dir = `${await claudeDir($)}/contextmon`
-    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, by: {}, shorten: {}, total: zero(), split: 0, main: zero(), sub: zero() }))
+    const spans: SavedSpan[] = SPANS.map(span => ({ span, days: 0, plainDays: 0, by: {}, shorten: {}, total: zero(), split: 0, main: zero(), sub: zero() }))
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
@@ -205,6 +217,7 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       spans.forEach((s, i) => {
         if (day < firsts[i]!) return
         s.days++
+        if (one.total.plain > 0) s.plainDays++
         addTo(s.total, one.total)
         if (!one.split) return
         s.split++
@@ -315,12 +328,17 @@ export function savedTable(spans: unknown): string[] {
   const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, spanHead = false) => {
     const row = (label: string, f: (t: Saved) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(pick(x)))
+    // Plain tokens exist only on days counted from version 0.6.15: a column with fewer such days shows their count.
+    const plain = (label: string, value: (t: Saved) => number) => renderRow(label, x => {
+      const d = Math.min(x.plainDays ?? 0, days(x))
+      return d === 0 ? '—' : short(value(pick(x))).padStart(11) + (d < days(x) ? ` (${d}d)` : '')
+    })
     const weighted = (label: string, value: (t: Saved) => number) => row(label, t => withShare(signed(value(t)), share(value(t), baseCost(t))))
     return [
       // Only the first table names the spans.
       spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
-      row('Cost before cmon', t => short(baseCost(t)).padStart(11)),
-      row('Cost after cmon', t => short(t.cost ?? 0).padStart(11)),
+      plain('Cost before cmon', t => Math.max(0, (t.plain ?? 0) + (t.plainCut ?? 0) - (t.plainOver ?? 0))),
+      plain('Cost after cmon', t => t.plain ?? 0),
       weighted('Net saved', netSaved),
       weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
       weighted('  Shared start', t => t.shared ?? 0),
