@@ -244,7 +244,7 @@ test('yes_compacts_after_turn', async ($, on) => {
   expect(b.compacts.map(c => c.instructions)).toEqual(['keep the spec path; drop the discussion'])
   expect(b.marks.get('ca-1')).toBe('idle')
   // The engine leaves this plugin's session.compact hook out of its own compaction: the gate mark goes here.
-  expect(b.marks.get('gate:ca-1')).toBeNull()
+  expect(b.marks.get('gate:ca-1')).toBe('compacted')
   expect(b.continues()).toEqual([CONTINUE_TEXT])
   expect(b.events).toEqual(['arm', 'ask', 'yes', 'compact'])
   expect(b.marks.get('pending:ca-1')).toBeNull()
@@ -430,12 +430,58 @@ test('workflow_gate_skips_a_resume_a_subagent_a_small_context_and_off', async ($
   expect(b.events).toEqual([])
 })
 
-test('workflow_gate_opens_again_after_a_compaction', async ($, on) => {
+test('workflow_gate_after_a_manual_compaction_passes_and_marks_the_size', async ($, on) => {
   const b = engine(on, { tokens: 275000, marks: new Map<string, unknown>([['gate:ca-1', 275000]]) })
   expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
-  expect(b.marks.get('gate:ca-1')).toBeNull()
-  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(275000, 200000))
+  expect(b.marks.get('gate:ca-1')).toBe('compacted')
+  // A compaction just ran: a second one saves nothing, so the Workflow passes and its size becomes the mark.
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  expect(b.marks.get('gate:ca-1')).toBe(275000)
+  b.s.tokens = 324999
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  b.s.tokens = 325000
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(325000, 200000))
+})
+
+/** A Workflow refused at 185k, then Yes and the compaction at the turn end; the context is then `after` tokens. */
+async function gatedCompaction($: Engine, on: On, after: number) {
+  const clock = mock.clock(on)
+  const b = engine(on, { tokens: 185000 })
+  await start($, clock)
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(185000, 200000))
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  b.s.tokens = after
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.length).toBe(1)
+  expect(b.marks.get('gate:ca-1')).toBe('compacted')
+  return b
+}
+
+test('workflow_gate_lets_the_retried_workflow_pass_when_the_compaction_left_the_context_above_the_gate_line', async ($, on) => {
+  const b = await gatedCompaction($, on, 180000)
+  // The continue turn makes the same Workflow call again: it passes, and its size becomes the mark.
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  expect(b.marks.get('gate:ca-1')).toBe(180000)
+  b.s.tokens = 229999
+  expect(await $.tool.call(workflow())).toEqual({ result: WORKFLOW_OK })
+  b.s.tokens = 230000
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(230000, 200000))
+  expect(b.compacts.length).toBe(1)
+})
+
+test('workflow_gate_still_refuses_after_a_compaction_once_the_context_grew_past_the_gate_line', async ($, on) => {
+  const b = await gatedCompaction($, on, 50000)
+  // The next main turn ends at the size right after the compaction: that size becomes the mark.
+  await $.turn.complete(turnEnd())
+  expect(b.marks.get('gate:ca-1')).toBe(50000)
+  b.s.tokens = 180000
+  expect(((await $.tool.call(workflow())) as { deny?: string }).deny).toBe(gateText(180000, 200000))
+  expect(b.marks.get('gate:ca-1')).toBe(180000)
 })
 
 test('a_failed_turn_end_clears_the_pending_mark', async ($, on) => {

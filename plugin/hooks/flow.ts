@@ -36,7 +36,7 @@ import {
 } from './rules'
 
 const STATE = { plugin: 'contextmon', key: 'ask' } as const
-// The token count at the last Workflow gate, until a compaction.
+// The token count at the last Workflow gate; 'compacted' after a compaction, until a Workflow or a main turn end marks the new size.
 const GATE = { plugin: 'contextmon', key: 'gate' } as const
 
 // The compaction the user chose, until the main turn ends. $.state holds it too, under PENDING: a mod
@@ -171,6 +171,11 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
   const [cfg, { tokens, window }, held, gated] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...GATE, id })])
   const threshold = thresholdOf(cfg, window)
   const state = asState(held.value)
+  // A compaction just ran: a second one saves nothing, so the Workflow passes and the size now is the mark.
+  if (gated.value === 'compacted') {
+    await $.state.set({ ...GATE, id }, Math.round(tokens))
+    return undefined
+  }
   const gatedAt = typeof gated.value === 'number' ? gated.value : undefined
   if (!gateDue(state, threshold, tokens, gatedAt, cfg.cpcWorkflowTokens, cfg.cpcRemindTokens)) return undefined
   // Under the threshold the state is idle, and the dialog refuses an idle state: the gate arms it.
@@ -192,7 +197,7 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
   // out of this plugin's own compaction, so the gate mark and the entry counters go here too.
   if (failed === undefined) {
     resetEntry()
-    await Promise.all([$.state.set({ ...STATE, id }, 'idle'), $.state.set({ ...GATE, id }, null)])
+    await Promise.all([$.state.set({ ...STATE, id }, 'idle'), $.state.set({ ...GATE, id }, 'compacted')])
   }
   if (taken === mine) taken = undefined
   if (mine.typed) return logEvent($, 'dropped', p.tokens)
@@ -223,7 +228,7 @@ export function registerFlow(on: On): void {
         const id = await $.session.id()
         const held = await $.state.get({ ...STATE, id })
         if (held.value !== 'off') await $.state.set({ ...STATE, id }, 'idle', { ifVersion: held.version })
-        await $.state.set({ ...GATE, id }, null)
+        await $.state.set({ ...GATE, id }, 'compacted')
       } catch (err) {
         logError($, `contextmon: the compact suggestion rearm: ${err}`)
       }
@@ -245,6 +250,9 @@ export function registerFlow(on: On): void {
     if (e.agentId !== undefined) return r
     try {
       const id = await $.session.id()
+      // The first main turn end after a compaction marks the size it left: a later Workflow is judged against it.
+      const gated = await $.state.get({ ...GATE, id }).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's gate read: ${err}`))
+      if (gated?.value === 'compacted') await $.state.set({ ...GATE, id }, Math.round((await context($)).tokens)).catch((err: unknown) => logError($, `contextmon: the compact suggestion's gate mark: ${err}`))
       const p = await pendingOf($, id).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's pending read: ${err}`))
       if (p !== undefined) {
         await setPending($, id, undefined)
