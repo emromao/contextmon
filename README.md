@@ -6,7 +6,7 @@ contextmon reminds Claude to offer compaction when context use passes a threshol
 
 ## Install
 
-Replace `<this repo>` with the repository URL or local path.
+Replace `<this repo>` with the repository URL and `<tag>` with a release tag such as `v0.6.8`. For a local checkout, give its path with no `#<tag>`.
 
 ```sh
 claude plugin marketplace add <this repo>#<tag>
