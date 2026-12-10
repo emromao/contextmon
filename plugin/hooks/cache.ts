@@ -229,7 +229,7 @@ export function registerCache(on: On): void {
     try {
       void at.then(t => { if (Number.isFinite(t)) last = t })
       const result = yield* next(step)
-      noteMainStep()
+      noteMainStep(result.usage)
       const jump = leave()
       if (result.usage) void priceStep($, result.usage, at, jump)
       await alarm(streams, $, undefined, at, result.usage)

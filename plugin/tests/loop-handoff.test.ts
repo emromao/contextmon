@@ -6,7 +6,8 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { fake, settle } from './fake'
 import { handoffText, nudgeText, repeatHandoffText } from '../hooks/handoff/count'
-import { noteMainStep, registerLoopHandoff } from '../hooks/handoff/hook'
+import { handoffCredit, noteMainStep, registerLoopHandoff } from '../hooks/handoff/hook'
+import { priceOf } from '../hooks/saved'
 import { registerCache } from '../hooks/cache'
 
 const OPUS = 'claude-opus-5-5'
@@ -28,7 +29,7 @@ function matches(matcher: unknown, value: unknown): boolean {
 
 /** The guard and the step usage under the config `values` (the switch On, N = 2 unless set); `logs` holds the event lines. */
 function guardEngine(values: Record<string, unknown> = {}) {
-  const { $: base, rows: logs, logs: uiLogs } = fake()
+  const { $: base, rows: logs, logs: uiLogs, files } = fake()
   const agents: { id: string; type: string; description: string; status: string; parentId?: string }[] = []
   const box = { values: { loopHandoff: true, loopHandoffCalls: 2, loopHandoffStop: 2, ...values } as Record<string, unknown>, main: OPUS, fail: false }
   const $ = {
@@ -81,7 +82,7 @@ function guardEngine(values: Record<string, unknown> = {}) {
     let r = await gen.next()
     while (r.done !== true) r = await gen.next()
   }
-  return { box, agents, logs, uiLogs, read, bash, agent, submit, complete, step }
+  return { box, agents, logs, uiLogs, files, read, bash, agent, submit, complete, step }
 }
 
 const done = (agentId: string) => ({ result: { status: 'completed', agentId, content: [{ type: 'text', text: 'found it' }] } })
@@ -286,4 +287,30 @@ test('loop_handoff_throw: a throw inside the check lets the call run, and logs t
   for (let i = 0; i < 4; i++) expect(await k.read()).toEqual(RAN)
   expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)
   expect(k.uiLogs.some(line => line.includes('loop handoff') && line.includes('model boom'))).toBe(true)
+})
+
+test('handoffCredit: main would carry its context on each request and write the run once, at its own model', () => {
+  const run = { model: 'gpt-6.1-terra', calls: 3, read: 30_000, write: 0, input: 6_000, output: 900, last: 14_000 }
+  const pm = priceOf(OPUS), ps = priceOf('gpt-6.1-terra')
+  // Sizes 36,000 over 3 requests from 10,000: 4,000 added once, 2,000 carried.
+  const inMain = 3 * 100_000 * pm.read + 2_000 * pm.read + 4_000 * pm.write1h + 900 * pm.out
+  const own = 6_000 * ps.in + 30_000 * ps.read + 900 * ps.out
+  expect(handoffCredit(run, 10_000, 100_000, OPUS)).toBe(inMain - own)
+  // A scout on main's model with a context larger than main's own costs more than main would: a loss.
+  expect(handoffCredit({ ...run, model: OPUS, read: 300_000, input: 0, last: 104_000 }, 100_000, 1_000, OPUS)).toBeLessThan(0)
+})
+
+test('loop_handoff_credit: a scout report books its credit against main\'s last request', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.step('sc-c', HAIKU)
+  await k.step('sc-c', HAIKU)
+  noteMainStep({ input_tokens: 0, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 10_000, output_tokens: 10, model: OPUS } as never)
+  k.agents.push({ id: 'sc-c', type: 'contextmon:scout', description: 'check the logs', status: 'completed' })
+  await k.complete('sc-c')
+  await settle()
+  const credit = handoffCredit({ model: HAIKU, calls: 2, read: 4000, write: 600, input: 200, output: 80, last: 2400 }, 2400, 100_000, OPUS)
+  const saved = [...k.files].find(([path]) => path.includes('/contextmon/saved-'))
+  expect(JSON.parse(saved![1])).toMatchObject({ handoff: credit, handoffBack: 0 })
+  expect(k.logs.find(l => l.event === 'scout-return')?.tokens).toBe(Math.round(credit))
 })
