@@ -799,7 +799,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     })().catch(() => undefined)
   }
   if (r.sub) {
-    if (status !== 400 && status !== 413 && status !== 422) return res
+    if (status !== 401 && status !== 403 && status !== 400 && status !== 413 && status !== 422) return res
     // A subagent must not fail for a prune: the engine's body goes out once. When it passes, the rewrite was the cause.
     // shortcut: this second send books its cost and no read-back; note it when prune-status events of subagents show in the log.
     checkAbort()
@@ -814,6 +814,24 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return again
   }
   if (status !== undefined && status < 400 && r.first !== undefined && r.first === unsent) unsent = undefined
+  if ((status === 401 || status === 403) && r.pruned && noResend !== '1') {
+    checkAbort()
+    let again: R
+    try {
+      again = await next(e)
+    } catch {
+      return res
+    }
+    const second = again.value?.status
+    if (second !== undefined && second < 400) {
+      void logEvent($, 'prune-status', 0, `status ${status}`)
+      await queue(() => releaseNow($, 'refused')).catch(() => undefined)
+      try {
+        $.ui.toast(`contextmon: this API route refused a pruned request (status ${status}) and accepted the full one. This session sends the full conversation from now on, and the prune is off in it.`)
+      } catch { /* A toast must not stop the request. */ }
+    }
+    return again
+  }
   if (status !== 400 && status !== 413 && status !== 422) return res
   if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
   if (r.pruned) {
@@ -941,9 +959,13 @@ export async function requestRelease($: EngineInterface): Promise<string> {
   })
 }
 
-export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string } }): Promise<R | undefined> {
+export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string }; signal?: { aborted: boolean } }): Promise<R | undefined> {
   if (next.called) return next(e)
   if (!isEngineMessages(next.origin, e)) return undefined
+  if (next.signal?.aborted) {
+    void logEvent($, 'prune-skip', 0, 'abort')
+    return undefined
+  }
   const body = e.init?.body
   const cause = await mayPass($, typeof body === 'string' ? body : undefined, 'error')
   if (cause !== 'pass') await giveUp($, cause)
