@@ -103,7 +103,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
 })
 
 const ROOT = '/h/.claude/contextmon/prune'
-const TMP_SWEEP = (dir: string) => ['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mtime', '+1', '-exec', 'rm', '-f', '--', '{}', '+']
+const TMP_SWEEP = (dir: string) => ['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+']
 const TAGS = '/h/.claude/contextmon/tags'
 function sweepFake(answer?: (argv: readonly string[]) => { exitCode?: number } | undefined) {
   return fake({

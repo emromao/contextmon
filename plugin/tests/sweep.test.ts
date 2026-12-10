@@ -64,5 +64,5 @@ test('the sweep removes temp files older than 1 day', async ($, on) => {
   await start($, clock)
   await $.turn.complete(turnEnd())
   await clock.settle()
-  expect(b.runs.filter(argv => argv.includes('*.tmp'))).toEqual([['find', '/h/.claude/contextmon', '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mtime', '+1', '-exec', 'rm', '-f', '--', '{}', '+']])
+  expect(b.runs.filter(argv => argv.includes('*.tmp'))).toEqual([['find', '/h/.claude/contextmon', '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+']])
 })
