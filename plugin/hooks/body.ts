@@ -20,7 +20,8 @@ export function parseBody(text: string): Body | undefined {
   }
 }
 
-export function bodyKind(body: Body): 'main' | 'other' | 'unknown' {
+export function bodyKind(body: Body, agent?: string): 'main' | 'other' | 'unknown' {
+  if (agent !== undefined) return 'other'
   const first: unknown = Array.isArray(body.system) ? body.system[0] : undefined
   const line = isObject(first) && typeof first.text === 'string' ? first.text : ''
   if (line.includes('cc_is_subagent') || Object.hasOwn(body, 'fallbacks')) return 'other'
@@ -28,8 +29,8 @@ export function bodyKind(body: Body): 'main' | 'other' | 'unknown' {
 }
 
 /** A subagent's own model request; a compaction body carries `fallbacks`. */
-export function isSubagent(body: Body): boolean {
-  return bodyKind(body) === 'other' && !Object.hasOwn(body, 'fallbacks')
+export function isSubagent(body: Body, agent?: string): boolean {
+  return bodyKind(body, agent) === 'other' && !Object.hasOwn(body, 'fallbacks')
 }
 
 export function blocksOf(m: BodyMessage): Block[] {

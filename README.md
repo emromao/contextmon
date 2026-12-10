@@ -175,7 +175,9 @@ A user settings file that seats contextmon:
 
 A settings file that already has `appendPlugins` gets the ID added to its list. On a machine with managed settings the entry goes in the managed settings.
 
-Automatic jumps need the engine's own request line, which it sends only on its first-party route, not with another base URL or the attribution opt-out. A route that answers 401 or 403 to a pruned request and accepts the same request whole gets the whole conversation from then on: the prune turns itself off for the session and a message says so. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
+The prune identifies subagent requests by the `x-claude-code-agent-id` header. It finds the main loop by the request line in the first system block. With `CLAUDE_CODE_ATTRIBUTION_HEADER=0` or a gateway that removes the line, the automatic main-loop prune does nothing. With `pruneEnabled` on, if the hook checked requests but found no main-loop request by the end of the process’s first main turn, it shows the warning below once.
+
+A route that answers 401 or 403 to a pruned request and accepts the same request whole gets the whole conversation from then on: the prune turns itself off for the session and a message says so. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
 
 ### Guard
 
@@ -315,6 +317,7 @@ For tests and diagnosis only.
 | “contextmon: the API answered status ... to a pruned request.” | The API returned 400, 413 or 422. The request stayed pruned. | If each request fails, run `/contextmon prune release`. |
 | “contextmon: the prune is off for this session: ...” | The API rejected the changed request but accepted the original. No runs were stored. | Continue with the full conversation. Pruning can run again in a new session. |
 | “contextmon: this API route refused a pruned request (status N) and accepted the full one. ...” | The route answered 401 or 403 to a pruned request and accepted the same request whole. The prune turned itself off for the session. | Nothing: the session goes on whole. A new session tries the prune again. |
+| “contextmon: the prune checked model requests in this session but found no main-loop request” | The hook checked requests but could not identify the main loop. | Restore the request line in the first system block (see [Seat](#seat)), or turn off `pruneEnabled` to silence this warning. |
 | “contextmon: the prune saw no model request in this session” | No request reached the hook by the end of the first turn. The seat may be missing or the route unsupported. | Check [Seat](#seat). Turn off `pruneEnabled` if you do not want automatic pruning or this warning. |
 | “contextmon: could not save ...: ...” | Saving a setting or clearing the session’s opt-out failed. | Check the error shown and the value in `/contextmon`. For a write error, check the config directory is writable before retrying. |
 | “contextmon: could not save the ... level: ...” | Saving the level’s settings or clearing the session’s opt-out failed. | Check the error shown and the selected level in `/contextmon`. For a write error, check the config directory is writable before retrying. |

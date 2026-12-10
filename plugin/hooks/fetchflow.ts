@@ -215,7 +215,7 @@ const batchRuled = new Set<string>()
 export function withBatchRule(text: string, agent: string | undefined, on: boolean): string | undefined {
   if (agent === undefined || (!on && !batchRuled.has(agent))) return undefined
   const body = parseBody(text)
-  if (!body || !isSubagent(body)) return undefined
+  if (!body || !isSubagent(body, agent)) return undefined
   const [first, ...rest] = body.messages
   if (first?.role !== 'user') return undefined
   // A fork starts with the replies of its parent, so it never counts as a start.
@@ -442,7 +442,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (cause !== 'pass') return { deny: cause }
       }
       if (!state.runs.length && state.off === undefined && isTagged === false && names) {
-        const taken = await adopt($, text, names, id)
+        const taken = await adopt($, text, names, id, agent)
         if (taken === 'failed') return undefined
         if (taken) state = taken
       }
@@ -457,10 +457,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
 
       counts.checked++
-      const kind = bodyKind(body)
+      const kind = bodyKind(body, agent)
       if (dryOnly && kind !== 'main') return undefined
       if (kind === 'main') counts.main++
-      if (config.pruneEnabled && config.pruneSubagents && isSubagent(body)) {
+      if (config.pruneEnabled && config.pruneSubagents && isSubagent(body, agent)) {
         const pool: NonNullable<typeof sub> = sub?.session === id ? sub : (limitLogged.clear(), sub = { session: id, runs: [], warned: new Set(), noCheck: new Set(), calls: new Map() })
         if (!pool.off) {
           const done = await rewriteSub($, id, state, body, config, pool, text, now, agent)
@@ -713,15 +713,15 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   }
   const text = e.init!.body as string
   const [shape, faulty, noResend] = await readSwitches($)
+  const agent = agentHeader(e.init?.headers)
   if (shape === '1') {
     const body = parseBody(text)
     if (body) {
       const { keys, roles, riders, blocks, marks, model, tools, system } = shapeOf(body)
       const { inFlight, messageCount } = mainStep()
-      logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} gate=${bodyKind(body)} step=${messageCount ?? '-'} chars=${text.length}`)
+      logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} gate=${bodyKind(body, agent)} step=${messageCount ?? '-'} chars=${text.length}`)
     }
   }
-  const agent = agentHeader(e.init?.headers)
   const r = await rewrite($, text, agent)
   const checkAbort = () => {
     if (next.signal?.aborted) throw new Error('contextmon: the request left without this hook')
@@ -733,7 +733,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const send = async (rewritten?: string): Promise<R> => {
     const ruled = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true)
     const outgoing = ruled ?? rewritten
-    const moved = share ? moveStartMark(outgoing ?? text, share.sections) : undefined
+    // A subagent request never takes the main start mark, whatever its system text says.
+    const moved = share && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
     const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
     const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
@@ -980,6 +981,8 @@ export async function catchFetch<E extends { url: string; init?: Record<string, 
 
 export const NO_SEAT_TEXT = 'contextmon: the prune saw no model request in this session, so it does nothing: it has no seat, or this API route is not one it reads. See README, Seat. pruneEnabled off stops this message.'
 
+export const NO_LINE_TEXT = 'contextmon: the prune checked model requests in this session but found no main-loop request, so it does nothing. A likely cause: the first system block has no request line (for example with CLAUDE_CODE_ATTRIBUTION_HEADER=0 or a gateway that drops it). See README, Seat. pruneEnabled off stops this message.'
+
 export function registerFetch(on: On): void {
   on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next)).catch(catchFetch)
   on('turn.complete', { reason: ['answer'] }, async ($, e, next) => {
@@ -989,7 +992,11 @@ export function registerFetch(on: On): void {
     try {
       const id = await $.session.id()
       void sweepOld($, id)
-      if ((await readConfig($)).pruneEnabled && requestsSeen(id).all === 0) $.ui.toast(NO_SEAT_TEXT)
+      if ((await readConfig($)).pruneEnabled) {
+        const { all, checked, main } = requestsSeen(id)
+        if (all === 0) $.ui.toast(NO_SEAT_TEXT)
+        else if (checked > 0 && main === 0) $.ui.toast(NO_LINE_TEXT)
+      }
     } catch (err) {
       logError($, `contextmon: the first turn's checks: ${err}`)
     }

@@ -87,14 +87,14 @@ export function adoptable(states: readonly PruneState[], messages: BodyMessage[]
   return runs
 }
 
-export async function adopt($: EngineInterface, text: string, names: readonly string[], id: string): Promise<PruneState | 'failed' | undefined> {
+export async function adopt($: EngineInterface, text: string, names: readonly string[], id: string, agent?: string): Promise<PruneState | 'failed' | undefined> {
   if (checked === id) return undefined
   if (!names.some(name => name.indexOf('.') > 0 && !name.startsWith(id + '.'))) {
     checked = id
     return undefined
   }
   const body = parseBody(text)
-  if (!body || bodyKind(body) === 'other') return undefined
+  if (!body || bodyKind(body, agent) === 'other') return undefined
   const ids = toolIds(body.messages)
   if (!ids.length) return undefined
   const found = relatives(names, new Set(ids), id)
