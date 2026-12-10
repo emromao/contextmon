@@ -96,7 +96,7 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   await settle()
   await ui.press({ key: 'pick-priceWeights:list' })
   await settle()
-  expect(await ui.find({ type: 'Text', text: 'Metrics · weights: list' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Metrics · cost: list weights at $4 per 1M input tokens' })).toBeDefined()
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
   expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.

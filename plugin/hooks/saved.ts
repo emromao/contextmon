@@ -313,44 +313,57 @@ const share = (n: number, of: number): string => {
   const p = (100 * Math.abs(n)) / of
   return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? (n < 0 ? '<.1' : '<0.1') : digits(p)}%`
 }
-// A value fits 11 columns ("421M / 549M") and a share 8 ("(−<.1%)"; a negative one drops the 0 for fewer symbols); both align right. The panel draws each field at that width.
-const withShare = (v: string, p: string): string => `${v.padStart(11)} ${`(${p})`.padStart(8)}`
+// A cell of the saving tables: a value of 6 columns, a space, a share of 8, a space. The panel draws each field at that width.
+export const CELL = 16
+/** 1 weighted token in US dollars: the weights count in uncached input tokens of Claude Opus 5.5, $4 per 1M tokens (see MODELS). */
+export const USD_PER_WEIGHTED = 4 / 1e6
+// Below $10 with cents, from $10 as a short whole number: $0.02, $544, $1.3k.
+const money = (weighted: number): string => {
+  const usd = Math.abs(weighted) * USD_PER_WEIGHTED
+  return `${weighted < 0 ? '−' : ''}$${usd < 9.995 ? usd.toFixed(2) : short(usd)}`
+}
 const shortCells = (tokens: string, cuts: string, reads: string): string => `${tokens.padStart(6)} ${cuts.padStart(4)} ${reads.padStart(5)}`
 const SHORT_COLS = shortCells('tokens', 'cuts', 'reads')
 const signed = (n: number): string => n < 0 ? `−${short(-n)}` : short(n)
 
-/** The pane's saving tables: all requests, the main session, the subagents; a span with no data shows —. */
+/** The pane's saving tables: all requests, the main session, the subagents, each span in plain tokens and in US dollars of the weighted cost; a span with no data shows —. */
 export function savedTable(spans: unknown): string[] {
   // A value stored by an older version has another shape until the pane reads the files again.
   if (!Array.isArray(spans)) return ['Saved: unknown, the read failed']
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
-  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
+  // Each span holds 2 cells, tokens and cost: a value of 6 columns, a space, a share of 8 ("(−<.1%)"), both aligned right.
+  const pair = (value: string, note = ''): string => `${value.padStart(6)} ${note && `(${note})`.padStart(8)}`.trimEnd()
+  const renderRow = (label: string, cells: (x: SavedSpan) => [string, string]) => (label.padEnd(22) + s.map(x => cells(x).map(c => '│ ' + c.padEnd(CELL)).join('')).join('')).trimEnd()
+  // A cell as wide as the 2 cells of a span.
+  const wideRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(2 * CELL + 2)).join('')).trimEnd()
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, spanHead = false) => {
-    const row = (label: string, f: (t: Saved) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(pick(x)))
-    // Plain tokens exist only on days counted from version 0.6.15: a column with fewer such days shows their count.
-    const plain = (label: string, value: (t: Saved) => number) => renderRow(label, x => {
-      const d = Math.min(x.plainDays ?? 0, days(x))
-      return d === 0 ? '—' : short(value(pick(x))).padStart(11) + (d < days(x) ? ` (${d}d)` : '')
-    })
-    const weighted = (label: string, value: (t: Saved) => number) => row(label, t => withShare(signed(value(t)), share(value(t), baseCost(t))))
+    // Plain tokens exist only on days counted from version 0.6.15: `tokens` gets those days, 0 for none.
+    const row = (label: string, tokens: (t: Saved, plainDays: number, days: number) => string, cost: (t: Saved) => string) =>
+      renderRow(label, x => days(x) === 0 ? ['—', '—'] : [tokens(pick(x), Math.min(x.plainDays ?? 0, days(x)), days(x)), cost(pick(x))])
+    const before = (t: Saved) => Math.max(0, (t.plain ?? 0) + (t.plainCut ?? 0) - (t.plainOver ?? 0))
+    const cut = (t: Saved) => (t.plainCut ?? 0) - (t.plainOver ?? 0)
+    // A saving is positive and a cost it adds negative; a row with no token count leaves its tokens cell empty.
+    const part = (label: string, value: (t: Saved) => number, tokens: (t: Saved, plainDays: number) => string = () => '') =>
+      row(label, tokens, t => pair(money(value(t)), share(value(t), baseCost(t))))
     return [
-      // Only the first table names the spans.
-      spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
-      plain('Cost before cmon', t => Math.max(0, (t.plain ?? 0) + (t.plainCut ?? 0) - (t.plainOver ?? 0))),
-      plain('Cost after cmon', t => t.plain ?? 0),
-      weighted('Net saved', netSaved),
-      weighted('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
-      weighted('  Shared start', t => t.shared ?? 0),
-      weighted('  Cache rewrites', t => -(t.rewrite ?? 0)),
-      weighted('  Fetched again', t => -(t.rerun ?? 0)),
-      weighted('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
-      weighted('  Compactions avoided', t => t.avoided ?? 0),
-      weighted('  Loop handoff', t => (t.handoff ?? 0) - (t.handoffBack ?? 0)),
-      row('Tokens removed', t => signed(t.removed - t.over + (t.aliasTokens ?? 0)).padStart(11)),
-      // A part of the row above: the cut tokens are already in Tokens removed.
-      ...(spanHead ? [row('  Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
-      row('Requests priced', t => String(t.steps ?? 0).padStart(11)),
+      // Only the first table names the spans and the 2 cells.
+      ...(spanHead ? [
+        wideRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`),
+        renderRow('', () => [pair('tokens'), pair('cost')]),
+      ] : [title]),
+      // A column with fewer days of plain tokens than days shows their count.
+      row('Before cmon', (t, d, all) => d === 0 ? '—' : pair(short(before(t)), d < all ? `${d}d` : ''), t => pair(money(baseCost(t)))),
+      row('After cmon', (t, d) => d === 0 ? '—' : pair(short(t.plain ?? 0), share(-cut(t), before(t))), t => pair(money(t.cost ?? 0), share(-netSaved(t), baseCost(t)))),
+      part('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0), (t, d) => d === 0 ? '—' : pair(signed(cut(t)), share(cut(t), before(t)))),
+      part('  Shared start', t => t.shared ?? 0),
+      part('  Cache rewrites', t => -(t.rewrite ?? 0)),
+      part('  Fetched again', t => -(t.rerun ?? 0)),
+      part('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
+      part('  Compactions avoided', t => t.avoided ?? 0),
+      part('  Loop handoff', t => (t.handoff ?? 0) - (t.handoffBack ?? 0)),
+      ...(spanHead ? [row('Subagent results cut', t => pair(short(t.agent ?? 0)), () => '')] : []),
+      row('Requests priced', t => pair((t.steps ?? 0) > 999_999 ? short(t.steps ?? 0) : String(t.steps ?? 0)), () => ''),
     ]
   }
   // A span from an older version has no split until the pane reads the files again.
@@ -365,7 +378,7 @@ export function savedTable(spans: unknown): string[] {
     // The result cut shows once, in the first table.
     ...table('Subagents', split, x => x.sub),
     // Each number right-aligned under its column name; the blank-label row names the columns.
-    ...(kinds.length ? [' ', renderRow('Shortened', () => SHORT_COLS), ...kinds.map(kind => renderRow(kind, x => {
+    ...(kinds.length ? [' ', wideRow('Shortened', () => SHORT_COLS), ...kinds.map(kind => wideRow(kind, x => {
       const t = x.shorten?.[kind]
       return shortCells(short(t?.tokens ?? 0), String(t?.count ?? 0), String(t?.recovered ?? 0))
     }))] : []),
