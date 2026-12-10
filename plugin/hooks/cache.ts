@@ -3,7 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
 import { noteMainStep, noteSubStep } from './handoff/hook'
-import { addBy, addSaved, COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE } from './saved'
+import { addBy, addSaved, COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE, priceOf } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -90,24 +90,30 @@ export function dropJump(): void {
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
 
 /** The cost of 1 request in weighted tokens, with its counts; the 1 hour part of the write comes from either shape of the usage. */
-export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, number> = PRICE): { cost: number; input: number; read: number; write: number; hour: number; five: number } {
+export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, number> = PRICE): { cost: number; input: number; read: number; write: number; hour: number; five: number; out: number } {
   const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
   const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
   const creation = u.cache_creation
   const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens) || tokens(creation && typeof creation === 'object' && 'ephemeral_1h_input_tokens' in creation ? creation.ephemeral_1h_input_tokens : 0)), five = write - hour
-  const input = tokens(u.input_tokens)
-  return { cost: price.in * input + price.read * read + price.write1h * hour + price.write5m * five + price.out * tokens(u.output_tokens), input, read, write, hour, five }
+  const input = tokens(u.input_tokens), out = tokens(u.output_tokens)
+  return { cost: price.in * input + price.read * read + price.write1h * hour + price.write5m * five + price.out * out, input, read, write, hour, five, out }
 }
 
 /** Prices every request with usage and logs only jumps; never rejects. */
 async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, kept, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
   const key = agent ?? 'main', prev = streams.get(key)
   try {
-    const { cost, input, read, write, hour, five } = usageCost(usage)
-    const w = hour > 0 ? PRICE.write1h : five > 0 ? PRICE.write5m : agent === undefined ? PRICE.write1h : PRICE.write5m
+    const model = usage && typeof usage === 'object' && 'model' in usage && typeof usage.model === 'string' ? usage.model : undefined
+    if (model !== undefined) {
+      if (!models.has(key) && models.size >= 200) models.delete(models.keys().next().value!)
+      models.set(key, model)
+    }
+    const price = priceOf(model)
+    const { cost, input, read, write, hour, five, out } = usageCost(usage, price)
+    const w = hour > 0 ? price.write1h : five > 0 ? price.write5m : agent === undefined ? price.write1h : price.write5m
     const now = await at
     const expired = prev !== undefined && now - prev.atMs > await lifetime($, agent, now - prev.atMs)
-    const p = expired ? w : PRICE.read
+    const p = expired ? w : price.read
     const k = sent && sent.left > 0 ? Math.min(2, Math.max(0.5, (input + read + write) / sent.left)) : 1
     if (sent && sent.left > 0) {
       if (!ratios.has(key) && ratios.size >= 200) ratios.delete(ratios.keys().next().value!)
@@ -119,19 +125,19 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     let extra = jumped && !expired && !back ? Math.max(0, write - (grown ?? 0) * k) : 0
     // An unknown stream (after a reload) cannot tell expiry: past the kept tail the write is the expired cache's, not the jump's.
     if (prev === undefined && kept !== undefined) extra = Math.min(extra, kept * k)
-    const rewrite = extra * (w - PRICE.read)
+    const rewrite = extra * (w - price.read)
     // A compaction reads the context, writes the summary as output, and with a live cache writes the part of the restart that is new; its start stays cached.
-    const ceiling = sent?.ceiling ?? 0, avoided = ceiling ? ceiling * PRICE.read + COMPACT_SUMMARY * PRICE.out + (expired ? 0 : (COMPACT_RESTART - COMPACT_CACHED) * (w - PRICE.read)) : 0
+    const ceiling = sent?.ceiling ?? 0, avoided = ceiling ? ceiling * price.read + COMPACT_SUMMARY * price.out + (expired ? 0 : (COMPACT_RESTART - COMPACT_CACHED) * (w - price.read)) : 0
     let shared = 0
     // Only a first request or one after expiry would write the start again without the switch; a plugin reload forgets the stream, so a body with an answer in it is no first request.
     if (sent?.start && (prev === undefined ? sent.start.fresh : expired)) {
       const { base, block, sections } = sent.start
       const blockRead = Math.min(block * k, Math.max(0, read - base * k)), parts = Math.min(blockRead, sections * k)
-      shared = blockRead * (w - PRICE.read)
+      shared = blockRead * (w - price.read)
       void addBy($, 'shareStartParts', parts)
       void addBy($, 'shareStartCache', blockRead - parts)
     }
-    void addSaved($, { shared, cost, gain, loss, rewrite, avoided, steps: 1, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
+    void addSaved($, { shared, cost, gain, loss, rewrite, avoided, steps: 1, plain: input + read + write + out, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (avoided) void logEvent($, 'compact-avoided', Math.round(avoided), `ceiling ${ceiling} body ${input + read + write}${expired ? ' expired' : ''}`, agent)
     if (!jumped) return
     await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}`, agent)
@@ -184,6 +190,11 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
 const streams: Streams = new Map()
 // The real tokens over the estimated tokens of each stream's last measured request.
 const ratios = new Map<string, number>()
+// The model that answered each stream's last request.
+const models = new Map<string, string>()
+
+/** The weights of the model that answered the stream's last request; PRICE before any. */
+export function streamPrice(agent?: string): typeof PRICE { return priceOf(models.get(agent ?? 'main')) }
 
 /** The ratio of real to estimated tokens of the stream's last measured request; 1 when none. */
 export function ratio(agent?: string): number { return ratios.get(agent ?? 'main') ?? 1 }
@@ -191,7 +202,7 @@ export function ratio(agent?: string): number { return ratios.get(agent ?? 'main
 export function seedMain(atMs: number): void { streams.set('main', { prefix: 0, atMs, misses: 0 }) }
 
 /** Forgets the misses and the last request time: after a swap they say nothing of the new conversation. */
-export function resetCache(): void { streams.clear(); ratios.clear(); last = undefined }
+export function resetCache(): void { streams.clear(); ratios.clear(); models.clear(); last = undefined }
 
 export function registerCache(on: On): void {
   on('turn.step', async function* ($, step, next) {
