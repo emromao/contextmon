@@ -5,7 +5,7 @@ import { blocksOf, estimateChars, type Block, type BodyMessage, type Span } from
 import type { Config } from './config'
 import { addBy, IMAGE_TOKENS } from './saved'
 import { logEvent } from './events'
-import { wrapNote } from './notes'
+import { archiveLines, wrapNote } from './notes'
 import { hashText } from './reads'
 
 const fileStart = '<system-reminder>\nResult of calling the Read tool:'
@@ -233,8 +233,9 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
     } else {
       const b = 'b' + ++section, text = c.text.slice(c.start, c.end)
       const first = line + 1
-      line += 1 + text.split('\n').length
-      jump!.fileText += '\n## ' + b + ' ' + kind + ' ' + c.label.replace(/\s+/g, ' ') + '\n' + text + '\n'
+      const archived = archiveLines(text)
+      line += 1 + archived.length
+      jump!.fileText += '\n## ' + b + ' ' + kind + ' ' + c.label.replace(/\s+/g, ' ') + '\n' + archived.join('\n') + '\n'
       const where = jump!.file + ' (section ' + b + ', lines L' + first + '-' + line + ')'
       line++
       note = kind === 'agent' ? '[contextmon prune: the result left the context; read ' + where + ' to get it back.]' : '[contextmon prune: the text of the skill in ' + c.label + ' was here. It left the context; load the skill again when you need its rules, or read ' + where + '.]'

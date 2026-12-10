@@ -265,11 +265,17 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       if (kind !== 'dir' || !ID.test(name)) continue
       const path = root + '/' + name + '/state.json'
       if (!await $.fs.exists(path)) continue
-      const state = JSON.parse(await $.fs.read(path))
-      if (Array.isArray(state?.runs)) ids = ids.filter(id => id === name || !state.runs.some((r: { note?: unknown } | null) =>
-        typeof r?.note === 'string' && r.note.includes(root + '/' + id + '/')))
+      const state = JSON.stringify(JSON.parse(await $.fs.read(path)))
+      const refs = new Set(state.split(/[^A-Za-z0-9_-]+/))
+      for (const alias of new Set(Array.from(state.matchAll(/\/s\d+\/([0-9a-f]{8}p)\//g), m => m[1]!))) {
+        const owner = await $.process.run(['readlink', '--', dir + '/links/' + alias], RUN)
+        if (owner.exitCode !== 0) throw new Error('could not read prune alias ' + alias)
+        refs.add(owner.stdout.trimEnd())
+      }
+      ids = ids.filter(id => id === name || !refs.has(id))
       if (!ids.length) return
     }
+    // shortcut: an adoption that lands between the state read and the delete can lose its parent; the sweep only takes folders idle past the retention, lock the prune root when that matters.
     const tags = await tagsDir($)
     const names = await $.fs.exists(tags) ? (await $.fs.list(tags)).map(({ name }) => name) : []
     // A folder removed while its tags remain releases a resumed session as "state lost": tags go first.

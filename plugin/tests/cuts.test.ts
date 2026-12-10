@@ -59,6 +59,7 @@ for (const [kind, key, value] of examples) {
     expect(cuts.map((c: { kind: string }) => c.kind)).toEqual([kind])
     if (kind === 'image') expect(f.files.get(P1.replace('p1.md', 'i1-1.png'))).toEqual({ base64: image.source.data })
     if (kind === 'skill' || kind === 'agent') expect(f.files.get(P1)?.includes('## b1 ' + kind)).toBe(true)
+    if (kind === 'skill') expect(f.files.get(P1)?.split('## b1 skill').at(-1)?.split('\n')).toContain('| rules')
     // Acknowledging the jump retires its temporary cache mark; compare steady replays.
     await send(f, messages)
     const first = JSON.stringify(out().messages)

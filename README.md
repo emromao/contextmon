@@ -289,7 +289,7 @@ contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `ch
 
 **Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed, and the images of removed tool results, such as screenshots, are stored beside them. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Each event write sets the `contextmon` folder to `0700` and `events.jsonl` to `0600`. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
 
-Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days, or `cleanupPeriodDays` when lower. The sweep keeps a prune folder and its tags while another session’s run note names that folder. The same lifetime applies to shortened tool output and `saved-*` files. `events.jsonl` is capped at 1 MiB.
+Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days, or `cleanupPeriodDays` when lower. The sweep keeps a prune folder and its tags while another session’s state names its ID, canonical path, or recorded short path. A fork that adopts an idle parent after the sweep reads its state but before deletion can still lose that parent. The same lifetime applies to shortened tool output and `saved-*` files. `events.jsonl` is capped at 1 MiB.
 
 ## Files
 

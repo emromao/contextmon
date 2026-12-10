@@ -213,6 +213,17 @@ test('sweepOld ages shorten files before removing empty sibling folders without 
   expect(f.runs).toEqual([TMP_SWEEP('/h/.claude/contextmon'), ['find', root, '-type', 'f', '-mtime', '+30', '-delete'], ['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', 'ca-1', '-empty', '-delete']])
 })
 
+test('a legacy alias in the current fork protects the parent folder and tags', async () => {
+  const parent = '12345678-1234-1234-1234-123456789abc', alias = '12345678p'
+  const record = ROOT.replace(/prune$/, 'links/') + alias
+  const f = fake({ files: { [ROOT + '/fork/state.json']: JSON.stringify({ runs: [{ note: 'read /tmp/s1/' + alias + '/p1.md' }] }), [TAGS + '/' + parent + '.t1']: '', [record]: '' },
+    answer: argv => argv[0] === 'find' ? { stdout: ROOT + '/' + parent } : argv[0] === 'readlink' && argv.at(-1) === record ? { stdout: parent + '\n' } : undefined })
+  const list = f.$.fs.list
+  f.$.fs.list = async path => path === ROOT ? [{ name: 'fork', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+  await sweepOld(f.$, 'fork')
+  expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
+})
+
 test('sweepOld keeps an old parent and its tag while another session names it', async () => {
   const f = sweepFake()
   const list = f.$.fs.list
