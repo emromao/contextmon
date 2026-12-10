@@ -231,3 +231,9 @@ test('the_registration_carries_the_catch_handler', () => {
   expect(names).toEqual(['http.fetch', 'turn.complete'])
   expect(caught).toBe(catchFetch)
 })
+
+for (const window of [10, 100_000]) fetchTest('release checks the raw body against window ' + window, async f => {
+  Object.assign(f.$.session, { usage: async () => ({ context: { window } }) })
+  await jump(f)
+  expect((await requestRelease(f.$)).includes('/compact')).toBe(window === 10)
+})

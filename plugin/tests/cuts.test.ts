@@ -39,10 +39,10 @@ for (const [kind, key, value] of examples) {
     const prompt = { role: 'user', content: [{ type: 'text', text: 'prompt' }, { ...image, cache_control: {} }, { type: 'text', text: '[Image: source: /pic]' }] }
     const notification = { type: 'text', text: '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n' + agent }
     const messages: BodyMessage[] = kind === 'file' ? [
-      { role: 'user', content: 'This session is being continued from a previous conversation' }, sys(''), a('DONE'), u('<system-reminder> called Read'),
+      { role: 'user', content: 'This session is being continued from a previous conversation' }, sys(''), u('<system-reminder> called Read'),
       { role: 'user', content: [restored, '<command-name>/compact</command-name>', 'next prompt'].map(text => ({ type: 'text', text })) },
       { role: 'system', content: [{ type: 'text', text: 'tools' }] },
-    ] : [...(kind === 'image' ? [u('first'), a('hi'), prompt] : [u('before')]), call('a'), kind === 'image' ? res('a') :
+    ] : [...(kind === 'image' ? [u('This session is being continued from a previous conversation'), a('hi'), prompt] : [u('before')]), call('a'), kind === 'image' ? res('a') :
       { ...res('a'), content: [...blocksOf(res('a')), kind === 'agent' ? notification : block] }, a('done'),
       { ...u('open'), content: [{ type: 'text', text: 'open' }, block] }]
     f.files.set(config, JSON.stringify({ pruneEnabled: true, [key]: true }))
@@ -111,12 +111,29 @@ test('system hook segments: copies are numbered on the engine body, a row the en
   expect(applyCuts([...jumped.slice(0, 2), hook(style), ...jumped.slice(3)], [{ key, nth: 1, kind: 'repeat' }], origin)[2]).toEqual(hook(style))
 })
 
-fetchTest('a compaction drops the stored repeat cuts, because the copy count starts again', async f => {
-  const skillCut = { key: 'skill:1:abc', nth: 0, kind: 'skill', note: 'cut' }
-  f.files.set(STATE, JSON.stringify({ runs: [], fails: 0, cuts: [{ key: 'repeat:row:41:abc', nth: 3, kind: 'repeat' }, skillCut] }))
+const summary = u('This session is being continued from a previous conversation')
+fetchTest('a new summary drops stale image and skill cuts', async f => {
+  const fresh = { role: 'user', content: [image, { type: 'text', text: skill }] }
+  const cuts = candidates([fresh]).map(({ key, nth, kind }) => ({ key, nth, kind, note: 'old cut' }))
+  f.files.set(STATE, JSON.stringify({ runs: [], fails: 0, cuts }))
   f.files.set(config, JSON.stringify({ pruneEnabled: true }))
-  await send(f, [{ role: 'user', content: 'This session is being continued from a previous conversation' }, a('ok'), u('next')])
-  expect(JSON.parse(f.files.get(STATE)!).cuts).toEqual([skillCut])
+  await send(f, [summary, a('ok'), fresh, a('done'), u('open')])
+  expect(out().messages[2]).toEqual(fresh)
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
+})
+fetchTest('a new summary cuts restored files only before the first assistant', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRestored: true }))
+  await send(f, [summary, u(restored), a('done'), u(restored)])
+  expect(blocksOf(out().messages[1])[0]!.text).toContain('file text left the context')
+  expect(blocksOf(out().messages[3])[0]!.text).toBe(restored)
+})
+fetchTest('a new summary trims missing runs before writing the transcript copy', async f => {
+  const runs = ['old1', 'old2', 'live'].map(id => ({ first: id, last: id, note: id === 'live' ? 'live note' : 'x'.repeat(50_000) }))
+  f.files.set(STATE, JSON.stringify({ runs, fails: 0 }))
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  await send(f, [summary, call('live'), res('live'), a('done'), u('next')])
+  expect(JSON.parse(f.files.get(STATE)!).runs).toEqual(runs.slice(2))
+  expect((await f.$.state.get({ plugin: 'contextmon', key: 'prune' })).value).toMatchObject({ state: { runs: runs.slice(2) } })
 })
 
 test('sections: exact duplicates only, within a system message', () => {
@@ -327,10 +344,10 @@ fetchTest('a restored-file cut with no stored run still replays with pruneEnable
   expect(JSON.stringify(strip(out().messages[1]))).toBe(cut)
 })
 
-fetchTest('a compaction drops the stored repeat cuts and keeps the others', async f => {
+fetchTest('a compaction drops previous repeat and file cuts', async f => {
   const messages: BodyMessage[] = [{ role: 'user', content: 'This session is being continued from a previous conversation' }, call('a'), res('a'), a('done'), u('open')]
   f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneThreshold: 500000 }))
   f.files.set(STATE, JSON.stringify({ runs: [], fails: 0, cuts: [{ kind: 'repeat', key: 'repeat:row:50:abcd', nth: 3 }, { kind: 'file', key: 'file:x', nth: 0, note: 'cut' }] }))
   await send(f, messages)
-  expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind)).toEqual(['file'])
+  expect(JSON.parse(f.files.get(STATE)!).cuts).toBeUndefined()
 })

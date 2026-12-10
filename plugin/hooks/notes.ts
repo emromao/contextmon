@@ -66,7 +66,7 @@ function resultText(block: Block, images?: ReadonlyMap<Block, string>): string {
   }).join('\n')
 }
 
-export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; shown?: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
+export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
   const lines = [`# contextmon prune ${o.name} · session ${o.sessionId} · ${o.iso}`, '']
   const images = o.images ?? new Map<Block, string>()
   let calls = 0
@@ -108,11 +108,11 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
       for (const b of blocksOf(m)) {
         if (b?.type === 'text' && typeof b.text === 'string') {
           lines.push(m.role === 'user' ? '## user text' : '## text')
-          for (const line of b.text.split('\n')) lines.push(line)
+          for (const line of b.text.split('\n')) lines.push('| ' + line)
           lines.push('')
         } else if (m.role === 'assistant' && b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.length) {
           lines.push('## thinking')
-          for (const line of b.thinking.split('\n')) lines.push(line)
+          for (const line of b.thinking.split('\n')) lines.push('| ' + line)
           lines.push('')
         } else if (m.role === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
           first ??= b.id
@@ -126,14 +126,14 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
           const section = `r${++calls}`
           const start = lines.length + 1
           lines.push(`## ${section} ${label}`, `input: ${JSON.stringify(b.input ?? {})}`, 'output:')
-          for (const line of result.split('\n')) lines.push(line)
-          notes.push(`${section} L${start}-${lines.length} ${label.replaceAll('<', '&lt;')}`)
+          for (const line of result.split('\n')) lines.push('| ' + line)
+          notes.push(`${section} L${start}-${lines.length} ${JSON.stringify(label).replaceAll('<', '&lt;')}`)
           lines.push('')
         }
       }
     }
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
-    const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.shown ?? o.file} to get it back.]`
+    const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
     const next = messages[run.start + 1]
     const kept = run.start === firstAssistant && next?.role === 'user' && isToolMessage(next)
       && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r =>
@@ -157,7 +157,7 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
     for (const b of blocksOf(m)) {
       if (b?.type !== 'tool_result' || b.is_error !== true) continue
       const text = resultText(b)
-      if (text.startsWith(REFUSAL_LEAD)) words.push({ type: 'text', text: '[the user said, at a refused tool call] ' + text.slice(REFUSAL_LEAD.length).trim() })
+      if (text.startsWith(REFUSAL_LEAD)) words.push({ type: 'text', text: "[the refused call's result said] " + text.slice(REFUSAL_LEAD.length).trim().slice(0, 1000) })
     }
   }
   const results = messages[run.start + 1]

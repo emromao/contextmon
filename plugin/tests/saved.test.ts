@@ -212,3 +212,12 @@ test('sweepOld ages shorten files before removing empty sibling folders without 
   await sweepOld(f.$, 'ca-1')
   expect(f.runs).toEqual([TMP_SWEEP('/h/.claude/contextmon'), ['find', root, '-type', 'f', '-mtime', '+30', '-delete'], ['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', 'ca-1', '-empty', '-delete']])
 })
+
+test('sweepOld keeps an old parent and its tag while another session names it', async () => {
+  const f = sweepFake()
+  const list = f.$.fs.list
+  f.$.fs.list = async path => path === ROOT ? [{ name: 'ca-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+  f.files.set(ROOT + '/ca-1/state.json', JSON.stringify({ runs: [{ note: 'read ' + ROOT + '/old1/p1.md' }] }))
+  await sweepOld(f.$, 'ca-1')
+  expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
+})

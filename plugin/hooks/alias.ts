@@ -69,6 +69,10 @@ export function shownPrunePath(file: string): string {
   return pruneLink && file.startsWith(pruneLink.dir + '/') ? pruneLink.alias + file.slice(pruneLink.dir.length) : file
 }
 
+export function shownInNote(text: string): string {
+  return pruneLink ? text.replaceAll(pruneLink.dir + '/', pruneLink.alias + '/') : text
+}
+
 async function linkTarget($: EngineInterface, path: string, target?: string): Promise<string | undefined> {
   if (target !== undefined) await run($, ['ln', '-snT', '--', target, path])
   const r = await run($, ['readlink', '--', path])
@@ -166,7 +170,7 @@ export function registerAlias(on: On): void {
       const alias = aliases.get(current)
       if (alias) {
         const { tool, tool_use_id, agentId, requestMeta, ...input } = e
-        const n = JSON.stringify(input).split(alias.path).length - 1
+        const n = JSON.stringify(input).split(alias.path + '/').length - 1
         if (n) {
           const tokens = estimateChars(n * alias.savedChars)
           void addSaved($, { alias: tokens * (PRICE.out + PRICE.write1h), aliasTokens: tokens }, agentId !== undefined)

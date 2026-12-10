@@ -259,8 +259,17 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
     const root = await pruneRoot($)
     if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return
     const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${days}`], RUN)
-    const ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
+    let ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
     if (!ids.length) return
+    for (const { name, kind } of await $.fs.list(root)) {
+      if (kind !== 'dir' || !ID.test(name)) continue
+      const path = root + '/' + name + '/state.json'
+      if (!await $.fs.exists(path)) continue
+      const state = JSON.parse(await $.fs.read(path))
+      if (Array.isArray(state?.runs)) ids = ids.filter(id => id === name || !state.runs.some((r: { note?: unknown } | null) =>
+        typeof r?.note === 'string' && r.note.includes(root + '/' + id + '/')))
+      if (!ids.length) return
+    }
     const tags = await tagsDir($)
     const names = await $.fs.exists(tags) ? (await $.fs.list(tags)).map(({ name }) => name) : []
     // A folder removed while its tags remain releases a resumed session as "state lost": tags go first.

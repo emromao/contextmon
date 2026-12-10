@@ -1,4 +1,4 @@
-import { shownPrunePath } from './alias'
+import { shownInNote } from './alias'
 import type { EngineInterface } from 'claude-code'
 import type { StoredCut } from '../types'
 import { blocksOf, estimateChars, type Block, type BodyMessage, type Span } from './body'
@@ -135,7 +135,8 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[], origin: re
       if ('cache_control' in c.block || blocks.length === 1 || !all.some(x => x.key === c.key && x.nth > c.nth)) continue
       blocks.splice(c.j, 1)
     } else {
-      const text = c.kind === 'agent' ? c.text.slice(0, c.start) + cut.note + '</result>' + c.text.slice(c.end) : cut.note!
+      const note = shownInNote(cut.note!)
+      const text = c.kind === 'agent' ? c.text.slice(0, c.start) + note + '</result>' + c.text.slice(c.end) : note
       blocks[c.j] = { type: 'text', text, ...('cache_control' in c.block ? { cache_control: c.block.cache_control } : {}) }
     }
     if (out === messages) out = messages.slice()
@@ -180,7 +181,7 @@ export function imageWriter($: EngineInterface, file: string) {
     try {
       // A crash in this write leaves a partial file that no note names: the state is saved after it.
       await $.fs.write(path, { base64: image.data })
-      return shownPrunePath(path)
+      return path
     } catch { /* A failed archive leaves the block whole. */ }
   }
 }

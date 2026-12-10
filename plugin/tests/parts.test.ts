@@ -23,6 +23,6 @@ for (const inside of [false, true]) fetchTest('removed result parts are accounte
   await settle()
   const path = DIR + '/i1-1.png'
   expect(f.files.get(path)).toEqual({ base64: data })
-  expect(f.files.get(P1)).toContain('[image: ' + path + ']\n[document: no copy kept]')
+  expect(f.files.get(P1)).toContain('[image: ' + path + ']\n| [document: no copy kept]')
   expect(f.events).not.toContain('prune-cut')
 }, { files: { [DIR.split('/prune/')[0] + '/config.json']: JSON.stringify({ pruneSkills: true }) } })
