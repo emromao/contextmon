@@ -252,7 +252,7 @@ Run `bash tools/test.sh` to rerun `plugin/tests/bench.test.ts` with the suite.
 
 ### Audit
 
-From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
+The tools and test runner require Python 3.11+. From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
 It reads local transcripts and the events log without changing them, and prints paths with the home folder as `~`.
 Use `--since ISO`, `--session ID`, `--check C1` through `C9`, `--top N`, `--json`, or `--save`.
 C1 rows carry `share` (re-reads per file read), `base` (the median share of runs of the same agent type with no jump and at least 10 file reads, or of all such runs of that kind when fewer than 5) and `base_runs`.
@@ -377,7 +377,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump.
     [tools/breaks.py](tools/breaks.py) compares request records and reports cache breaks by cause and weighted cost.
     Run `python3 tools/breaks.py --days 3`.
-    A break's cause comes from the request diff, never from the engine's latest miss cause.
+    Malformed transcript rows are skipped; stderr reports their count per file. A break's cause comes from the request diff, never from the engine's latest miss cause.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`. `tokens` is the size of the call's result in the request, 1 token for each 2.6 characters, as for a removed call: the text that the read brought back into the context. A `REPL` call returns only a receipt, `(dispatched #N)`, so its event is logged when a later `Poll` result of the same agent holds the `repl-eval` event of eval N, and `tokens` is the size of that event.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again. Only the calls in the request body count. A call that a tool makes inside its own script is not in the body, so where the model runs its tools through such a script, a rerun needs the same script text again, and this event and the pane row "Tokens fetched again" read low. `prune-read` still shows each read of a prune file.

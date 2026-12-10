@@ -3,6 +3,8 @@
 # Version: 3
 # Last Changed: 2026-12-08 UTC
 
+from __future__ import annotations
+
 import argparse
 import getpass
 import itertools
@@ -13,7 +15,7 @@ import sys
 import tempfile
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from time import monotonic
@@ -61,7 +63,7 @@ def timestamp(text):
 
 
 def iso(ts):
-    return datetime.fromtimestamp(ts, UTC).isoformat()
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
 
 
 def records(path, since, stats):
@@ -746,6 +748,9 @@ class Parser(argparse.ArgumentParser):
 
 
 def main():
+    if sys.version_info < (3, 11):
+        print("Python 3.11+ is required", file=sys.stderr)
+        return 2
     start = monotonic()
     p = Parser(description="Audit local contextmon runs.")
     now = datetime.now().astimezone()
@@ -822,10 +827,10 @@ def main():
         totals = readback_totals(runs)
         for t in totals.values():
             del t["in_context_by_day"]
-        entry = {"at": datetime.now(UTC).isoformat(), "since": iso(args.since), "summary": summary}
+        entry = {"at": datetime.now(timezone.utc).isoformat(), "since": iso(args.since), "summary": summary}
         entry["readbacks"] = totals
         save(cfg / "contextmon" / "audit-history.jsonl", entry, summary)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

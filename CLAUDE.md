@@ -4,7 +4,7 @@ contextmon names no other plugin, no host, no user, no forge and no home path, i
 
 ## Checks
 
-Run from the repository root:
+The tools and test runner require Python 3.11+. Run from the repository root:
 
 ```sh
 bash tools/test.sh

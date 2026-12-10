@@ -14,6 +14,26 @@ from pathlib import Path
 
 
 class BreaksTest(unittest.TestCase):
+    def test_malformed_rows(self):
+        rows = [dict(type="api-request-blob"), dict(type="api-request"), None]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "projects" / "session.jsonl"
+            path.parent.mkdir()
+            path.write_text("\n".join(map(json.dumps, rows)) + "\n{")
+            result = subprocess.run([sys.executable, Path(__file__).with_name("breaks.py")],
+                                    env=dict(os.environ, CLAUDE_CONFIG_DIR=tmp), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("4 malformed rows", result.stderr)
+            self.assertEqual(json.loads(result.stdout)["main"], {})
+
+    def test_python_requirement(self):
+        for tool in ("audit.py", "breaks.py"):
+            result = subprocess.run([sys.executable, "-c", "import runpy, sys; sys.version_info = (3, 10); "
+                                     "runpy.run_path(sys.argv.pop(), run_name='__main__')",
+                                     str(Path(__file__).with_name(tool))], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("Python 3.11+", result.stderr)
+
     def test_classes(self):
         now = datetime.now(UTC).isoformat()
         rows = [dict(type="api-request-blob", hash=h, message=dict(role="user", content=text))

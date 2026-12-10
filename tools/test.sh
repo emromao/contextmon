@@ -6,6 +6,10 @@
 set -Eeuo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || {
+  echo 'test.sh: Python 3.11+ is required' >&2
+  exit 2
+}
 command -v claude >/dev/null || {
   echo 'test.sh: claude is not on PATH' >&2
   exit 1
