@@ -5,7 +5,7 @@ import { requestPrune } from '../hooks/fetchflow'
 import { bodyTokens } from '../hooks/saved'
 import { moveStartMark, startSizes } from '../hooks/startmark'
 import { settle } from './fake'
-import { a, answers, call, fetchTest, given, MARK, out, res, send, sent, sys, u } from './fetchhelp'
+import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, MARK, out, res, send, sent, sys, u } from './fetchhelp'
 
 const block = (text: string) => ({ type: 'text', text })
 const RULES = '<system-reminder>rules'
@@ -140,6 +140,13 @@ fetchTest('shareStartParts on without shareStartCache: the request leaves as the
   expect(sent.length).toBe(1)
   expect(sent[0]).toBe(given[0])
 }, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartParts: true }) } })
+fetchTest('shareStartCache on: a request with an agent header leaves as the same object', async f => {
+  const event = eventOf(bodyOf(START))
+  Object.assign(event.init.headers, { 'x-claude-code-agent-id': 'worker' })
+  await dispatch(f, event)
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toBe(given[0])
+}, on)
 fetchTest('shareStartCache off: the request leaves as the same object', async f => {
   await send(f, START)
   expect(sent.length).toBe(1)

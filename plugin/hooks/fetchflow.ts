@@ -733,7 +733,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   const send = async (rewritten?: string): Promise<R> => {
     const ruled = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true)
     const outgoing = ruled ?? rewritten
-    const moved = share ? moveStartMark(outgoing ?? text, share.sections) : undefined
+    // A subagent request never takes the main start mark, whatever its system text says.
+    const moved = share && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
     const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
     const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
@@ -980,7 +981,7 @@ export async function catchFetch<E extends { url: string; init?: Record<string, 
 
 export const NO_SEAT_TEXT = 'contextmon: the prune saw no model request in this session, so it does nothing: it has no seat, or this API route is not one it reads. See README, Seat. pruneEnabled off stops this message.'
 
-export const NO_LINE_TEXT = 'contextmon: the prune checked model requests in this session but found no main-loop request, so it does nothing: the first system block has no request line (for example with CLAUDE_CODE_ATTRIBUTION_HEADER=0 or a gateway that drops it). See README, Seat. pruneEnabled off stops this message.'
+export const NO_LINE_TEXT = 'contextmon: the prune checked model requests in this session but found no main-loop request, so it does nothing. A likely cause: the first system block has no request line (for example with CLAUDE_CODE_ATTRIBUTION_HEADER=0 or a gateway that drops it). See README, Seat. pruneEnabled off stops this message.'
 
 export function registerFetch(on: On): void {
   on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next)).catch(catchFetch)
