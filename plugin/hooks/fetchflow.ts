@@ -4,7 +4,7 @@ import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, estimate, es
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
-import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
+import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
@@ -165,17 +165,8 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
   try {
     const next = await claimNext($, await ensureDir($))
     file = next.file
-    const image = imageWriter($, file), images = new Map<ReturnType<typeof blocksOf>[number], string>()
-    let imageChars = 0
-    if (cutEnd && config.pruneImages) for (const { start, end } of runs) {
-      for (const m of messages.slice(start, end)) for (const b of blocksOf(m)) {
-        if (m.role !== 'user' || b?.type !== 'tool_result' || !Array.isArray(b.content)) continue
-        for (const part of b.content) {
-          const path = await image(part)
-          if (path) { images.set(part, path); imageChars += part.source.data.length }
-        }
-      }
-    }
+    const image = imageWriter($, file)
+    const { images, imageChars } = await storeImages(messages, runs, image)
     const plan = planJump(messages, runs, { ...next, shown: shownPrunePath(next.file), images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -191,7 +182,7 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
     })
     if (epoch) await writeTag($, plan.runs[0]!.first).catch(() => undefined)
     if (added) {
-      if (images.size) {
+      if (config.pruneImages && images.size) {
         const stat = added.stats.get('image') ?? { count: 0, chars: 0 }
         stat.count += images.size; stat.chars += imageChars
         added.stats.set('image', stat)
@@ -359,7 +350,8 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     try {
       const next = await claimNext($, await ensureDir($))
       file = next.file
-      const plan = planJump(messages, picked.runs, { ...next, shown: shownPrunePath(next.file), sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      const { images } = await storeImages(messages, picked.runs, imageWriter($, file))
+      const plan = planJump(messages, picked.runs, { ...next, images, shown: shownPrunePath(next.file), sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
