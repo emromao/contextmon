@@ -6,14 +6,14 @@ contextmon reminds Claude to offer compaction when context use passes a threshol
 
 ## Install
 
-Replace `<this repo>` with the repository URL and `<tag>` with a release tag such as `v0.6.8`. For a local checkout, give its path with no `#<tag>`.
+For a repository URL, use `<this repo>#release` to follow the release branch or `<this repo>#v<version>` to pin a tag. For a local checkout, check out the release branch or tag first, then pass the plain path without a ref suffix.
 
 ```sh
-claude plugin marketplace add <this repo>#<tag>
+claude plugin marketplace add <this repo>#release
 claude plugin install contextmon@contextmon
 ```
 
-Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs `sh`, `mv`, `rm`, `mkdir`, `find`, `tail` and `grep`.
+Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy).
 
 ## Commands
 
@@ -252,7 +252,7 @@ Run `bash tools/test.sh` to rerun `plugin/tests/bench.test.ts` with the suite.
 
 ### Audit
 
-From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
+The tools and test runner require Python 3.11+. From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
 It reads local transcripts and the events log without changing them, and prints paths with the home folder as `~`.
 Use `--since ISO`, `--session ID`, `--check C1` through `C9`, `--top N`, `--json`, or `--save`.
 C1 rows carry `share` (re-reads per file read), `base` (the median share of runs of the same agent type with no jump and at least 10 file reads, or of all such runs of that kind when fewer than 5) and `base_runs`.
@@ -295,6 +295,7 @@ Once per process, after the first turn, contextmon removes each session’s prun
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`. A relative `$CLAUDE_CONFIG_DIR` requires an absolute `$PWD`; without one, contextmon cannot resolve its files.
 
 - `<claude config dir>/contextmon/config.json`: settings. A key the mod does not know is ignored, and the setting it was meant for keeps its default; a settings write leaves that key in the file. The compact suggestion's switch is `cpcEnabled`: an `enabled` key has no effect. The old keys `cpcThresholdPct`, `cpcRemindPts`, `cpcUrgencyPts` and `cpcWorkflowPts` count only while no token key is set and all 4 hold the values of 1 old level: they then read as that level's token values, and the first token key written stores them. A missing or invalid value uses its default. At session start a toast names the keys this version ignores: unknown keys, invalid values and old keys that do not convert. A file that is no JSON object reads as every default: a toast says so at session start, and a settings write fails and keeps the file. Changes take effect without a reload. Saves are last write wins across sessions: 2 sessions that save in the same instant can lose one change.
+- `<claude config dir>/contextmon/audit-history.jsonl`: summaries appended by `audit.py --save`; no size cap.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`. Images in removed tool results are stored next to the file at every jump, whatever `pruneImages` says. An image over 16 MiB of base64 text, or with invalid base64, has no copy: the file marks it `[image: no copy kept]`. A document part has no copy: the file marks it `[document: no copy kept]`. Runs containing a tool reference or calling a tool listed in `context_management.edits[].exclude_tools` are not selected for a jump.
@@ -321,7 +322,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | “contextmon: the stored prune could not be applied (...)” | The hook could not safely replace stored runs. It released the session. | Check the `prune-release` reason against [Guard](#guard). Continue with the full conversation. |
 | “contextmon: the prune makes no new jump in this session: ...” | Two failures stopped new jumps. Earlier runs still apply. | Check the `prune-off` reason below. Start a new session if you need new jumps. |
 | “contextmon: subagent requests stay whole from now on in this session: ...” | A subagent prune write failed, or the API rejected the changed request and accepted the original. | Continue with whole subagent requests. If the toast ends in `write`, check the prune directory is writable. |
-| “contextmon: the API refused a jump (status ...).” | The API rejected a new jump with 400 or 422. The hook undid the jump. | Let the hook retry. If requests keep failing, run `/contextmon prune release`. |
+| “contextmon: the API refused a jump (status ...).” | The API rejected a new jump with 400 or 422. The hook undid the jump. | New jumps stop for this session. Start a new session to try again. |
 | “contextmon: the API answered status ... to a pruned request.” | The API returned 400, 413 or 422. The request stayed pruned. | If each request fails, run `/contextmon prune release`. |
 | A request with only an extra prune mark returns 400, 413 or 422, without a toast. | The hook returns the refusal without retrying and omits the extra mark for the rest of the session. | Send the request again. Manual jumps still work without the mark. |
 | “contextmon: this API route refused a pruned request (status N) and accepted the full one. ...” | The route answered 401 or 403 to a pruned request, or 400 or 422 to a stored prune with no new jump, and accepted the same request whole. The prune turned itself off for the session. | Nothing: the session goes on whole. A new session tries the prune again. |
@@ -344,6 +345,9 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | `prune-read`, `prune-rerun`, `prune-cache` | Tool name or total and extra cache writes | Normal: no action. |
 | `prune-gate` | The break-even gate's numbers | Normal: no action. |
 | `compact-avoided` | 1 compaction credit in Saved | Normal: no action. |
+| `cold-ask` | `send`, `cancel` or `error` | A dialog error allows the send; cancel returns the prompt text. |
+| `entry-cut` | `skills <chars>` or `style <chars>` | An entry rule shortened an attachment; no action. |
+| `prune-skip` | `break-even` | Estimated cache costs outweighed the saving; no action. |
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
@@ -362,22 +366,25 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 - Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
+- `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from a prompt attachment.
+- `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.
+- `handoff-stop` records a stopped read-only loop; `handoff-brief` records a refused incomplete scout brief. `scout-return` records the scout’s model, calls and token usage. None has a reason.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped` (a yes that did not compact, or a continue prompt not sent). `other` is a typed answer, which goes to Claude and compacts nothing.
-- A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request. When the engine names causes for its latest miss, the row and the toast carry them. That miss can come from another request.
+- A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request. The reason is `<name>: 3 misses, read <n> of <prefix>`. When the engine names causes for its latest miss, the row adds `, latest miss <causes>` and the toast carries them. That miss can come from another request.
 - Prune events and reasons (`prune-read` and `prune-rerun` cover identified subagent requests too and carry the subagent ID in `agent`):
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside`, `sub-silent` or `sub-turn-end`.
   - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
-  - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
+  - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason is `<n> runs`, `gate`, `stopped`, `turn`, `norun`, `nothing` or `marks`.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed or counts 1,600 tokens per image.
-  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `timeout`, `shape`, `write`, or `error`.
+  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `break-even`, `sub-limit`, `sub-nocheck`, `timeout`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422, or answers 401 or 403 and then passes whole.
   - `prune-gate`: the break-even gate of an automatic jump; `tokens` is the removed estimate and the reason is `<rule> kept <n> grown <n> head <n> from <i>/<count> [unmeasured] pass|refuse`, or `<rule> off|marks|idle` with `tokens` 0 when the gate does not run. `unmeasured`: the stream has no measured request (the first after a plugin reload or a restart), so grown is 0 and the whole kept tail counts as written again.
   - `compact-avoided`: a request whose real body passed a compaction point of a session with no prune. `tokens` is the weighted credit added to "Compactions avoided"; the reason is `ceiling <n> body <n> [expired]`, the compaction point, the tokens the request sent and whether its cache had expired.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump.
     [tools/breaks.py](tools/breaks.py) compares request records and reports cache breaks by cause and weighted cost.
     Run `python3 tools/breaks.py --days 3`.
-    A break's cause comes from the request diff, never from the engine's latest miss cause.
+    Malformed transcript rows are skipped; stderr reports their count per file. A break's cause comes from the request diff, never from the engine's latest miss cause.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`. `tokens` is the size of the call's result in the request, 1 token for each 2.6 characters, as for a removed call: the text that the read brought back into the context. A `REPL` call returns only a receipt, `(dispatched #N)`, so its event is logged when a later `Poll` result of the same agent holds the `repl-eval` event of eval N, and `tokens` is the size of that event.
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again. Only the calls in the request body count. A call that a tool makes inside its own script is not in the body, so where the model runs its tools through such a script, a rerun needs the same script text again, and this event and the pane row "Tokens fetched again" read low. `prune-read` still shows each read of a prune file.
@@ -399,3 +406,6 @@ claude plugin update contextmon@contextmon
 1. In each open session that was pruned, run `/contextmon prune release`, then `/compact` if the conversation is long. Without the mod, the engine sends the full stored conversation, which can exceed the context window.
 2. Run `claude plugin uninstall contextmon@contextmon`.
 3. Delete `<claude config dir>/contextmon` to remove the settings and all stored tool output.
+4. Remove the contextmon seat from `appendPlugins` or `prependPlugins` in your settings; keep other entries.
+5. The marketplace entry remains. To remove it, run `claude plugin marketplace remove contextmon`.
+6. Scratchpad alias links under `<temp>/s<uid>/` remain until the temporary directory is cleared.

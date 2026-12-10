@@ -162,7 +162,8 @@ jobs:
             files: [$types],
             include: [($mod + "/hooks"), ($mod + "/types"), ($mod + "/tests")]
           }' > "$SCRATCH/tsconfig.json"
-          tsc --version
+          # The same compiler as the local check (CLAUDE.md, Checks).
+          tsc --version | grep -qx 'Version 5.9.3' || { echo "tsc must be 5.9.3: $(tsc --version)" >&2; exit 1; }
           # "files" alone satisfies tsc, so a moved source folder would pass with
           # nothing checked: the file list must hold each source folder.
           tsc -p "$SCRATCH/tsconfig.json" --listFilesOnly > "$SCRATCH/files.txt"

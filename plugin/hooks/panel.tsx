@@ -422,7 +422,7 @@ export function registerPanel(on: On): void {
         </Box>
         {v.seen === 0 ? (
           <Box marginTop={1}>
-            <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (README, Seat).</Text>
+            <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (see “Seat” in the repository README).</Text>
           </Box>
         ) : v.time.count > 0 ? (
           <Text>Hook time: p95 {v.time.p95Ms} ms over the last {v.time.count} requests</Text>

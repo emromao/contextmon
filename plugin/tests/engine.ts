@@ -84,7 +84,7 @@ export function engine(
   const window = o.window ?? 400000
   on('session.usage', () => ({ value: { context: o.noReading ? { window } : { tokens: s.tokens, window, percent: 100 * s.tokens / window }, cost: { usd: 0 } } }) as never)
   on('session.model', () => ({ value: 'm' }) as never)
-  on('session.version', () => ({ value: { version: '2.1.325' } }) as never)
+  on('session.version', () => ({ value: { version: '2.1.337' } }) as never)
   on('session.messages', () => ({ value: [] }))
   on('session.start', (_, e) => ({ cwd: (e as { cwd?: string }).cwd }) as never)
   on('settings.read', () => ({ value: {} }) as never)

@@ -4,7 +4,7 @@ contextmon names no other plugin, no host, no user, no forge and no home path, i
 
 ## Checks
 
-Run from the repository root:
+The tools and test runner require Python 3.11+. Run from the repository root:
 
 ```sh
 bash tools/test.sh
@@ -15,7 +15,7 @@ Use TypeScript 5.9.3. Claude Code writes the generated mod types to `plugin/.cla
 
 The test runner uses its own temporary `CLAUDE_CONFIG_DIR`, not the user's configuration.
 
-CI (`checks / checks`, `.gitea/workflows/checks.yaml`) runs both checks on every PR, on the CLI version the workflow pins. A PR from a fork fails before either check: the runner must run no fork code. To move the pin, put that version's `claude` and `claude-code.d.ts` in the forge's generic package registry, then change `CLAUDE_VERSION` and the 2 digests in the workflow.
+CI (`checks / checks`, `.gitea/workflows/checks.yaml`) runs both checks on every PR, on the CLI version the workflow pins, with tsc 5.9.3. A PR from a fork fails before either check, but a PR can change that guard in the workflow itself: configure the repository not to run workflows for fork PRs, which is the real boundary. CI runs on PRs only, so tag only a merge commit whose PR passed `checks / checks`. To move the pin, put that version's `claude` and `claude-code.d.ts` in the forge's generic package registry, then change `CLAUDE_VERSION` and the 2 digests in the workflow.
 
 ## Ship
 
