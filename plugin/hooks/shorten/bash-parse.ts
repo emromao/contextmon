@@ -190,6 +190,7 @@ function shellScript(words: (string | undefined)[], from: number, node: Command,
 
 /** Every simple command the shell would run, wrappers peeled, each with its text when `withText`; undefined when any level has a parse error. */
 export function commands(source: string, withText = false): Cmd[] | undefined {
+  if (source.length > 10_000) return undefined
   const out: Cmd[] = []
   let unread = false
   // >0 while a script or find -exec that xargs runs is read: every command in it is xargs'.

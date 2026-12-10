@@ -90,3 +90,12 @@ test('an unsafe tool id passes without a write', async ($, on) => {
   expect(await append($, 'WebFetch', [bad])).toEqual([bad])
   expect(b.files.size).toBe(0)
 })
+
+test('a cut keeps one text block and joins multiple text blocks', async ($, on) => {
+  setup(on, { shortenJson: true })
+  const part = { type: 'text', text: GRAFANA_DASHBOARD }
+  const [single, multi] = await append($, 'Glob', [{ ...block(), content: [part] }, { ...block('', 't2'), content: [part, { type: 'text', text: '' }] }])
+  expect(typeof multi!.content).toBe('string')
+  expect(multi!.content as string).toContain('[shortened:')
+  expect(single!.content).toEqual([{ ...part, text: (multi!.content as string).replace('t2.txt', 't1.txt') }])
+})

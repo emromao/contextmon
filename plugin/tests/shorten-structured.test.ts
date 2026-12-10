@@ -11,7 +11,7 @@ const TIGHT = { chars: 300, lines: 10 }
 const BARS = { chars: 6000, lines: 120 }
 const MIN_NOTE = `[shortened: the JSON minified, its whitespace outside strings removed; the original is in ${SAVED}]`
 const range = (n: number) => Array.from({ length: n }, (_, i) => i)
-const cut = (shape: Shape, text: string, limits = TIGHT, opts: ShortenOptions = OPTS) => structuredCut(shape, text, SAVED, limits, opts)
+const cut = (shape: Shape, text: string, limits = TIGHT, opts: ShortenOptions = OPTS) => structuredCut(text, SAVED, limits, opts, shape)
 
 // The test's own oracle for a lossless minify: every JSON whitespace character outside a string literal removed.
 function stripped(text: string): string {
@@ -142,7 +142,7 @@ describe('structuredCut: JSON', () => {
     expect(lines.slice(1).join('\n').length).toBeLessThanOrEqual(F.SNOW_RESULT.length * 0.85)
     expect(decodeTable(r.text)).toEqual(JSON.parse(F.SNOW_RESULT))
     // A string that reads as a number or a literal is quoted, so it comes back a string.
-    const row = (i: number) => ({ id: i, code: String(i), flag: i % 2 === 0, gone: null, note: i % 3 ? 'null' : '', text: `a, "b"\nc ${i}` })
+    const row = (i: number) => ({ id: i, code: String(i), flag: i % 2 === 0, gone: null, note: i % 3 ? 'null' : '', text: `a, "b" c ${i}` })
     const mixed = JSON.stringify(range(40).map(row))
     const m = cut('json', mixed, { chars: mixed.length - 1, lines: 120 }, { ...OPTS, jsonTable: true })!
     expect(m.cut).toBe('json-table')
@@ -185,4 +185,17 @@ test('the table: a key with a line break is no 2 columns, and inner padding in a
   const startMs = Date.now()
   cut('json', padded, TIGHT, opts)
   expect(Date.now() - startMs).toBeLessThan(500)
+})
+
+test('non-JSON whitespace around a body passes whole', () => {
+  for (const ws of ['\ufeff', '\xa0', '\f', '\v', '\u2028']) {
+    for (const text of [ws + F.SNOW_RESULT, F.SNOW_RESULT + ws]) expect(cut('json', text, TIGHT, { ...OPTS, jsonTable: true })).toBeUndefined()
+  }
+})
+
+test('a control character in a cell falls back to minify', () => {
+  for (const c of ['\x00', '\t', '\n', '\r', '\x1b', '\x7f', '\x85']) {
+    const text = JSON.stringify(range(60).map(i => ({ record: i, value: c })), null, 2)
+    expect(cut('json', text, BARS, { ...OPTS, jsonTable: true })?.cut).toBe('json-min')
+  }
 })
