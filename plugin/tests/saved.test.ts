@@ -87,7 +87,7 @@ test('weighted rows price total, main and sub against their own baseline', () =>
   const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, rerun: 4, steps: 2 }
   expect([netSaved(main), baseCost(main)]).toEqual([9, 99])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 13).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Shared start','  Cache rewrites','  Fetched again','  Shortened','  Compactions avoided','Tokens removed','Subagent results cut','Requests priced'])
+  expect(rows.slice(1, 13).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Shared start','  Cache rewrites','  Fetched again','  Shortened','  Compactions avoided','Tokens removed','  Subagent results cut','Requests priced'])
   expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['8','(4.3%)'],['9','(9.1%)'],['0','(0%)']])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
