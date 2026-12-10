@@ -92,6 +92,11 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   // A pick is as wide as a toggle; a value that does not fit widens it.
   expect((await ui.find({ key: 'set-cpcWorkflowTokens' }))?.props.label).toBe(' 25000  ▾ ')
   expect((await ui.find({ key: 'set-cpcOnTimeout' }))?.props.label).toBe(' compact ▾ ')
+  await ui.press({ key: 'set-priceWeights' })
+  await settle()
+  await ui.press({ key: 'pick-priceWeights:list' })
+  await settle()
+  expect(await ui.find({ type: 'Text', text: 'Metrics · weights: list' })).toBeDefined()
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
   expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.

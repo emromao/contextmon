@@ -14,11 +14,15 @@ const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
 const SETTLE_MS = 3_600_000
 const SPANS = [1, 7, 30] as const
-const KEPT_DAYS = 30
 /** Prices as multiples of 1 uncached input token. In a test of a subscription plan's 5-hour meter
  * (2026-11-30, 1 account, 1 model), a cache read cost 0.02 of a 1-hour write and a 5-minute write cost as much as a 1-hour write.
- * Input and output keep the list ratio to a 1-hour write. The API list prices differ: a read 0.05, a 5-minute write 1.25. */
-export const PRICE = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 } as const
+ * Input and output keep the list ratio to a 1-hour write. The API list prices use uncached input as the unit too. */
+const plan = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 }
+const list = { ...plan, read: 0.1, write5m: 1.25 }
+export const PRICE = { ...plan }
+export function usePrices(set: 'plan' | 'list'): void {
+  Object.assign(PRICE, set === 'plan' ? plan : list)
+}
 
 /** The prune alone, used for the prune switches' shares. */
 export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) - (t.rerun ?? 0)
@@ -134,7 +138,7 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
         // A reload starts the module over: the file holds what this session added before it.
         if (await $.fs.exists(path)) totals = parseSaved(await $.fs.read(path))
         else {
-          await $.process.run(['mkdir', '-p', '--', dir], RUN)
+          await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], RUN)
           totals = zero()
         }
         if (held.size >= 50) held.clear()
@@ -226,23 +230,28 @@ async function removeAll($: EngineInterface, flag: string, paths: string[]): Pro
   }
 }
 
-/** Removes saved files and other sessions' prune folders, with their tags first, past KEPT_DAYS; never rejects. */
+/** Removes saved files and other sessions' prune folders, with their tags first, past the retention period; never rejects. */
 export async function sweepOld($: EngineInterface, ownId: string): Promise<void> {
   try {
     const dir = `${await claudeDir($)}/contextmon`
+    let days = 30
+    try {
+      const value = await $.settings.read({ key: 'cleanupPeriodDays' })
+      if (typeof value === 'number' && Number.isInteger(value) && value >= 1) days = Math.min(days, value)
+    } catch { /* An unreadable setting keeps the 30-day limit. */ }
     if (await $.fs.exists(dir)) {
-      const kept = dayOf(await $.clock.now() - KEPT_DAYS * DAY_MS)
+      const kept = dayOf(await $.clock.now() - days * DAY_MS)
       const old = (await $.fs.list(dir)).map(({ name }) => name).filter(name => { const day = NAME.exec(name)?.[1]; return day !== undefined && day < kept })
       if (old.length) await $.process.run(['rm', '-f', '--', ...old.map(name => `${dir}/${name}`)], RUN)
     }
     const shorten = `${dir}/shorten`
     if (shorten.startsWith('/') && ID.test(ownId) && await $.fs.exists(shorten)) {
-      const found = await $.process.run(['find', shorten, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${KEPT_DAYS}`, '!', '-name', ownId, '-exec', 'rm', '-rf', '--', '{}', '+'], RUN)
+      const found = await $.process.run(['find', shorten, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${days}`, '!', '-name', ownId, '-exec', 'rm', '-rf', '--', '{}', '+'], RUN)
       if (found.exitCode !== 0) throw new Error(`find exited ${found.exitCode}: ${found.stderr}`)
     }
     const root = await pruneRoot($)
     if (!root.startsWith('/') || !root.endsWith('/contextmon/prune') || !await $.fs.exists(root)) return
-    const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${KEPT_DAYS}`], RUN)
+    const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${days}`], RUN)
     const ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
     if (!ids.length) return
     const tags = await tagsDir($)
