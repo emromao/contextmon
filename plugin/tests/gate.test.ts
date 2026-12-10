@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import * as body from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
-import { requestPrune } from '../hooks/fetchflow'
+import { requestPrune, requestsSeen } from '../hooks/fetchflow'
 import { settle } from './fake'
 import * as fetch from './fetchhelp'
 
@@ -12,6 +12,7 @@ test('bodyKind uses the first system block and gives other requests priority', (
   const system = systemOf('a; cc_turn_origin=human; b')
   expect(body.bodyKind({ messages: [], system })).toBe('main')
   expect(body.bodyKind({ messages: [], system: systemOf('a; cc_is_subagent=true; cc_turn_origin=human;') })).toBe('other')
+  expect(body.bodyKind({ messages: [], system }, 'worker')).toBe('other')
   expect(body.bodyKind({ messages: [], system, fallbacks: [] })).toBe('other')
   for (const shape of [
     { system: systemOf('a; cc_version=1;') },
@@ -20,6 +21,17 @@ test('bodyKind uses the first system block and gives other requests priority', (
     { system: [] },
     { system: [{ type: 'text' }, ...system] },
   ]) expect(body.bodyKind({ messages: [], ...shape })).toBe('unknown')
+})
+
+fetch.fetchTest('an agent header identifies a subagent without the request line', async f => {
+  const event = fetch.eventOf(fetch.plainBodyOf([fetch.u('p')]))
+  Object.assign(event.init.headers, { 'x-claude-code-agent-id': 'worker' })
+  const parsed = JSON.parse(event.init.body as string)
+  expect(body.bodyKind(parsed, 'worker')).toBe('other')
+  expect(body.isSubagent(parsed, 'worker')).toBe(true)
+  await fetch.dispatch(f, event)
+  expect(f.logs[0]).toContain(' gate=other ')
+  expect(requestsSeen(f.s.id)).toEqual({ all: 1, checked: 1, main: 0 })
 })
 
 const messages = [fetch.u('p'), fetch.sys(), fetch.call('t1'), fetch.res('t1'), fetch.sys(), fetch.a('done'), fetch.u('next')]
