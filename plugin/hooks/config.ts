@@ -15,6 +15,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   shareStartCache: boolean; shareStartParts: boolean
+  coldGuard: boolean; coldGuardMinTokens: number
   scratchpadAlias: boolean
   shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
   // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
@@ -27,6 +28,7 @@ export const DEFAULTS: Config = {
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   shareStartCache: false, shareStartParts: false,
+  coldGuard: false, coldGuardMinTokens: 100000,
   scratchpadAlias: false,
   shortenJson: false, shortenJsonTable: false,
   shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10,
@@ -50,11 +52,11 @@ export const PRUNE_LEVELS: LevelTable = {
   max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true },
 }
 export const COMPACT_LEVELS: LevelTable = {
-  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0 },
-  low: { cpcEnabled: true, cpcThresholdTokens: 300000, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 },
-  medium: { cpcEnabled: true, cpcThresholdTokens: 250000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 },
-  high: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000 },
-  max: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindTokens: 25000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 50000 },
+  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0, coldGuard: false, coldGuardMinTokens: 100000 },
+  low: { cpcEnabled: true, cpcThresholdTokens: 300000, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000, coldGuard: false, coldGuardMinTokens: 100000 },
+  medium: { cpcEnabled: true, cpcThresholdTokens: 250000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000, coldGuard: false, coldGuardMinTokens: 100000 },
+  high: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000, coldGuard: false, coldGuardMinTokens: 100000 },
+  max: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindTokens: 25000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 50000, coldGuard: true, coldGuardMinTokens: 100000 },
 }
 
 export const SHORTEN_LEVELS = {
@@ -67,7 +69,7 @@ export function levelOf(cfg: Config, table: Record<string, Partial<Config>>): st
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
+export const RANGES = { coldGuardMinTokens: [10000, 1000000], cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }

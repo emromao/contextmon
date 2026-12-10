@@ -48,7 +48,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 })
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
-  const all = { cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
+  const all = { cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdTokens":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindTokens":4,"cpcUrgencyTokens":"20","cpcWorkflowTokens":200001}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdTokens":20000.6}').cpcThresholdTokens).toBe(20001)

@@ -65,6 +65,8 @@ export const ABOUT: Record<SettingKey, string> = {
   subBatchRule: 'Subagents get a rule to batch read-only calls',
   entryRepeats: 'Keep 1 in 10 output style reminders',
   entrySkills: 'Prune loaded skills after a compaction',
+  coldGuard: 'Ask before a send re-caches a cold cache',
+  coldGuardMinTokens: 'Smallest context to ask about (tokens)',
   shareStartCache: 'Cache instructions across sessions',
   shareStartParts: 'Also cache style, agent and skill lists',
   scratchpadAlias: 'A short link stands in for the long scratchpad path',
@@ -84,11 +86,13 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Subagent', keys: ['subBatchRule'] },
   { title: 'Cache', keys: ['shareStartCache', 'shareStartParts'] },
+  { title: 'Cold cache', keys: ['coldGuard', 'coldGuardMinTokens'] },
   { title: 'Scratchpad', keys: ['scratchpadAlias'] },
   { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
+  coldGuardMinTokens: [100000],
   cpcThresholdTokens: [100000, 150000, 200000, 300000, 400000],
   cpcTimeoutMin: [0, 5, 10, 20],
   cpcRemindTokens: [25000, 50000, 100000],
