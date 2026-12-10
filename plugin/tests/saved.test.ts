@@ -103,6 +103,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
 })
 
 const ROOT = '/h/.claude/contextmon/prune'
+const TMP_SWEEP = (dir: string) => ['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+']
 const TAGS = '/h/.claude/contextmon/tags'
 function sweepFake(answer?: (argv: readonly string[]) => { exitCode?: number } | undefined) {
   return fake({
@@ -117,7 +118,7 @@ function sweepFake(answer?: (argv: readonly string[]) => { exitCode?: number } |
 test('sweepOld removes an old folder after its tags, never the own session or an odd id', async () => {
   const f = sweepFake()
   await sweepOld(f.$, 'ca-1')
-  expect(f.runs.find(argv => argv[0] === 'find')).toEqual(['find', ROOT, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', '+30'])
+  expect(f.runs.find(argv => argv[0] === 'find' && argv[1] === ROOT)).toEqual(['find', ROOT, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', '+30'])
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([['rm', '-f', '--', TAGS + '/old1.t1', TAGS + '/old1.t2'], ['rm', '-rf', '--', ROOT + '/old1']])
 })
 test('sweepOld keeps the folder when a tag removal fails', async () => {
@@ -131,7 +132,7 @@ test('sweepOld removes saved files past 30 days in 1 call', async () => {
   const f = fake({ files: { [dir + '/saved-1969-12-01-gone.json']: '{}', [dir + '/saved-1969-11-30-gone.json']: '{}', [dir + '/saved-1970-01-02-old.json']: '{}' } })
   f.clock.ms = 10 * DAY
   await sweepOld(f.$, 'ca-1')
-  expect(f.runs).toEqual([['rm', '-f', '--', dir + '/saved-1969-12-01-gone.json', dir + '/saved-1969-11-30-gone.json']])
+  expect(f.runs).toEqual([['rm', '-f', '--', dir + '/saved-1969-12-01-gone.json', dir + '/saved-1969-11-30-gone.json'], TMP_SWEEP(dir)])
 })
 
 test('sweepOld uses a shorter cleanupPeriodDays and ignores invalid values', async () => {
@@ -209,5 +210,5 @@ test('sweepOld ages shorten files before removing empty sibling folders without 
   const root = '/h/.claude/contextmon/shorten'
   const f = fake({ files: { [root + '/old/log']: '' } })
   await sweepOld(f.$, 'ca-1')
-  expect(f.runs).toEqual([['find', root, '-type', 'f', '-mtime', '+30', '-delete'], ['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', 'ca-1', '-empty', '-delete']])
+  expect(f.runs).toEqual([TMP_SWEEP('/h/.claude/contextmon'), ['find', root, '-type', 'f', '-mtime', '+30', '-delete'], ['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '!', '-name', 'ca-1', '-empty', '-delete']])
 })

@@ -63,7 +63,7 @@ export function engine(
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, onSet: undefined as ((mark: string) => void) | undefined }
+  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, onSet: undefined as ((mark: string) => void) | undefined }
   // Transcript lines only: a debug line is not what the user reads.
   on('ui.log', (_, e) => {
     if ((e as { to?: string }).to !== 'debug') logs.push((e as { text: string }).text)
@@ -75,7 +75,7 @@ export function engine(
   })
   // No surface in a test: the command answers with the status text.
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'no surface in a test' } }) as never)
-  on('ui.panes', () => ({ value: [] }) as never)
+  on('ui.panes', () => (api.panesAsked++, { value: [] }) as never)
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/h' : o.env?.[e.name] }) as never)
   on('session.id', () => {
     if (s.idFails) throw new Error('session id failed')

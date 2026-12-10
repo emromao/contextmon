@@ -67,6 +67,9 @@ async function pendingOf($: EngineInterface, id: string): Promise<Pending | unde
   }
   return v
 }
+// The prompt origins that carry reminder lines. Another origin (an SDK prompt) marks the session headless until one of them.
+const REMIND_ORIGINS = [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'task-notification' }, { kind: 'scheduled-trigger' }] as const
+let headless = false
 // The compaction taken at the turn end, until its continue prompt: `typed` once a main turn started meanwhile.
 let taken: { typed: boolean } | undefined
 
@@ -135,6 +138,8 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   if (e.agentId !== undefined) return refuse(SUBAGENT_TEXT, 'subagent')
   if (threshold === 0 || state === 'off') return refuse(OFF_TEXT, 'off')
   if (state === 'idle') return refuse(NOT_NOW_TEXT, 'idle')
+  // The context dropped under the gate line since the state armed (a jump, a compaction the hook did not see).
+  if (tokens < threshold - cfg.cpcWorkflowTokens) return refuse(NOT_NOW_TEXT, 'idle')
   if (agents.some(a => a.status === 'running' || a.status === 'pending')) return refuse(BUSY_TEXT, 'busy')
   const shape = checkShape(e)
   if (shape !== undefined) return refuse(shape, 'shape')
@@ -145,8 +150,8 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   const r = await untilDeadline($, id, cfg, dialog)
   const o: Outcome = r === 'late' ? { kind: 'timeout' } : outcomeOf(e, r)
   void logEvent($, o.kind, tokens)
-  // Esc: the engine's own result goes back unchanged, the state stays armed.
-  if (r !== 'late' && (o.kind === 'esc' || 'deny' in r)) return r
+  // Esc or a typed answer: the engine's own result goes back unchanged, the state stays armed. A typed answer is no yes.
+  if (r !== 'late' && (o.kind === 'esc' || o.kind === 'other' || 'deny' in r)) return r
   // After `next` resolved, contextmon's text rides on the result: a deny then reads as a withheld result.
   const say = (text: string): ToolCallResult => (r === 'late' ? { deny: text } : ({ ...r, context: [...(r.context ?? []), text] } as ToolCallResult))
   if (o.kind === 'timeout') {
@@ -166,7 +171,8 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
 /** A new main-session Workflow near the threshold: arms the dialog and returns the deny text once, so the session can compact first. */
 async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<string | undefined> {
   // A resume continues a run that already started: compacting before it saves nothing.
-  if (e.agentId !== undefined || (e as { resumeFromRunId?: unknown }).resumeFromRunId !== undefined) return undefined
+  // Headless: nobody can answer the dialog the gate asks for.
+  if (headless || e.agentId !== undefined || (e as { resumeFromRunId?: unknown }).resumeFromRunId !== undefined) return undefined
   const id = await $.session.id()
   const [cfg, { tokens, window }, held, gated] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...GATE, id })])
   const threshold = thresholdOf(cfg, window)
@@ -208,16 +214,22 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
 export function registerFlow(on: On): void {
   registerCache(on)
   // 1 hook for both modules: the engine refuses a second on('session.load') with no matcher. A swap (/clear, /resume, /branch, /btw, a rewind) changes the conversation: what the old one counted says nothing of the new one.
-  on('session.load', async (_$, e, next) => {
+  on('session.load', async ($, e, next) => {
     const r = await next(e)
     if (!('skip' in r)) {
       resetCache()
       resetEntry()
+      // A yes the old conversation left (a process that ended before its turn did) is no choice for this one.
+      await setPending($, await $.session.id(), undefined)
     }
     return r
   })
   // Reminders ride on user prompts, task notifications and scheduled prompts, not on peer or SDK turns.
-  on('prompt.submit', { origin: [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'task-notification' }, { kind: 'scheduled-trigger' }] }, async ($, e, next) => {
+  on('prompt.submit', { text: /(?:)/ }, async (_$, e, next) => {
+    headless = !REMIND_ORIGINS.some(o => o.kind === e.origin?.kind)
+    return next(e)
+  })
+  on('prompt.submit', { origin: [...REMIND_ORIGINS] }, async ($, e, next) => {
     const line = await armLine($, e.origin?.kind === 'composer' || e.origin?.kind === 'bridge').catch((err: unknown) => void logError($, `contextmon: the compact suggestion arm: ${err}`))
     return next(line === undefined ? e : { ...e, context: [...(e.context ?? []), line] })
   })
@@ -254,16 +266,21 @@ export function registerFlow(on: On): void {
       const gated = await $.state.get({ ...GATE, id }).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's gate read: ${err}`))
       if (gated?.value === 'compacted') await context($).then(c => $.state.set({ ...GATE, id }, Math.round(c.tokens))).catch((err: unknown) => logError($, `contextmon: the compact suggestion's gate mark: ${err}`))
       const p = await pendingOf($, id).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's pending read: ${err}`))
+      // A yes the turn end dropped is open again, as an aborted turn with no yes is not.
+      const dropped = p !== undefined && e.reason !== 'answer'
       if (p !== undefined) {
         await setPending($, id, undefined)
         if (e.reason === 'answer') {
           const mine = { typed: false }
           taken = mine
           $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
-        } else void logEvent($, 'dropped', p.tokens)
+        } else {
+          void logEvent($, 'dropped', p.tokens)
+          await $.ui.toast(`contextmon: the pending compaction was dropped: the turn ended (${e.reason}). Ask again in the next Compact dialog.`)
+        }
       }
-      // The turn ended with the ask still open (held, refused or answered "Next boundary"): the next user prompt carries the line again.
-      if (e.reason === 'answer') {
+      // The turn ended with the ask still open (held, refused, answered "Next boundary") or its yes dropped: the next user prompt carries the line again.
+      if (e.reason === 'answer' || dropped) {
         const held = await $.state.get({ ...STATE, id })
         if (isArmed(held.value) && held.value.ended !== true) await $.state.set({ ...STATE, id }, { armed: held.value.armed, ended: true }, { ifVersion: held.version })
       }

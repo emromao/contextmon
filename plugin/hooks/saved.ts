@@ -243,6 +243,8 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       const kept = dayOf(await $.clock.now() - days * DAY_MS)
       const old = (await $.fs.list(dir)).map(({ name }) => name).filter(name => { const day = NAME.exec(name)?.[1]; return day !== undefined && day < kept })
       if (old.length) await $.process.run(['rm', '-f', '--', ...old.map(name => `${dir}/${name}`)], RUN)
+      // The temp files of a killed write: saved files, config.json and events.jsonl.
+      if (dir.startsWith('/')) await $.process.run(['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+'], RUN)
     }
     const shorten = `${dir}/shorten`
     if (shorten.startsWith('/') && ID.test(ownId) && await $.fs.exists(shorten)) {

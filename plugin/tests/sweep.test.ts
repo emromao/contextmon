@@ -56,3 +56,13 @@ test('prune_off_gives_no_toast', async ($, on) => {
   const b = await twoTurns($, on, { pruneEnabled: false })
   expect(b.toasts).toEqual([])
 })
+
+test('the sweep removes temp files older than 1 day', async ($, on) => {
+  resetFetch()
+  const clock = mock.clock(on)
+  const b = engine(on, { dirs: ['/h/.claude/contextmon'] })
+  await start($, clock)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.runs.filter(argv => argv.includes('*.tmp'))).toEqual([['find', '/h/.claude/contextmon', '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+']])
+})

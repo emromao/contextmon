@@ -241,6 +241,8 @@ export async function openPanel($: EngineInterface): Promise<{ isPlaced: boolean
 export function registerPanel(on: On): void {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    // The main turn end refreshes the pane: a subagent's would reread the files for nothing.
+    if (e.agentId !== undefined) return result
     // An open pane shows the context and the runs of the turn that just ended.
     void $.ui.panes().then(panes => panes.some(pane => pane.id === PANE) ? refresh($) : undefined)
       .catch(err => logError($, `contextmon: the pane could not refresh: ${message(err)}`))
