@@ -9,7 +9,7 @@ import { settle, type Fake } from './fake'
 import { bodyOf, dispatch, eventOf, fetchTest, plainBodyOf, u } from './fetchhelp'
 
 const ROOT = '/h/.claude/contextmon/prune'
-const NO_SEAT = 'contextmon: the prune saw no model request in this session, so it does nothing: it has no seat, or this API route is not one it reads. See README, Seat. pruneEnabled off stops this message.'
+const NO_SEAT = 'contextmon: the prune saw no model request in this session, so it does nothing: it has no seat, or this API route is not one it reads. See “Seat” in the repository README. pruneEnabled off stops this message.'
 
 async function twoTurns($: Engine, on: On, config?: { pruneEnabled: boolean }) {
   resetFetch()

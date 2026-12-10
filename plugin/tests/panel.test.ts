@@ -119,7 +119,7 @@ test('pane shows and saves the three levels', async ($, on) => {
     }
   }
   expect(await ui.find({ key: 'level-shorten:medium' })).toBeUndefined()
-  const inactive = 'Prune inactive: no model request seen in this session (README, Seat).'
+  const inactive = 'Prune inactive: no model request seen in this session (see “Seat” in the repository README).'
   expect(await text(inactive)).toBeDefined()
   // The warning is the last line of the pane, below the Close button.
   expect((await ui.findAll({ type: 'Text' })).at(-1)?.text).toBe(inactive)
