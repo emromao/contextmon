@@ -149,7 +149,11 @@ function requiredValue(key: keyof Config, value: unknown) {
 /** $CLAUDE_CONFIG_DIR resolved against an absolute $PWD when relative, else $HOME/.claude when unset. */
 export async function claudeDir($: EngineInterface): Promise<string> {
   const [dir, home, pwd] = await Promise.all([$.env.get('CLAUDE_CONFIG_DIR'), $.env.get('HOME'), $.env.get('PWD')])
-  if (dir) return !dir.startsWith('/') && pwd?.startsWith('/') ? `${pwd.replace(/\/$/, '')}/${dir}` : dir
+  if (dir?.startsWith('/')) return dir
+  if (dir) {
+    if (!pwd?.startsWith('/')) throw new Error('contextmon: relative CLAUDE_CONFIG_DIR requires an absolute PWD')
+    return `${pwd.replace(/\/$/, '')}/${dir}`
+  }
   if (!home) throw new Error('contextmon: HOME is not set')
   return `${home}/.claude`
 }
