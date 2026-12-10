@@ -3,7 +3,7 @@ import { expect, test, type Engine } from 'claude-code/testing'
 import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
 import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
 import { PRICE } from '../hooks/saved'
-import { engine } from './engine'
+import { engine, turnEnd } from './engine'
 import { settle } from './fake'
 
 const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -183,4 +183,14 @@ test('the cache warning replaces the enabled row description until switched off'
   await settle()
   expect(await text(note)).toBeUndefined()
   expect(await text(ABOUT.shareStartParts)).toBeDefined()
+})
+
+test('a subagent turn end leaves the pane alone; a main one refreshes it', async ($, on) => {
+  const b = engine(on)
+  await $.turn.complete({ ...(turnEnd() as object), agentId: 'a1' } as never)
+  await settle()
+  expect(b.panesAsked).toBe(0)
+  await $.turn.complete(turnEnd())
+  await settle()
+  expect(b.panesAsked).toBeGreaterThan(0)
 })
