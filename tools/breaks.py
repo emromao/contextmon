@@ -82,11 +82,10 @@ def breaks(path, since):
                     if rid in seen or not read + write + inp or not row.get("timestamp"):
                         continue
                     ts = datetime.fromisoformat(row["timestamp"]).timestamp()
-                    seen.add(rid)
+                    hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
                     if previous and ts >= since:
                         cached, total, then, model, before = previous
                         lost = total - read
-                        hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
                         if (cached and model == msg.get("model") and lost > 5000
                                 and 0 <= ts - then <= (3600 if hour else 300)):
                             cause, k = classify(before, latest, blobs)
@@ -94,6 +93,7 @@ def breaks(path, since):
                             extra = min(lost, write) * 1.96 + min(max(lost - write, 0), inp) * 0.96
                             yield cause, extra, dict(file=path.stem[:8], time=row["timestamp"], k=k)
                     previous = read + write, read + write + inp, ts, msg.get("model"), latest
+                    seen.add(rid)
                     latest = None
             except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
                 malformed += 1

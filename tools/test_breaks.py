@@ -47,6 +47,13 @@ class BreaksTest(unittest.TestCase):
         self.assertEqual(run(rows)["main"], {c: [1, 19600] for c in
                                              ("contextmon cut", "no end mark", "same messages")})
 
+    def test_malformed_assistant_does_not_consume_id(self):
+        now = datetime.now(UTC).isoformat()
+        rows = [dict(type="assistant", timestamp=now, requestId=rid, message=dict(
+            model="model", usage=dict(cache_creation_input_tokens=10000, cache_creation=creation)))
+                for rid, creation in [("first", {}), ("second", "invalid"), ("second", {})]]
+        self.assertEqual(run(rows)["main"], {"no request record": [1, 19600]})
+
     def test_miss_without_cache_write(self):
         # A provider that reports no cache writes bills a miss as uncached input.
         now = datetime.now(UTC).isoformat()
