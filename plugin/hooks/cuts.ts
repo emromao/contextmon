@@ -185,6 +185,21 @@ export function imageWriter($: EngineInterface, file: string) {
   }
 }
 
+export async function storeImages(messages: readonly BodyMessage[], runs: readonly Span[], image: ReturnType<typeof imageWriter>) {
+  const images = new Map<Block, string>()
+  let imageChars = 0
+  for (const { start, end } of runs) {
+    for (const m of messages.slice(start, end)) for (const b of blocksOf(m)) {
+      if (m.role !== 'user' || b?.type !== 'tool_result' || !Array.isArray(b.content)) continue
+      for (const part of b.content) {
+        const path = await image(part)
+        if (path) { images.set(part, path); imageChars += part.source.data.length }
+      }
+    }
+  }
+  return { images, imageChars }
+}
+
 export async function planCuts(messages: BodyMessage[], config: Config, prior: StoredCut[], range: Span, jump?: { file: string; fileText: string; image: ReturnType<typeof imageWriter>; origin: readonly BodyMessage[] }) {
   const cuts: StoredCut[] = [], stats = new Map<StoredCut['kind'], { count: number; chars: number }>()
   let section = 0, line = jump?.fileText.split('\n').length ?? 0

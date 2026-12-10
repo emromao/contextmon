@@ -5,7 +5,7 @@ import { RUN } from './config'
 import { logEvent } from './events'
 import { loadState, saveState, sessionId, stateOf, tagsDir, type PruneState, type StoredRun } from './prunestate'
 
-export type Cause = 'state lost' | 'state unreadable' | 'tags unreadable' | 'shape' | 'error'
+export type Cause = 'state lost' | 'state unreadable' | 'tags unreadable' | 'shape' | 'error' | 'refused'
 
 const listed = new Map<string, string[]>()
 let checked: string | undefined

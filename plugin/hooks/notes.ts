@@ -6,8 +6,7 @@ export const CHECK_TEXT = '[contextmon: this conversation is long, and old tool 
 export const BATCH_TEXT = '[contextmon: each message you send reads this whole conversation again, so a task costs less with fewer messages. When you need several reads, searches or other read-only commands that do not depend on each other, send all of them as tool calls in 1 message. Wait for a result only when the next call needs it.]'
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
-// shortcut: the refusal sentence puts the lead early; deeper matches are quoted output. Use structured refusal data when available.
-const SAID_LEAD_LIMIT = 300
+export const REFUSAL_LEAD = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). " + SAID_LEAD
 
 export function unwrapNote(note: string): string {
   return note.replace(/^<system-reminder>\n/, '').replace(/\n<\/system-reminder>$/, '')
@@ -53,16 +52,23 @@ export function shortText({ tool, input, result }: Call): string {
   return ''
 }
 
-function resultText(block: Block, placeholders = true, images?: ReadonlyMap<Block, string>): string {
+function resultText(block: Block, images?: ReadonlyMap<Block, string>): string {
   const { content } = block
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
-  return content.flatMap((part: Block) => part?.type === 'text' && typeof part.text === 'string'
-    ? [part.text] : placeholders ? [typeof part?.type === 'string' ? (images?.has(part) ? `[image: ${images.get(part)}]` : `[${part.type}]`) : ''] : []).join('\n')
+  return content.flatMap((part: Block) => {
+    if (part?.type === 'text' && typeof part.text === 'string') return [part.text]
+    if (!images) return []
+    if (typeof part?.type !== 'string') return ['']
+    if (images.has(part)) return [`[image: ${images.get(part)}]`]
+    if (part.type === 'tool_reference' && typeof part.tool_name === 'string') return [`[tool_reference: ${part.tool_name}, no longer loaded]`]
+    return [`[${part.type}: no copy kept]`]
+  }).join('\n')
 }
 
 export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; shown?: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
   const lines = [`# contextmon prune ${o.name} · session ${o.sessionId} · ${o.iso}`, '']
+  const images = o.images ?? new Map<Block, string>()
   let calls = 0
   let tokens = 0
   const firstAssistant = messages.findIndex(m => m.role === 'assistant')
@@ -91,7 +97,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
       for (const b of blocksOf(m)) {
         if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
         last = b.tool_use_id
-        results.set(last, resultText(b, true, o.images))
+        results.set(last, resultText(b, images))
       }
     }
 
@@ -150,9 +156,8 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
   for (const m of removed) {
     for (const b of blocksOf(m)) {
       if (b?.type !== 'tool_result' || b.is_error !== true) continue
-      const text = resultText(b, false)
-      const lead = text.indexOf(SAID_LEAD)
-      if (lead !== -1 && lead < SAID_LEAD_LIMIT) words.push({ type: 'text', text: '[the user said, at a refused tool call] ' + text.slice(lead + SAID_LEAD.length).trim() })
+      const text = resultText(b)
+      if (text.startsWith(REFUSAL_LEAD)) words.push({ type: 'text', text: '[the user said, at a refused tool call] ' + text.slice(REFUSAL_LEAD.length).trim() })
     }
   }
   const results = messages[run.start + 1]

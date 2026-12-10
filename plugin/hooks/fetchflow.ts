@@ -4,7 +4,7 @@ import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, estimate, es
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
-import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts } from './cuts'
+import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
 import { logError, logEvent } from './events'
 import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
@@ -111,6 +111,7 @@ function growth(id: string, agent: string | undefined, text: string): number | u
 }
 
 export function resetFetch(): void {
+  overruns = 0
   measured.clear()
   heldBack.clear()
   tail = Promise.resolve()
@@ -165,17 +166,8 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
   try {
     const next = await claimNext($, await ensureDir($))
     file = next.file
-    const image = imageWriter($, file), images = new Map<ReturnType<typeof blocksOf>[number], string>()
-    let imageChars = 0
-    if (cutEnd && config.pruneImages) for (const { start, end } of runs) {
-      for (const m of messages.slice(start, end)) for (const b of blocksOf(m)) {
-        if (m.role !== 'user' || b?.type !== 'tool_result' || !Array.isArray(b.content)) continue
-        for (const part of b.content) {
-          const path = await image(part)
-          if (path) { images.set(part, path); imageChars += part.source.data.length }
-        }
-      }
-    }
+    const image = imageWriter($, file)
+    const { images, imageChars } = await storeImages(messages, runs, image)
     const plan = planJump(messages, runs, { ...next, shown: shownPrunePath(next.file), images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -191,7 +183,7 @@ async function saveJump($: EngineInterface, state: PruneState, original: readonl
     })
     if (epoch) await writeTag($, plan.runs[0]!.first).catch(() => undefined)
     if (added) {
-      if (images.size) {
+      if (config.pruneImages && images.size) {
         const stat = added.stats.get('image') ?? { count: 0, chars: 0 }
         stat.count += images.size; stat.chars += imageChars
         added.stats.set('image', stat)
@@ -359,7 +351,8 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     try {
       const next = await claimNext($, await ensureDir($))
       file = next.file
-      const plan = planJump(messages, picked.runs, { ...next, shown: shownPrunePath(next.file), sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      const { images } = await storeImages(messages, picked.runs, imageWriter($, file))
+      const plan = planJump(messages, picked.runs, { ...next, images, shown: shownPrunePath(next.file), sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -807,7 +800,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     })().catch(() => undefined)
   }
   if (r.sub) {
-    if (status !== 400 && status !== 413 && status !== 422) return res
+    if (status !== 401 && status !== 403 && status !== 400 && status !== 413 && status !== 422) return res
     // A subagent must not fail for a prune: the engine's body goes out once. When it passes, the rewrite was the cause.
     // shortcut: this second send books its cost and no read-back; note it when prune-status events of subagents show in the log.
     checkAbort()
@@ -822,6 +815,25 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return again
   }
   if (status !== undefined && status < 400 && r.first !== undefined && r.first === unsent) unsent = undefined
+  if ((status === 401 || status === 403) && r.pruned && noResend !== '1') {
+    checkAbort()
+    let again: R
+    try {
+      again = await next(e)
+    } catch {
+      return res
+    }
+    const second = again.value?.status
+    if (second !== undefined && second < 400) {
+      void logEvent($, 'prune-status', 0, `status ${status}`)
+      if (r.first !== undefined) dropJump()
+      await queue(() => releaseNow($, 'refused')).catch(() => undefined)
+      try {
+        $.ui.toast(`contextmon: this API route refused a pruned request (status ${status}) and accepted the full one. This session sends the full conversation from now on, and the prune is off in it.`)
+      } catch { /* A toast must not stop the request. */ }
+    }
+    return again
+  }
   if (status !== 400 && status !== 413 && status !== 422) return res
   if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
   if (r.pruned) {
@@ -949,9 +961,17 @@ export async function requestRelease($: EngineInterface): Promise<string> {
   })
 }
 
-export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string } }): Promise<R | undefined> {
+// shortcut: counts per process, so 2 rare overruns hours apart release too; count consecutive overruns if that shows in the log.
+let overruns = 0
+
+export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string }; error?: { kind: string } }): Promise<R | undefined> {
   if (next.called) return next(e)
   if (!isEngineMessages(next.origin, e)) return undefined
+  // The hook outran its budget: this request goes whole and the stored prune stays. A second overrun releases, so a hook that is always late stops costing its budget.
+  if (next.error?.kind === 'timeout' && ++overruns < 2) {
+    void logEvent($, 'prune-skip', 0, 'timeout')
+    return undefined
+  }
   const body = e.init?.body
   const cause = await mayPass($, typeof body === 'string' ? body : undefined, 'error')
   if (cause !== 'pass') await giveUp($, cause)

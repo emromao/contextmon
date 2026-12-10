@@ -39,14 +39,14 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 
 | Key | Type | Default | Range and meaning |
 | --- | --- | --- | --- |
-| `enabled` | bool | true | off: no reminder, no dialog, no gate |
+| `cpcEnabled` | bool | true | off: no reminder, no dialog, no gate |
 | `cpcThresholdTokens` | int | 200000 | 10000-2000000: context tokens where reminders start |
 | `cpcTimeoutMin` | int | 5 | 0-50; 0: no limit but the cache deadline |
 | `cpcOnTimeout` | string | `compact` | `nothing` or `compact` |
 | `cpcRemindTokens` | int | 50000 | 5000-500000: growth in tokens that sends the next reminder; the first user prompt after an ended turn sends one with no growth |
 | `cpcUrgencyTokens` | int | 100000 | 5000-500000: the wording steps up at 1x and 2x |
 | `cpcWorkflowTokens` | int | 25000 | 0-200000 tokens; 0: a new Workflow never waits |
-| `pruneEnabled` | bool | true | on: the prune runs; independent of `enabled` |
+| `pruneEnabled` | bool | true | on: the prune runs; independent of `cpcEnabled` |
 | `pruneThreshold` | int | 5000 | 1000-500000: estimated tokens of waiting tool messages that start a turn-end jump |
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
@@ -60,12 +60,12 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneRepeats` | bool | false | Experimental. on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
 | `pruneRestored` | bool | false | Experimental. on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
 | `pruneRepeatParts` | bool | false | Experimental. on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
-| `entryRepeats` | bool | false | Experimental. on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `enabled` and `pruneEnabled` |
-| `entrySkills` | bool | false | Experimental. on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `enabled` and `pruneEnabled` |
-| `subBatchRule` | bool | false | Experimental. on: the first prompt of a subagent that starts carries a rule to send independent read-only tool calls in 1 message; independent of `enabled` and `pruneEnabled` |
-| `shareStartCache` | bool | false | Experimental. on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `enabled` and `pruneEnabled` |
+| `entryRepeats` | bool | false | Experimental. on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `cpcEnabled` and `pruneEnabled` |
+| `entrySkills` | bool | false | Experimental. on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `cpcEnabled` and `pruneEnabled` |
+| `subBatchRule` | bool | false | Experimental. on: the first prompt of a subagent that starts carries a rule to send independent read-only tool calls in 1 message; independent of `cpcEnabled` and `pruneEnabled` |
+| `shareStartCache` | bool | false | Experimental. on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place; independent of `cpcEnabled` and `pruneEnabled` |
 | `shareStartParts` | bool | false | Experimental. on: the output style, language, agent list and skill list sections leave the first system message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; with an output style that has a level-1 heading of its own, every section stays in place; needs `shareStartCache` |
-| `scratchpadAlias` | bool | false | Experimental. on: at a session or subagent start in bypassPermissions mode, a symlink `<temp>/s<uid>/<4 to 8 hex>` points to the session's scratchpad and 1 context line asks the model to write it in place of the long path; independent of `enabled` and `pruneEnabled` |
+| `scratchpadAlias` | bool | false | Experimental. on: at a session or subagent start in bypassPermissions mode, a symlink `<temp>/s<uid>/<4 to 8 hex>` points to the session's scratchpad and 1 context line asks the model to write it in place of the long path; independent of `cpcEnabled` and `pruneEnabled` |
 | `shortenJson` | bool | false | Experimental. Remove JSON whitespace; keep every value |
 | `shortenJsonTable` | bool | false | Experimental. Show an array of similar JSON objects as a table |
 | `shortenMinChars` | int | 6000 | 2000–100000: consider results longer than this many characters or over the line limit |
@@ -148,13 +148,20 @@ When a prune removes the run that starts at the first assistant message of the c
 | At least the newest 4 tool messages in the running turn. Calls and results count as separate messages. | inside-turn, subagent inside a turn | plugin/tests/fetchflow.test.ts "the_inside_flag_prunes_a_running_turn_and_keeps_4_tool_messages" |
 | The first assistant message's calls and input if the run starts there and the next message holds all their results. | all | plugin/tests/notes.test.ts "2 calls in the first message"; plugin/tests/notes.test.ts "a first message with 2 calls whose results stand in 2 messages is not kept" |
 | Images in messages before the first assistant message, such as the first prompt of a session. | all | plugin/tests/cuts.test.ts "an image in the first prompt stays" |
-| The user's refusal comment when an error result contains “To tell you how to proceed, the user said:” starting in its first 300 characters. This is a text match. | all | plugin/tests/notes.test.ts "a refusal comment stays whole"; plugin/tests/notes.test.ts "an error with a late refusal lead does not supply refusal words" |
+| The user's refusal comment when an error result starts with the engine's refusal text, which ends in “To tell you how to proceed, the user said:”. This is a text match: tool output that starts with the same text reads as a refusal. | all | plugin/tests/notes.test.ts "a refusal comment stays whole"; plugin/tests/notes.test.ts "an error cannot quote refusal words: page says: To tell you how to proceed, the user said:" |
 
 A prune replaces a run's removed tool calls and results with a note that names the prune file.
 
 ### Seat
 
 The prune needs contextmon in the `append` or `prepend` tier of the hook chain: `appendPlugins` or `prependPlugins` in managed settings, or in user settings on a machine without managed settings. Without that seat the hook never runs and the prune does nothing; the compact suggestion works as before. With `pruneEnabled` on and no seat, contextmon shows one toast after the first turn of a process.
+
+The engine does not run this mod's request hook, and the prune does nothing, in each of these cases, unless the mod counts as the organization's:
+- The machine has managed settings.
+- The machine has a managed MCP file.
+- The session runs on a team or enterprise login.
+
+A user-level `appendPlugins` is then not read, and the hooks on classic events, prompt attachments and compactions never run either, so `shareStartCache`, `shareStartParts`, `subBatchRule`, the entry rules, the scratchpad alias and the bookkeeping after a compaction do nothing.
 
 A user settings file that seats contextmon:
 
@@ -166,7 +173,7 @@ A user settings file that seats contextmon:
 
 A settings file that already has `appendPlugins` gets the ID added to its list. On a machine with managed settings the entry goes in the managed settings.
 
-Automatic jumps need the engine's own request line, which it sends only on its first-party route, not with another base URL or the attribution opt-out. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
+Automatic jumps need the engine's own request line, which it sends only on its first-party route, not with another base URL or the attribution opt-out. A route that answers 401 or 403 to a pruned request and accepts the same request whole gets the whole conversation from then on: the prune turns itself off for the session and a message says so. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
 
 ### Guard
 
@@ -181,6 +188,7 @@ A stored run that does not fit a parsed request stays whole for that request; fi
 | `tags unreadable` | The tags directory cannot be listed and the state has no runs or cannot be read. This can also release a session that never pruned. |
 | `shape` | The body is not text, or cannot be parsed and contains a stored run's first or last tool call ID. |
 | `error` | The hook failed before sending and the body is not text or contains a stored run's first or last tool call ID, or the hook failed after saving a jump. |
+| `refused` | The route answered 401 or 403 to a pruned request of the main loop and accepted the same request whole. |
 
 Use `/contextmon prune release` to send the full conversation again. It turns pruning off for the session and removes its tags without overwriting unreadable state. If the command reports a partial release, it still holds in the current process but may not survive a restart.
 
@@ -268,7 +276,7 @@ The link needs an `ln` with `-T` (GNU coreutils or uutils). With another `ln` th
 
 contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `rm`, `find`, `ls`, `head`, `tail`, `grep`, `gzip`, `wc`, `sed` and `mv`). The only network requests it rewrites are the engine’s own model requests.
 
-**Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
+**Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed, and the images of removed tool results, such as screenshots, are stored beside them. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
 
 Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days. It also removes `saved-*` files older than 30 days. `events.jsonl` is capped at 1 MiB.
 
@@ -276,10 +284,10 @@ Once per process, after the first turn, contextmon removes each session’s prun
 
 The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
 
-- `<claude config dir>/contextmon/config.json`: settings. Old setting names still work; the next settings write replaces them, keeping the new value if both names exist. A missing or invalid value uses its default. A file that is no JSON object reads as every default: a toast says so at session start, and a settings write fails and keeps the file. Changes take effect without a reload.
+- `<claude config dir>/contextmon/config.json`: settings. A key the mod does not know is ignored, and the setting it was meant for keeps its default; a settings write leaves that key in the file. The compact suggestion's switch is `cpcEnabled`: an `enabled` key has no effect. The old keys `cpcThresholdPct`, `cpcRemindPts`, `cpcUrgencyPts` and `cpcWorkflowPts` count only while no token key is set and all 4 hold the values of 1 old level: they then read as that level's token values, and the first token key written stores them. A missing or invalid value uses its default. A file that is no JSON object reads as every default: a toast says so at session start, and a settings write fails and keeps the file. Changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
-- `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`.
+- `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`. Images in removed tool results are stored next to the file at every jump, whatever `pruneImages` says. An image over 16 MiB of base64 text, or with invalid base64, has no copy: the file marks it `[image: no copy kept]`. A document part and a tool reference have no copy: the file marks each as `[document: no copy kept]` or `[tool_reference: <name>, no longer loaded]`.
 - `<claude config dir>/contextmon/shorten/<session id>/<tool call id>.txt`: full text behind a shortened result. The first finished turn of a process sweeps other sessions’ shorten folders older than 30 days.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
@@ -304,6 +312,7 @@ For tests and diagnosis only.
 | “contextmon: the API refused a jump (status ...).” | The API rejected a new jump with 400 or 422. The hook undid the jump. | Let the hook retry. If requests keep failing, run `/contextmon prune release`. |
 | “contextmon: the API answered status ... to a pruned request.” | The API returned 400, 413 or 422. The request stayed pruned. | If each request fails, run `/contextmon prune release`. |
 | “contextmon: the prune is off for this session: ...” | The API rejected the changed request but accepted the original. No runs were stored. | Continue with the full conversation. Pruning can run again in a new session. |
+| “contextmon: this API route refused a pruned request (status N) and accepted the full one. ...” | The route answered 401 or 403 to a pruned request and accepted the same request whole. The prune turned itself off for the session. | Nothing: the session goes on whole. A new session tries the prune again. |
 | “contextmon: the prune saw no model request in this session” | No request reached the hook by the end of the first turn. The seat may be missing or the route unsupported. | Check [Seat](#seat). Turn off `pruneEnabled` if you do not want automatic pruning or this warning. |
 | “contextmon: could not save ...: ...” | Saving a setting or clearing the session’s opt-out failed. | Check the error shown and the value in `/contextmon`. For a write error, check the config directory is writable before retrying. |
 | “contextmon: could not save the ... level: ...” | Saving the level’s settings or clearing the session’s opt-out failed. | Check the error shown and the selected level in `/contextmon`. For a write error, check the config directory is writable before retrying. |
@@ -325,6 +334,7 @@ For tests and diagnosis only.
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
+| `prune-skip` | `timeout`: the hook ran out of time on 1 request; that request went whole and the stored prune stays. A second overrun in the process releases the session with `error` | 1 row: no action. With a release: check the speed of the disk that holds the config directory. |
 | `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
 | `prune-status`, `prune-off` | `status <n>` | If pruned requests keep failing, run `/contextmon prune release`. |
 | `prune-off` | `sub status <n>` | Continue with whole subagent requests. |
@@ -336,7 +346,7 @@ For tests and diagnosis only.
 
 ## Stable interface
 
-- Config keys: `enabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
+- Config keys: `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped`.
@@ -346,8 +356,8 @@ For tests and diagnosis only.
   - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
   - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed or counts 1,600 tokens per image.
-  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `shape`, `write`, or `error`.
-  - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
+  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `timeout`, `shape`, `write`, or `error`.
+  - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422, or answers 401 or 403 and then passes whole.
   - `prune-gate`: the break-even gate of an automatic jump; `tokens` is the removed estimate and the reason is `<rule> kept <n> grown <n> head <n> from <i>/<count> [unmeasured] pass|refuse`, or `<rule> off|marks|idle` with `tokens` 0 when the gate does not run. `unmeasured`: the stream has no measured request (the first after a plugin reload or a restart), so grown is 0 and the whole kept tail counts as written again.
   - `compact-avoided`: a request whose real body passed a compaction point of a session with no prune. `tokens` is the weighted credit added to "Compactions avoided"; the reason is `ceiling <n> body <n> [expired]`, the compaction point, the tokens the request sent and whether its cache had expired.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump.
