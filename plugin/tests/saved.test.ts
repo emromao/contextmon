@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, PRICE, priceOf, readSaved, savedTable, sweepOld } from '../hooks/saved'
 import { fake } from './fake'
 
-const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0 }
+const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
 const DAY = 86_400_000
 
 test('compactions counts crossings of the ceiling, going on at the fixed size after a compaction', () => {
@@ -18,12 +18,12 @@ test('sawtooth: the body of a session with no prune, on the same period as compa
   expect(sawtooth(500_000, COMPACT_RESTART)).toBe(500_000)
   expect(sawtooth(500_000, 0)).toBe(500_000)
 })
-test('Net saved is the sum of its 6 children', () => {
-  const t = { ...parseSaved('{"v":4}'), cost: 1000, gain: 50, loss: 7, alias: 20, aliasLine: 4, shared: 30, rewrite: 11, rerun: 9, short: 40, shortBack: 6, avoided: 100 }
+test('Net saved is the sum of its 7 children', () => {
+  const t = { ...parseSaved('{"v":4}'), cost: 1000, gain: 50, loss: 7, alias: 20, aliasLine: 4, shared: 30, rewrite: 11, rerun: 9, short: 40, shortBack: 6, avoided: 100, handoff: 25, handoffBack: 5 }
   const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
   const value = (label: string) => Number(rows.find(r => r.split('│')[0]!.trimEnd() === label)!.split('│')[1]!.trim().split(' ')[0]!.replace('−', '-'))
-  const children = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided'].map(value)
-  expect(children).toEqual([59, 30, -11, -9, 34, 100])
+  const children = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided', '  Loop handoff'].map(value)
+  expect(children).toEqual([59, 30, -11, -9, 34, 100, 20])
   expect(value('Net saved')).toBe(netSaved(t))
   expect(children.reduce((a, b) => a + b)).toBe(netSaved(t))
 })
@@ -87,7 +87,7 @@ test('weighted rows price total, main and sub against their own baseline', () =>
   const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, rerun: 4, steps: 2 }
   expect([netSaved(main), baseCost(main)]).toEqual([9, 99])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 13).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Shared start','  Cache rewrites','  Fetched again','  Shortened','  Compactions avoided','Tokens removed','  Subagent results cut','Requests priced'])
+  expect(rows.slice(1, 14).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Shared start','  Cache rewrites','  Fetched again','  Shortened','  Compactions avoided','  Loop handoff','Tokens removed','  Subagent results cut','Requests priced'])
   expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['8','(4.3%)'],['9','(9.1%)'],['0','(0%)']])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
@@ -120,7 +120,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   expect(savedTable(s)[0]).toContain('7 days (2)')
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(14, 16)).toEqual(['Main session','Cost before cmon      │ —                     │ —                     │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(15, 17)).toEqual(['Main session','Cost before cmon      │ —                     │ —                     │ —'])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })

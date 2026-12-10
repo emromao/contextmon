@@ -8,7 +8,7 @@ import { claudeDir, RUN } from './config'
 import { logError } from './events'
 import { pruneRoot, tagsDir } from './prunestate'
 
-const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared', 'avoided', 'short', 'shortBack', 'plain', 'plainCut', 'plainOver'] as const
+const FIELDS = ['sent', 'removed', 'over', 'agent', 'cost', 'gain', 'loss', 'steps', 'rewrite', 'rerun', 'held', 'alias', 'aliasLine', 'aliasTokens', 'shared', 'avoided', 'short', 'shortBack', 'plain', 'plainCut', 'plainOver', 'handoff', 'handoffBack'] as const
 const NAME = /^saved-(\d{4}-\d{2}-\d{2})-[A-Za-z0-9_-]{1,128}\.json$/
 const DAY_MS = 86_400_000
 // A write is dated at its call and lands later: a day's files can still change this long after the day ends.
@@ -39,7 +39,7 @@ export function priceOf(model?: string): typeof PRICE {
 /** The prune alone, used for the prune switches' shares. */
 export const pruneSaved = (t: Saved): number => (t.gain ?? 0) - (t.loss ?? 0) - (t.rewrite ?? 0) - (t.rerun ?? 0)
 // The sum of the rows under it; the gate's saving (held) is already in the real cost: adding it would count it twice.
-export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0) + (t.short ?? 0) - (t.shortBack ?? 0) + (t.avoided ?? 0)
+export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (t.aliasLine ?? 0) + (t.shared ?? 0) + (t.short ?? 0) - (t.shortBack ?? 0) + (t.avoided ?? 0) + (t.handoff ?? 0) - (t.handoffBack ?? 0)
 /** The modelled cost before cmon in weighted tokens: the base of each weighted share. */
 export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 
@@ -87,7 +87,7 @@ export function parseSaved(text: string): SavedFile {
   try { raw = JSON.parse(text) } catch { raw = undefined }
   const o = typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}
   if (o.v !== 4) return zero()
-  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared), avoided: n(p.avoided), short: n(p.short), shortBack: n(p.shortBack), plain: n(p.plain), plainCut: n(p.plainCut), plainOver: n(p.plainOver) })
+  const part = (p: Record<string, unknown>): Saved => ({ sent: n(p.sent), removed: n(p.removed), over: n(p.over), agent: n(p.agent), cost: n(p.cost), gain: n(p.gain), loss: n(p.loss), steps: n(p.steps), rewrite: n(p.rewrite), rerun: n(p.rerun), held: n(p.held), alias: n(p.alias), aliasLine: n(p.aliasLine), aliasTokens: n(p.aliasTokens), shared: n(p.shared), avoided: n(p.avoided), short: n(p.short), shortBack: n(p.shortBack), plain: n(p.plain), plainCut: n(p.plainCut), plainOver: n(p.plainOver), handoff: n(p.handoff), handoffBack: n(p.handoffBack) })
   const shorten: Record<string, ShortenTally> = {}
   if (o.shorten && typeof o.shorten === 'object') {
     for (const [kind, value] of Object.entries(o.shorten)) {
@@ -101,7 +101,7 @@ export function parseSaved(text: string): SavedFile {
   return { v: 4, ...part(o), ...(Object.keys(by).length ? { by } : {}), ...(Object.keys(shorten).length ? { shorten } : {}), ...(typeof o.sub === 'object' && o.sub !== null ? { sub: part(o.sub as Record<string, unknown>) } : {}) }
 }
 
-const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0 })
+const zero = (): Saved => ({ sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0, held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 })
 const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum[k] += Math.max(0, add[k] ?? 0) }
 
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -346,6 +346,7 @@ export function savedTable(spans: unknown): string[] {
       weighted('  Fetched again', t => -(t.rerun ?? 0)),
       weighted('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
       weighted('  Compactions avoided', t => t.avoided ?? 0),
+      weighted('  Loop handoff', t => (t.handoff ?? 0) - (t.handoffBack ?? 0)),
       row('Tokens removed', t => signed(t.removed - t.over + (t.aliasTokens ?? 0)).padStart(11)),
       // A part of the row above: the cut tokens are already in Tokens removed.
       ...(spanHead ? [row('  Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),

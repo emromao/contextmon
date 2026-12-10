@@ -2,17 +2,22 @@ import type { EngineInterface, On, TurnUsage } from 'claude-code'
 
 import { readConfig, type Config } from '../config'
 import { logError, logEvent } from '../events'
+import { addSaved, priceOf } from '../saved'
 import { TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, repeatHandoffText } from './count'
 
-type StepTotals = { model: string; calls: number; read: number; write: number; input: number; output: number }
+// start: the size of the agent's first request; last: of its latest.
+type StepTotals = { model: string; calls: number; read: number; write: number; input: number; output: number; start: number; last: number }
 
 const totals = new Map<string, StepTotals>()
 
 /** Adds one response's `usage` to agent `agentId`'s totals. */
 export function noteSubStep(agentId: string, usage: TurnUsage): void {
-  const t = totals.get(agentId) ?? { model: usage.model, calls: 0, read: 0, write: 0, input: 0, output: 0 }
+  const size = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+  const t = totals.get(agentId) ?? { model: usage.model, calls: 0, read: 0, write: 0, input: 0, output: 0, start: size, last: size }
   totals.set(agentId, {
     model: usage.model,
+    start: t.start,
+    last: size,
     calls: t.calls + 1,
     read: t.read + usage.cache_read_input_tokens,
     write: t.write + usage.cache_creation_input_tokens,
@@ -30,7 +35,22 @@ let refusedInStep = false
 // The target note was given since the last prompt or scout report.
 let nudged = false
 
-export function noteMainStep(): void {
+// The size and model of main's last request: a loop run in main would carry that context on each request.
+let main: { size: number; model?: string } = { size: 0 }
+
+/** The weighted cost of a scout's run had main run it, less the scout's own cost: each request carries main's context
+ * in place of the scout's context at `from`, and the tokens the run added are written once, at main's model.
+ * Left out: main would carry those tokens on its later requests too, and it reads the scout's report, so it reads low and high. */
+export function handoffCredit(run: Omit<StepTotals, 'start'>, from: number, mainSize: number, mainModel?: string): number {
+  const pm = priceOf(mainModel), ps = priceOf(run.model)
+  const added = Math.max(0, run.last - from)
+  const carried = Math.max(0, run.read + run.write + run.input - run.calls * from - added)
+  const inMain = run.calls * mainSize * pm.read + carried * pm.read + added * pm.write1h + run.output * pm.out
+  return inMain - (run.input * ps.in + run.read * ps.read + run.write * ps.write5m + run.output * ps.out)
+}
+
+export function noteMainStep(usage?: TurnUsage | null): void {
+  if (usage) main = { size: usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens, model: usage.model }
   if (readInStep) count += 1
   readInStep = false
   refusedInStep = false
@@ -88,7 +108,11 @@ async function scoutReturned($: EngineInterface, id: string): Promise<void> {
   logged.set(id, t)
   const calls = t.calls - (was?.calls ?? 0)
   if (calls <= 0) return
-  void logEvent($, 'scout-return', 0, undefined, id, {
+  const run = { model: t.model, calls, read: t.read - (was?.read ?? 0), write: t.write - (was?.write ?? 0), input: t.input - (was?.input ?? 0), output: t.output - (was?.output ?? 0), last: t.last }
+  // A main with no measured request (a reload during the run) has no context to compare.
+  const credit = main.size > 0 ? handoffCredit(run, was?.last ?? t.start, main.size, main.model) : 0
+  if (credit) void addSaved($, credit > 0 ? { handoff: credit } : { handoffBack: -credit })
+  void logEvent($, 'scout-return', Math.round(credit), undefined, id, {
     model: t.model, calls: String(calls),
     read: String(t.read - (was?.read ?? 0)), write: String(t.write - (was?.write ?? 0)),
     in: String(t.input - (was?.input ?? 0)), out: String(t.output - (was?.output ?? 0)),
