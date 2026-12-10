@@ -9,7 +9,7 @@ export const CHECK_WAIT = 3
 
 export type Turn = Span & { finished: boolean; runs: Span[] }
 
-export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: ReadonlySet<number>, flag: Flag): Span[] | 'turn' | 'few' | 'thinking' | 'norun' | 'nothing' {
+export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: ReadonlySet<number>, flag: Flag, excluded?: ReadonlySet<string>): Span[] | 'turn' | 'few' | 'thinking' | 'norun' | 'nothing' {
   const last = turns.at(-1)
   if (!last) return 'turn'
   const fresh = isFresh(messages, last)
@@ -21,13 +21,13 @@ export function jumpRuns(messages: BodyMessage[], turns: Turn[], notes: Readonly
   }
 
   if (fresh) return 'turn'
-  return insideRuns(messages, last, finished, notes)
+  return insideRuns(messages, last, finished, notes, Infinity, excluded)
 }
 
-export function insideRuns(messages: BodyMessage[], last: Span, finished: Turn[], notes: ReadonlySet<number>, latest = Infinity) {
+export function insideRuns(messages: BodyMessage[], last: Span, finished: Turn[], notes: ReadonlySet<number>, latest = Infinity, excluded?: ReadonlySet<string>) {
   const kept = keptStart(messages, last, latest)
   if (typeof kept !== 'number') return kept
-  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes)]
+  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes, excluded)]
   return runs.length ? runs : 'norun'
 }
 
@@ -61,7 +61,7 @@ export function paysBack(removed: number, rewritten: number): boolean {
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
 export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' | 'silent' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
 
-export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean): AutoPick {
+export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean, excluded?: ReadonlySet<string>): AutoPick {
   const last = turns.at(-1)
   if (!last) return 'turn'
   const finished = turns.slice(0, -1).filter(t => t.finished)
@@ -78,7 +78,7 @@ export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[
   if (!rules.insideTurn) return 'turn'
   const kept = keptStart(messages, last)
   if (typeof kept !== 'number') return kept
-  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes)]
+  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes, excluded)]
   if (!runs.length) return 'norun'
   const w = runTokens(runs)
   const s = tokens(messages.slice(kept, last.end).filter(isToolMessage))

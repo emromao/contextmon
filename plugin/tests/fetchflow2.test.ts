@@ -2,8 +2,57 @@ import { expect } from 'claude-code/testing'
 
 import type { BodyMessage } from '../hooks/body'
 import { requestPrune } from '../hooks/fetchflow'
-import { setMemory } from '../hooks/prunestate'
-import { a, call, fetchTest, MARK, out, res, send, sent, sys, u } from './fetchhelp'
+import { enterMainStep } from '../hooks/cache'
+import { withBatchRule } from '../hooks/fetchflow'
+import { loadState, setMemory } from '../hooks/prunestate'
+import { a, answers, bodyOf, call, dispatch, eventOf, given, fetchTest, MARK, out, res, send, sent, STATE, sys, u } from './fetchhelp'
+
+for (const status of [200, 400]) fetchTest('stored prune retries whole once: ' + status, async f => {
+  const runs = [{ first: 't1', last: 't1', note: 'stored' }]
+  await setMemory(f.$, { runs, fails: 0 })
+  answers.push(400, status)
+  expect((await send(f, SYS)).value.status).toBe(status)
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toBe(given[0])
+  const state = await loadState(f.$)
+  expect(state.runs).toEqual(status === 200 ? [] : runs)
+  expect(state.off).toBe(status === 200 ? 'released' : undefined)
+  expect(f.toasts).toHaveLength(1)
+})
+
+fetchTest('unparsed agent requests do not stop main jumps', async f => {
+  const e = eventOf('invalid')
+  Object.assign(e.init.headers, { 'x-claude-code-agent-id': 'worker' })
+  for (let i = 0; i < 2; i++) await dispatch(f, e)
+  expect(await loadState(f.$)).toMatchObject({ fails: 0 })
+  expect((await loadState(f.$)).stopped).toBeUndefined()
+  for (let i = 0; i < 2; i++) await dispatch(f, eventOf('invalid'))
+  expect((await loadState(f.$)).stopped).toBe('shape')
+})
+
+fetchTest('excluded tools stay whole', async f => {
+  const context_management = { edits: [{ exclude_tools: ['Bash'] }] }
+  await requestPrune(f.$, { keep: 0 })
+  const leave = enterMainStep(1)
+  try { await dispatch(f, eventOf(JSON.stringify({ ...JSON.parse(bodyOf(SYS)), context_management }))) } finally { leave() }
+  expect(out().context_management).toEqual(context_management)
+  expect(JSON.stringify(out().messages)).toContain('out t1')
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, SYS)
+  expect(JSON.stringify(out().messages)).toContain('tool call ran here')
+})
+
+fetchTest('a new session forgets the previous idle clock and batch rule', async f => {
+  f.files.set(STATE.split('/prune/')[0] + '/config.json', JSON.stringify({ pruneKeepTurns: 0, pruneThreshold: 500000 }))
+  await send(f, [u('start')])
+  const text = bodyOf([u('start')])
+  expect(withBatchRule(text, 'worker', true)).not.toBeUndefined()
+  f.clock.ms += 3_700_000
+  f.s.id = 'second'
+  await send(f, [u('p'), call('t1'), res('t1', 'x'.repeat(5000)), a('done'), u('next')])
+  expect(f.rows.some(r => r.reason === 'idle')).toBe(false)
+  expect(withBatchRule(text, 'worker', false)).toBeUndefined()
+})
 
 const SYS = [u('p1'), sys('S0'), call('t1'), res('t1'), sys('S1'), a('done'), u('p2')]
 const AFTER_ANSWER = [u('p0'), sys(), a('a0'), ...SYS]

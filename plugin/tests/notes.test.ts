@@ -14,6 +14,12 @@ const sys = (text = 'note'): BodyMessage => ({ role: 'system', content: text })
 const O = { file: '/c/contextmon/prune/s1/p1.md', name: 'p1', sessionId: 's1', iso: '2026-11-29T00:00:00.000Z' }
 const MSGS = [u('list xyz'), call('t1', 'I check first.'), res('t1'), sys('hook says hi'), call('t2'), res('t2', 'also check abc'), a('Done.'), u('next')]
 
+test('split results replay as a plain note', () => {
+  const calls = { role: 'assistant', content: [...blocksOf(call('1')), ...blocksOf(call('2'))] }
+  const run = { first: '1', last: '2', kept: true as const, note: 'saved note' }
+  expect(replaceStored([calls, res('1'), res('2')], [run]).messages).toEqual([u(run.note)])
+})
+
 test('the_file_holds_every_removed_part_in_order', () => {
   const plan = planJump(MSGS, [{ start: 1, end: 6 }], O)
   expect(plan.fileText.split('\n')).toEqual([

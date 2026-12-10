@@ -93,7 +93,14 @@ export function isFresh(messages: readonly BodyMessage[], turn: Span): boolean {
   return messages.slice(turn.start + 1, turn.end).every(isRider)
 }
 
-function isPairedRun(messages: readonly BodyMessage[], span: Span): boolean {
+export function excludedTools(body: Body): Set<string> | undefined {
+  const management = body.context_management
+  if (!isObject(management) || !Array.isArray(management.edits)) return
+  return new Set(management.edits.flatMap(edit => isObject(edit) && Array.isArray(edit.exclude_tools)
+    ? edit.exclude_tools.filter((name): name is string => typeof name === 'string') : []))
+}
+
+function isPairedRun(messages: readonly BodyMessage[], span: Span, excluded?: ReadonlySet<string>): boolean {
   const calls = new Set<string>()
   const results = new Set<string>()
   for (let i = span.start; i < span.end; i++) {
@@ -105,9 +112,11 @@ function isPairedRun(messages: readonly BodyMessage[], span: Span): boolean {
       if (m.role === 'assistant') {
         if (isThinking(b?.type)) continue
         if (b?.type !== 'tool_use' || typeof b.id !== 'string') return false
+        if (typeof b.name === 'string' && excluded?.has(b.name)) return false
         calls.add(b.id)
       } else {
         if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') return false
+        if (Array.isArray(b.content) && b.content.some(part => part?.type === 'tool_reference')) return false
         results.add(b.tool_use_id)
       }
     }
@@ -115,7 +124,7 @@ function isPairedRun(messages: readonly BodyMessage[], span: Span): boolean {
   return calls.size === results.size && [...calls].every(id => results.has(id))
 }
 
-export function runsIn(messages: readonly BodyMessage[], span: Span, notes: ReadonlySet<number>): Span[] {
+export function runsIn(messages: readonly BodyMessage[], span: Span, notes: ReadonlySet<number>, excluded?: ReadonlySet<string>): Span[] {
   const runs: Span[] = []
   for (let i = span.start; i < span.end;) {
     const m = messages[i]!
@@ -135,14 +144,26 @@ export function runsIn(messages: readonly BodyMessage[], span: Span, notes: Read
         end = i + 1
       }
     }
-    if (end > start && isPairedRun(messages, { start, end })) runs.push({ start, end })
+    if (end > start && isPairedRun(messages, { start, end }, excluded)) runs.push({ start, end })
   }
   return runs
 }
 
-export function findRun(messages: readonly BodyMessage[], first: string, last: string): Span | undefined {
-  const start = messages.findIndex(m => m.role === 'assistant' && blocksOf(m).some(b => b?.type === 'tool_use' && b.id === first))
-  const coreEnd = messages.findIndex(m => m.role === 'user' && blocksOf(m).some(b => b?.type === 'tool_result' && b.tool_use_id === last))
+export function runIndex(messages: readonly BodyMessage[]) {
+  const calls = new Map<string, number>(), results = new Map<string, number>()
+  for (const [i, m] of messages.entries()) {
+    if (!Array.isArray(m.content)) continue
+    for (const b of m.content) {
+      if (m.role === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && !calls.has(b.id)) calls.set(b.id, i)
+      if (m.role === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string' && !results.has(b.tool_use_id)) results.set(b.tool_use_id, i)
+    }
+  }
+  return { calls, results }
+}
+
+export function findRun(messages: readonly BodyMessage[], first: string, last: string, index?: ReturnType<typeof runIndex>): Span | undefined {
+  const start = index ? index.calls.get(first) ?? -1 : messages.findIndex(m => m.role === 'assistant' && blocksOf(m).some(b => b?.type === 'tool_use' && b.id === first))
+  const coreEnd = index ? index.results.get(last) ?? -1 : messages.findIndex(m => m.role === 'user' && blocksOf(m).some(b => b?.type === 'tool_result' && b.tool_use_id === last))
   if (start < 0 || start >= coreEnd) return undefined
   let end = coreEnd + 1
   while (end < messages.length && isRider(messages[end]!)) end++
@@ -176,13 +197,16 @@ export function countMarks(body: Body): number {
 }
 
 export function engineMark(body: Body): unknown {
-  for (let i = body.messages.length - 1; i >= 0; i--) {
-    const blocks = blocksOf(body.messages[i]!)
-    for (let j = blocks.length - 1; j >= 0; j--) {
-      const b = blocks[j]!
-      if (hasMark(b)) return b.cache_control
-    }
+  let mark: unknown
+  function inspect(block: unknown): boolean {
+    if (!isObject(block) || !hasMark(block)) return false
+    mark = block.cache_control
+    return isObject(mark) && mark.ttl === '1h'
   }
+  if (inspect(body)) return mark
+  for (const blocks of [body.tools, body.system]) if (Array.isArray(blocks) && blocks.some(inspect)) return mark
+  for (const m of body.messages) if (Array.isArray(m.content) && m.content.some(inspect)) return mark
+  return mark
 }
 
 function isMarkable(b: Block): boolean {

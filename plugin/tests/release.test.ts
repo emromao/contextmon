@@ -75,12 +75,12 @@ fetchTest('a_state_without_a_tag_gets_one', async f => {
   expect(tags(f)).toEqual([TAG])
 })
 
-fetchTest('no_resend_in_a_pruned_session', async f => {
+fetchTest('a_failed_whole_retry_preserves_a_stored_prune', async f => {
   f.files.set(STATE, JSON.stringify(stored))
   for (let i = 0; i < 2; i++) {
-    answers.push(400)
+    answers.push(400, 400)
     expect(await dispatch(f, model())).toEqual({ value: { status: 400 } })
-    expect(sent.length).toBe(i + 1)
+    expect(sent.length).toBe(2 * (i + 1))
     expect(f.toasts).toEqual(['contextmon: the API answered status 400 to a pruned request. If each request fails, /contextmon prune release sends the full conversation.'])
     expect(await loadState(f.$)).toEqual(stored)
     await settle()
@@ -114,14 +114,14 @@ fetchTest('a_failed_undo_write_drops_the_refused_run_from_disk_and_memory', asyn
   expect(await loadState(f.$)).toMatchObject({ runs: [], stopped: 'status 400' })
 })
 
-fetchTest('a_body_with_the_mark_alone_keeps_F2', async f => {
-  f.files.set(CONFIG, JSON.stringify({ pruneEnabled: true }))
-  answers.push(400, 200)
-  expect(await send(f, messages)).toEqual({ value: { status: 200 } })
-  expect(sent.length).toBe(2)
+fetchTest('a refused mark is not retried or added on the next request', async f => {
+  answers.push(400)
+  expect((await send(f, messages)).value.status).toBe(400)
+  expect(sent).toHaveLength(1)
   expect(sent[0]).not.toBe(given[0])
-  expect(sent[1]).toBe(given[0])
-  expect((await loadState(f.$)).off).toBe('status 400')
+  await send(f, messages)
+  expect(sent[1]).toBe(given[1])
+  expect((await loadState(f.$)).off).toBeUndefined()
 })
 
 fetchTest('a_jump_between_the_send_and_a_400_stops_the_resend', async f => {

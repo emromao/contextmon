@@ -161,7 +161,8 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
     }
   }
   const results = messages[run.start + 1]
-  if (kept && results?.role === 'user' && isToolMessage(results)) {
+  if (kept && results?.role === 'user' && isToolMessage(results)
+    && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(results).some(r => r?.type === 'tool_result' && r.tool_use_id === b.id))) {
     let first = true
     const content = blocksOf(results).map(b => {
       if (b?.type !== 'tool_result') return b

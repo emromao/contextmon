@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
@@ -35,6 +35,7 @@ let skipped: string | undefined
 let told: string | undefined
 let settings: { config: Config; at: number; refreshing?: boolean } | undefined
 let settingsRead = 0
+let sharedRefused = false, noMark = false
 let lastMainAt: number | undefined
 let session: string | undefined
 const emptyCounts = () => ({ all: 0, checked: 0, main: 0 })
@@ -79,12 +80,12 @@ function settled(messages: readonly BodyMessage[], at: number): number {
 }
 
 /** The start of the first run that waits for a jump: the next jump reads the cache up to the message before it. */
-function firstWaiting(messages: readonly BodyMessage[], isNote: (m: BodyMessage) => boolean): number {
+function firstWaiting(messages: readonly BodyMessage[], isNote: (m: BodyMessage) => boolean, excluded?: ReadonlySet<string>): number {
   const notes = new Set<number>()
   for (const [i, m] of messages.entries()) if (isNote(m)) notes.add(i)
   const turns = turnsOf(messages, notes)
   for (const [i, turn] of turns.entries()) {
-    const run = runsIn(messages, turn, notes)[0]
+    const run = runsIn(messages, turn, notes, excluded)[0]
     if (run && (i === turns.length - 1 || isFinished(messages, turn))) return run.start
   }
   return Infinity
@@ -248,6 +249,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     if (reruns.length && !readback) void addSaved($, { rerun: PRICE.write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
   const earlier = [...state.runs, ...pool.runs]
+  const excluded = excludedTools(body)
   const stored = replaceStored(body.messages, earlier)
   let copies = sumCopies(stored.replaced)
   let messages = stored.messages
@@ -264,7 +266,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   }
   const notes = new Set<number>()
   for (const [i, m] of messages.entries()) if (stored.notes.has(m)) notes.add(i)
-  const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
+  const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes, excluded) }))
   const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
   const markAt = waitingAt === Infinity ? -1 : settled(messages, waitingAt - 1)
   const marks = countMarks(body)
@@ -297,7 +299,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   if (!canMark) picked = 'nomark'
   else if (state.stopped !== undefined) picked = 'stopped'
   else if (limited) picked = 'limit'
-  else if (!inside) picked = autoPick(messages, turns, notes, jumpRules(config), false)
+  else if (!inside) picked = autoPick(messages, turns, notes, jumpRules(config), false, excluded)
   else if (!config.pruneInsideTurn) picked = 'turn'
   else if (warnedAt < start && !enough) picked = 'under'
   else {
@@ -311,7 +313,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       if (replies.length >= CHECK_WAIT) noCheck()
     } else {
       // Keep the warned call/result pair too when the checkpoint arrives after another call.
-      const runs = insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, warned ? warnedAt : Infinity)
+      const runs = insideRuns(messages, last, turns.slice(0, -1).filter(t => t.finished), notes, warned ? warnedAt : Infinity, excluded)
       if (typeof runs === 'string') picked = runs
       else {
         const removed = runs.flatMap(r => messages.slice(r.start, r.end).filter(m => !isRider(m)))
@@ -322,7 +324,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   if (typeof picked !== 'string') {
     const fresh = await readSettings($, now)
     if (!fresh.pruneEnabled || !fresh.pruneSubagents) return 'off'
-    if (!inside) picked = autoPick(messages, turns, notes, jumpRules(fresh), false)
+    if (!inside) picked = autoPick(messages, turns, notes, jumpRules(fresh), false, excluded)
     else if (!fresh.pruneInsideTurn) picked = 'turn'
     else if (warnedAt < start) {
       const at = messages.findLastIndex(m => !isRider(m))
@@ -369,7 +371,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       }
       messages = done.messages
       added = { runs: plan.runs, notes: done.notes }
-      const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
+      const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m), excluded) - 1
       if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
         const target = settled(messages, at)
         if (target > markAt) aheadAt = target
@@ -420,6 +422,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       const id = await $.session.id()
       if (session !== id) {
         session = id
+        lastMainAt = undefined
+        batchRuled.clear()
+        sharedRefused = noMark = false
         counts = emptyCounts()
         durationsMs.length = 0
       }
@@ -450,7 +455,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       let body = parseBody(text)
       if (!body) {
-        if (dryOnly) return undefined
+        if (dryOnly || agent !== undefined) return undefined
         await fail($, state, 'shape')
         const cause = engineBody(state, isTagged, text, 'shape')
         return cause === 'pass' ? undefined : { deny: cause }
@@ -467,6 +472,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           if (done !== 'off') return done
         }
       }
+      const excluded = excludedTools(body)
       const stored = replaceStored(body.messages, state.runs)
       let copies = sumCopies(stored.replaced)
       if (stored.missed > 0 && skipped !== id) {
@@ -497,18 +503,18 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           notes.add(i)
           if (earlier === stored.notes.get(m)) unacknowledgedAt = Math.min(unacknowledgedAt, i)
         }
-        const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes) }))
+        const turns = turnsOf(messages, notes).map(turn => ({ ...turn, finished: isFinished(messages, turn), runs: runsIn(messages, turn, notes, excluded) }))
         waiting = turns.reduce((n, turn) => n + turn.runs.length, 0)
         const waitingAt = turns.find((t, i) => t.runs.length && (t.finished || i === turns.length - 1))?.runs[0]?.start ?? Infinity
         const firstChange = Math.min(waitingAt, unacknowledgedAt)
         let markAt = firstChange === Infinity ? -1 : settled(messages, firstChange - 1)
         marks = countMarks(body)
         const stamp = engineMark(body)
-        const canMark = marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
+        const canMark = !noMark && marks < 4 && stamp !== undefined && markTarget(messages, markAt) !== undefined
         if (dry === id && kind === 'main') {
           dry = undefined
           try {
-            const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, { keep: 0 })
+            const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, { keep: 0 }, excluded)
             if (typeof picked === 'string' || !canMark) {
               const reason = typeof picked === 'string' ? picked : 'marks'
               void logEvent($, 'prune-dry', 0, reason)
@@ -537,7 +543,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         let runs: Span[] | undefined
         let gateKept: number | undefined
         if (flag) {
-          const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag)
+          const picked = !open ? 'gate' : state.stopped !== undefined ? 'stopped' : jumpRuns(messages, turns, notes, flag, excluded)
           if (typeof picked === 'string') {
             why = picked
             if (picked === 'nothing') {
@@ -556,14 +562,14 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           const ttl = stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
           idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
           const rules = jumpRules(config)
-          let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap)
+          let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap, excluded)
           if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
             config = await readSettings($, now)
             const updated = jumpRules(config)
             if (!config.pruneEnabled) picked = 'off'
             else if (updated.thresholdTokens !== rules.thresholdTokens || updated.keepTurns !== rules.keepTurns
               || updated.idle !== rules.idle || updated.insideTurn !== rules.insideTurn) {
-              picked = autoPick(messages, turns, notes, updated, idleGap)
+              picked = autoPick(messages, turns, notes, updated, idleGap, excluded)
             }
           }
           if (typeof picked === 'string') why = picked
@@ -626,7 +632,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               cuts = plan.cuts
               if (plan.firstCut < firstChange) markAt = settled(messages, plan.firstCut - 1)
               messages = done.messages
-              const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m)) - 1
+              const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m), excluded) - 1
               if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
                 const target = settled(messages, at)
                 if (target > markAt) aheadAt = target
@@ -734,7 +740,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const ruled = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true)
     const outgoing = ruled ?? rewritten
     // A subagent request never takes the main start mark, whatever its system text says.
-    const moved = share && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
+    const moved = share && !sharedRefused && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
     const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
     checkAbort()
     const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
@@ -754,7 +760,9 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     // The moved mark must not fail a request: the body goes again 1 time with the mark in its old place, and the code below judges that answer.
     logError($, `contextmon: shared start: status ${refused}, sent again without the moved mark`)
     checkAbort()
-    return next(plain)
+    const again = await next(plain)
+    if (again.value !== undefined && again.value.status < 400) sharedRefused = true
+    return again
   }
   if (!r) return send()
   if (!('body' in r) && !('deny' in r)) {
@@ -816,7 +824,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return again
   }
   if (status !== undefined && status < 400 && r.first !== undefined && r.first === unsent) unsent = undefined
-  if ((status === 401 || status === 403) && r.pruned && noResend !== '1') {
+  const storedRefusal = (status === 400 || status === 422) && r.first === undefined
+  if ((status === 401 || status === 403 || storedRefusal) && r.pruned && noResend !== '1') {
     checkAbort()
     let again: R
     try {
@@ -828,12 +837,12 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     if (second !== undefined && second < 400) {
       void logEvent($, 'prune-status', 0, `status ${status}`)
       if (r.first !== undefined) dropJump()
-      await queue(() => releaseNow($, 'refused')).catch(() => undefined)
+      await queue(() => releaseNow($, 'refused', storedRefusal)).catch(() => undefined)
       try {
         $.ui.toast(`contextmon: this API route refused a pruned request (status ${status}) and accepted the full one. This session sends the full conversation from now on, and the prune is off in it.`)
       } catch { /* A toast must not stop the request. */ }
     }
-    return again
+    if (!storedRefusal || (second !== undefined && second < 400)) return again
   }
   if (status !== 400 && status !== 413 && status !== 422) return res
   if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
@@ -878,38 +887,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     }
     return res
   }
-  if (noResend === '1') return res
-
-  const resend = await queue(async () => {
-    if ((await loadState($)).runs.length) return undefined
-    checkAbort()
-    // Start the send before another request can store a run; do not hold the queue for the response.
-    try {
-      return { response: next(e) }
-    } catch {
-      return undefined
-    }
-  })
-  if (!resend) return res
-  let again: R
-  try {
-    again = await resend.response
-  } catch {
-    return res
-  }
-  const second = again.value?.status
-  logError($, `contextmon: prune status: ${status} again=${second ?? '-'}`)
-  if (second !== undefined && second < 400) {
-    await queue(async () => {
-      const state = await loadState($)
-      if (state.off !== undefined || state.runs.length) return
-      const off = `status ${status}`
-      await remember($, { ...state, off })
-      void logEvent($, 'prune-off', 0, off)
-      $.ui.toast(`contextmon: the prune is off for this session: ${off}.`)
-    }).catch(() => undefined) // Bookkeeping must not cause another send after the resend.
-  }
-  return again
+  noMark = true
+  return res
 }
 
 export function requestDry($: EngineInterface): Promise<string> {
@@ -937,9 +916,9 @@ export async function requestPrune($: EngineInterface, flag: Flag): Promise<stri
   })
 }
 
-async function releaseNow($: EngineInterface, reason?: string): Promise<boolean> {
+async function releaseNow($: EngineInterface, reason?: string, clearRuns = false): Promise<boolean> {
   const state = await loadState($)
-  const next = { ...state, off: 'released', flag: undefined }
+  const next = { ...state, ...(clearRuns ? { runs: [] } : {}), off: 'released', flag: undefined }
   await setMemory($, next)
   let ok = state.off !== 'state'
   if (ok) await saveState($, next).catch(() => { ok = false })
