@@ -10,7 +10,7 @@ import { callHash } from '../hooks/reads'
 import { FETCH_TEXT, requestDry, requestPrune, resetFetch } from '../hooks/fetchflow'
 import { dropMemory, loadState, setMemory, type StoredRun } from '../hooks/prunestate'
 import { fake, settle, type Fake } from './fake'
-import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, subBodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
+import { u, a, call, res, sys, tcall, MARK, STATE, P1, ORIGIN, URL, sent, given, filed, answers, bodyOf, plainBodyOf, subBodyOf, eventOf, dispatch, send, out, strip, fetchTest } from './fetchhelp'
 
 const pruneOff = { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false }) }
 const T1 = [u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1')]
@@ -95,6 +95,24 @@ fetchTest('a compaction is credited 1 time: a dip below the ceiling and back boo
   for (const chars of [250_000, 300_000, 250_000, 300_000, 20_000, 300_000]) steps.push(await step(chars))
   expect(steps.map(s => s.full > 100_000)).toEqual([false, true, false, true, false, true])
   expect(steps.map(s => s.ceiling)).toEqual([0, 100_000, 0, 0, 0, 100_000])
+})
+
+fetchTest('a small side request of the main stream between 2 requests past the ceiling books no second credit', async f => {
+  f.$.session.usage = async () => ({ context: { window: 100_000 } }) as Awaited<ReturnType<EngineInterface['session']['usage']>>
+  const messagesOf = (chars: number) => [u('first'), call('big'), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(chars) }] } as BodyMessage, a('done'), u('next')]
+  const step = async (chars: number) => {
+    const messages = messagesOf(chars)
+    await requestPrune(f.$, { keep: 0 })
+    const leave = enterMainStep(messages.length)
+    try { await dispatch(f, eventOf(bodyOf(messages))); return leave().sent!.ceiling } finally { leave() }
+  }
+  await step(250_000)
+  const before = await step(300_000)
+  await requestPrune(f.$, { keep: 0 })
+  await dispatch(f, eventOf(plainBodyOf(messagesOf(20_000))))
+  await settle()
+  expect(sent.at(-1)!.init.body).not.toBe(given.at(-1)!.init.body)
+  expect([before, await step(310_000)]).toEqual([100_000, 0])
 })
 
 fetchTest('other_requests_pass_as_the_same_object', async f => {
