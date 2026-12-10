@@ -8,7 +8,7 @@ import { type Config, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, wri
 import { logError } from './events'
 import { dropSettings, hookTime, requestsSeen } from './fetchflow'
 import { ineffectiveHints } from './noeffect'
-import { baseCost, pruneSaved, PRICE, readSaved, savedTable } from './saved'
+import { baseCost, CELL, pruneSaved, PRICE, readSaved, savedTable } from './saved'
 
 export const PANE = 'contextmon'
 const OPEN = { id: PANE, title: 'contextmon', closeOnEscape: true } as const
@@ -351,7 +351,7 @@ export function registerPanel(on: On): void {
     return (
       <Box flexDirection="column">
         <Box width="100%" backgroundColor={HEADING_BG}>
-          <Text bold color={HEADING_FG}>Metrics · weights: {v.cfg.priceWeights}</Text>
+          <Text bold color={HEADING_FG}>Metrics · cost: {v.cfg.priceWeights} weights at $4 per 1M input tokens</Text>
         </Box>
         <Box flexDirection="column" marginY={1}>
           {savedTable(v.saved).map((line, i, all) => {
@@ -359,6 +359,8 @@ export function registerPanel(on: On): void {
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
             const bad = line.startsWith('  Fetched again')
+            // After cmon shows the change from Before: there a minus is the saving.
+            const less = line.startsWith('After cmon')
             if (head || line === ' ') return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
             // Each value cell is a read-only field; a row with a blank label names the columns, so it stays dim.
             const [label, ...cells] = line.split('│ ')
@@ -367,15 +369,15 @@ export function registerPanel(on: On): void {
               <Text key={`saved-${i}`}>
                 {label}
                 {cells.map((c, k) => {
-                  // Each cell keeps its 22 columns: value field 11, a space, share field 8, 2 spaces; Shortened: fields 6, 4, 5.
+                  // Each cell keeps its CELL columns: value field 6, a space, share field 8, a space; a Shortened cell spans 2 of them: fields 6, 4, 5.
                   const [value = '', share = ''] = c.trim().split(/\s+(?=\()/)
                   const field = (key: string, text: string, color: string) => <Text key={key} color={color} backgroundColor={FIELD_BG}>{text}</Text>
                   return [
                     <Text key={`b${k}`}>{'│ '}</Text>,
-                    ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(11), FIELD_FG)]),
-                    <Text key={`g${k}`}>{inShort ? '   ' : ' '}</Text>,
-                    inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
-                    <Text key={`s${k}`}>{'  '}</Text>,
+                    ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(6), FIELD_FG)]),
+                    <Text key={`g${k}`}>{inShort ? ' '.repeat(2 * CELL + 2 - 17 - 1) : ' '}</Text>,
+                    inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') !== less ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
+                    <Text key={`s${k}`}> </Text>,
                   ]
                 })}
               </Text>

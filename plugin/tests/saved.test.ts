@@ -18,24 +18,38 @@ test('sawtooth: the body of a session with no prune, on the same period as compa
   expect(sawtooth(500_000, COMPACT_RESTART)).toBe(500_000)
   expect(sawtooth(500_000, 0)).toBe(500_000)
 })
-test('Net saved is the sum of its 7 children', () => {
-  const t = { ...parseSaved('{"v":4}'), cost: 1000, gain: 50, loss: 7, alias: 20, aliasLine: 4, shared: 30, rewrite: 11, rerun: 9, short: 40, shortBack: 6, avoided: 100, handoff: 25, handoffBack: 5 }
+// The cells of a row: per span its tokens cell, then its cost cell, each with single spaces.
+const cellsOf = (rows: string[], label: string) => rows.find(r => r.split('│')[0]!.trimEnd() === label)!.split('│').slice(1).map(c => c.trim().replace(/\s+/g, ' '))
+test('the cost cells are US dollars of the weighted cost, and After cmon is Before less the 7 parts', () => {
+  const M = 1e6
+  const t = { ...parseSaved('{"v":4}'), cost: 1000 * M, gain: 50 * M, loss: 7 * M, alias: 20 * M, aliasLine: 4 * M, shared: 30 * M, rewrite: 11 * M, rerun: 9 * M, short: 40 * M, shortBack: 6 * M, avoided: 100 * M, handoff: 25 * M, handoffBack: 5 * M }
   const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
-  const value = (label: string) => Number(rows.find(r => r.split('│')[0]!.trimEnd() === label)!.split('│')[1]!.trim().split(' ')[0]!.replace('−', '-'))
-  const children = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided', '  Loop handoff'].map(value)
-  expect(children).toEqual([59, 30, -11, -9, 34, 100, 20])
-  expect(value('Net saved')).toBe(netSaved(t))
-  expect(children.reduce((a, b) => a + b)).toBe(netSaved(t))
+  const usd = (label: string) => Number(cellsOf(rows, label)[1]!.split(' ')[0]!.replace('−', '-').replace('$', ''))
+  const parts = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided', '  Loop handoff'].map(usd)
+  // $4 per 1M weighted tokens.
+  expect(parts).toEqual([236, 120, -44, -36, 136, 400, 80])
+  expect(parts.reduce((a, b) => a + b)).toBe(netSaved(t) * 4 / M)
+  expect(cellsOf(rows, 'Before cmon')[1]).toBe('$4.9k')
+  expect(cellsOf(rows, 'After cmon')[1]).toBe('$4k (−18%)')
+  expect(cellsOf(rows, '  Text removed')[1]).toBe('$236 (4.8%)')
+  expect(cellsOf(rows, '  Cache rewrites')[1]).toBe('−$44 (−0.9%)')
+  expect(rows.some(r => r.startsWith('Net saved') || r.startsWith('Tokens removed'))).toBe(false)
 })
-test('the cost rows count plain tokens, only on the days with a plain count', () => {
-  const t = { ...parseSaved('{"v":4}'), cost: 1000, gain: 50, plain: 4000, plainCut: 1500, plainOver: 500, removed: 9000 }
+test('the tokens cells count plain tokens, only on the days with a plain count; a part with no token count stays empty', () => {
+  const t = { ...parseSaved('{"v":4}'), cost: 1000, gain: 50, plain: 4000, plainCut: 1500, plainOver: 500, removed: 9000, steps: 12 }
   const span = (days: number, span: number, plainDays: number) => ({ days, span, plainDays, split: 0, total: t, main: t, sub: t })
   const rows = savedTable([span(1, 1, 1), span(3, 7, 2), span(3, 30, 0)])
-  const cells = (label: string) => rows.find(r => r.startsWith(label))!.split('│').slice(1).map(c => c.trim())
-  expect(cells('Cost before cmon')).toEqual(['5k', '5k (2d)', '—'])
-  expect(cells('Cost after cmon')).toEqual(['4k', '4k (2d)', '—'])
+  expect(cellsOf(rows, '')).toEqual(['tokens', 'cost', 'tokens', 'cost', 'tokens', 'cost'])
+  expect(cellsOf(rows, 'Before cmon')).toEqual(['5k', '$0.00', '5k (2d)', '$0.00', '—', '$0.00'])
   // The weighted share keeps its weighted base: 50 of 1050.
-  expect(cells('Net saved')[0]!.split(/\s+/)).toEqual(['50', '(4.8%)'])
+  expect(cellsOf(rows, 'After cmon')).toEqual(['4k (−20%)', '$0.00 (−4.8%)', '4k (−20%)', '$0.00 (−4.8%)', '—', '$0.00 (−4.8%)'])
+  expect(cellsOf(rows, '  Text removed').slice(0, 2)).toEqual(['1k (20%)', '$0.00 (4.8%)'])
+  expect(cellsOf(rows, '  Shared start').slice(0, 2)).toEqual(['', '$0.00 (0%)'])
+  expect(cellsOf(rows, 'Requests priced').slice(0, 2)).toEqual(['12', ''])
+  // Every cell starts at the same column in every row.
+  const bars = (r: string) => [...r].flatMap((ch, i) => ch === '│' ? [i] : [])
+  expect(bars(rows[2]!)).toEqual([22, 40, 58, 76, 94, 112])
+  expect(bars(rows[0]!)).toEqual([22, 58, 94])
 })
 test('readSaved counts the days with a plain count', async () => {
   const dir = '/h/.claude/contextmon/'
@@ -53,7 +67,7 @@ test('priceOf weighs a model by its input price over Claude Opus 5.5', () => {
 test('a share below 0.1% fits the 8 columns the panel draws', () => {
   const t = { ...parseSaved('{"v":4}'), cost: 1_000_000, gain: 50_000, rerun: 9 }
   const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
-  const share = rows.find(r => r.startsWith('  Fetched again'))!.split('│')[1]!.trim().split(/\s+(?=\()/)[1]!
+  const share = rows.find(r => r.startsWith('  Fetched again'))!.split('│')[2]!.trim().split(/\s+(?=\()/)[1]!
   expect(share).toBe('(−<.1%)')
   expect(share.length).toBeLessThanOrEqual(8)
 })
@@ -77,18 +91,19 @@ test('bodyTokens: an image counts 1600, the rest by length', () => {
   expect(bodyTokens('x'.repeat(26))).toBe(10)
   expect(bodyTokens(image)).toBe(1600 + 1)
 })
-test('weighted rows price total, main and sub against their own baseline', () => {
-  const main = parseSaved('{"v":4,"cost":90,"gain":20,"loss":5,"rewrite":4,"compact":1,"rerun":2,"steps":1}')
-  const measured = { ...main, held: 100, alias: 10, aliasLine: 3, aliasTokens: 2, shared: 6 }
-  expect(netSaved(measured)).toBe(22)
+test('the cost cells price total, main and sub against their own baseline', () => {
+  const M = 1e6
+  const main = parseSaved(JSON.stringify({ v: 4, cost: 90 * M, gain: 20 * M, loss: 5 * M, rewrite: 4 * M, compact: 1, rerun: 2 * M, steps: 1 }))
+  const measured = { ...main, held: 100 * M, alias: 10 * M, aliasLine: 3 * M, aliasTokens: 2, shared: 6 * M }
+  expect(netSaved(measured)).toBe(22 * M)
   const measuredRows = savedTable([{ days: 1, total: measured }])
-  expect([3, 4, 5, 6].map(i => measuredRows[i]!.split('│')[1]!.trim().split(' ')[0])).toEqual(['22', '22', '6', '−4'])
-  const sub = { ...main, gain: 11 }
-  const total = { ...main, cost: 180, gain: 30, loss: 10, rewrite: 8, rerun: 4, steps: 2 }
-  expect([netSaved(main), baseCost(main)]).toEqual([9, 99])
+  expect(['  Text removed', '  Shared start', '  Cache rewrites'].map(label => cellsOf(measuredRows, label)[1]!.split(' ')[0])).toEqual(['$88', '$24', '−$16'])
+  const sub = { ...main, gain: 11 * M }
+  const total = { ...main, cost: 180 * M, gain: 30 * M, loss: 10 * M, rewrite: 8 * M, rerun: 4 * M, steps: 2 }
+  expect([netSaved(main), baseCost(main)]).toEqual([9 * M, 99 * M])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 14).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Cost before cmon','Cost after cmon','Net saved','  Text removed','  Shared start','  Cache rewrites','  Fetched again','  Shortened','  Compactions avoided','  Loop handoff','Tokens removed','  Subagent results cut','Requests priced'])
-  expect(rows.filter(r => r.startsWith('Net saved')).map(r => r.split('│')[1]!.trim().split(/\s+/))).toEqual([['8','(4.3%)'],['9','(9.1%)'],['0','(0%)']])
+  expect(rows.slice(1, 13).map(r => r.split('│')[0]!.trimEnd())).toEqual(['', 'Before cmon', 'After cmon', '  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided', '  Loop handoff', 'Subagent results cut', 'Requests priced'])
+  expect(rows.filter(r => r.startsWith('After cmon')).map(r => cellsOf([r], 'After cmon')[1])).toEqual(['$720 (−4.3%)', '$360 (−9.1%)', '$360 (0%)'])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
   expect(parseSaved('{"v":4,"sent":5,"removed":-1,"rerun":"x"')).toEqual({ ...switchZero, sent: 0, removed: 0, over: 0, agent: 0, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 0, rerun: 0 })
@@ -120,7 +135,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   expect(savedTable(s)[0]).toContain('7 days (2)')
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(15, 17)).toEqual(['Main session','Cost before cmon      │ —                     │ —                     │ —'])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(14, 16)).toEqual(['Main session', 'Before cmon'.padEnd(22) + '│ —'.padEnd(18).repeat(6).trimEnd()])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })
@@ -227,7 +242,7 @@ test('addShortened shares the day file and sums cuts and recoveries across spans
   expect(day.sent).toBe(10)
   const spans = await readSaved(f.$)
   expect(spans?.[0]?.shorten).toEqual(totals)
-  expect(savedTable(spans).slice(-4)).toEqual([' ','Shortened             │ tokens cuts reads     │ tokens cuts reads     │ tokens cuts reads','json-min              │      0    1     0     │     5k    1     0     │     5k    1     0','log                   │     4k    2     1     │     4k    2     1     │     4k    2     1'])
+  expect(savedTable(spans).slice(-4)).toEqual([' ', "Shortened             │ tokens cuts reads                 │ tokens cuts reads                 │ tokens cuts reads", "json-min              │      0    1     0                 │     5k    1     0                 │     5k    1     0", "log                   │     4k    2     1                 │     4k    2     1                 │     4k    2     1"])
 })
 test('sweepOld ages shorten files before removing empty sibling folders without a prune folder', async () => {
   const root = '/h/.claude/contextmon/shorten'
