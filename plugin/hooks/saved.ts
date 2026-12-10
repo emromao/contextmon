@@ -347,7 +347,8 @@ export function savedTable(spans: unknown): string[] {
       weighted('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
       weighted('  Compactions avoided', t => t.avoided ?? 0),
       row('Tokens removed', t => signed(t.removed - t.over + (t.aliasTokens ?? 0)).padStart(11)),
-      ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
+      // A part of the row above: the cut tokens are already in Tokens removed.
+      ...(spanHead ? [row('  Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
       row('Requests priced', t => String(t.steps ?? 0).padStart(11)),
     ]
   }
