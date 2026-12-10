@@ -113,6 +113,13 @@ test('moveStartMark with sections: a block that holds only the sections stays, w
   expect(moveStartMark(request({ extra: { messages } }), true)).toBe(moveStartMark(request({ extra: { messages } })))
 })
 
+test('sections stay in a system message at index three', () => {
+  const body = JSON.parse(request({ note: NOTE }))
+  body.messages.splice(1, 0, a('done'), u('next'))
+  const text = JSON.stringify(body)
+  expect(moveStartMark(text, true)).toBe(moveStartMark(text))
+})
+
 const START = [u(RULES), u('p1')]
 const on = { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true }) } }
 const sentBody = (i: number) => JSON.parse(sent[i]!.init.body as string)
@@ -159,6 +166,10 @@ fetchTest('shareStartCache on: a refused request goes again with the mark in its
   expect(sentBody(0).messages[0].content[0].cache_control).toEqual(MARK)
   expect(sent[1]).toBe(given[0])
   expect(result.value.status).toBe(200)
+  await send(f, START)
+  await send(f, START)
+  expect(sent).toHaveLength(4)
+  expect(sent.slice(2)).toEqual(given.slice(1))
 }, on)
 fetchTest('shareStartCache on: a pruned request also leaves with the moved mark', async f => {
   await requestPrune(f.$, { keep: 0 })

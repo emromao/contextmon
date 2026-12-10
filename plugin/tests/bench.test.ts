@@ -3,7 +3,7 @@ import { isFinished, runsIn, turnsOf, type BodyMessage } from '../hooks/body'
 import { DEFAULTS } from '../hooks/config'
 import { autoPick } from '../hooks/jumps'
 import { planJump } from '../hooks/notes'
-import { replace } from '../hooks/replace'
+import { replace, replaceStored } from '../hooks/replace'
 import { a, bodyOf, call, u } from './fetchhelp'
 
 function measure(turns: number, calls: number, chars: number, inside = false) {
@@ -29,6 +29,18 @@ function measure(turns: number, calls: number, chars: number, inside = false) {
   const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
   return { reason: picked.reason, runs: plan.runs.length, tokens: plan.tokens, before, after: bodyOf(done.messages).length }
 }
+
+test('stored replay on a 4 MB body with 300 runs scans the body once', () => {
+  const runs = Array.from({ length: 300 }, (_, i) => ({ first: String(i), last: String(i), note: 'saved' }))
+  const body = runs.flatMap(({ first }) => [call(first), { role: 'user', content: [{ type: 'tool_result', tool_use_id: first, content: 'x'.repeat(14000) }] }])
+  let reads = 0
+  const messages = new Proxy(body, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+    return Reflect.get(target, key, receiver)
+  } })
+  expect(replaceStored(messages, runs).replaced).toEqual(runs)
+  expect(reads).toBeLessThan(messages.length * 20)
+})
 
 test('tool-heavy main', () => {
   expect(measure(30, 3, 2000)).toEqual({ reason: 'turn-end', runs: 30, tokens: 75700, before: 202491, after: 14254 })

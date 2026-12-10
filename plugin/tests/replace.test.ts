@@ -35,6 +35,13 @@ test('a_second_run_with_the_same_span_is_not_replaced_again', () => {
   expect(replaceStored(messages, [run, twice]).replaced).toEqual([run])
 })
 
+test('indexed replay finds the same first occurrence as a single stored run', () => {
+  const duplicate = [...messages, ...messages]
+  const single = replaceStored(duplicate, [run])
+  const indexed = replaceStored(duplicate, [run, { ...run, first: 'absent' }])
+  expect({ ...indexed, notes: [...indexed.notes] }).toEqual({ ...single, notes: [...single.notes] })
+})
+
 test('a rider dropped for its later copy stays when a rewind removed that copy', () => {
   const body = [u('p'), a('x'), call('t1'), res('t1'), sys('r1')]
   const full = [...body, a('done'), sys('r1')]

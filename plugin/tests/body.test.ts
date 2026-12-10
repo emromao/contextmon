@@ -11,6 +11,19 @@ const NONE = new Set<number>()
 //            0        1      2          3         4      5          6         7      8       9          10         11                    12       13
 const MSGS = [u('p1'), sys(), call('t1'), res('t1'), sys(), call('t2'), res('t2'), rem(), a('A1'), u('p2'), call('t3'), res('t3', 'also abc'), a('A2'), u('p3')]
 
+test('a copied note mark keeps mixed lifetimes in order', () => {
+  const long = { type: 'ephemeral', ttl: '1h' }, short = { type: 'ephemeral', ttl: '5m' }
+  const messages = [u('p'), u('note'), u('a'), u('b'), u('tail')]
+  setMark(messages, 3, long)
+  setMark(messages, 4, short)
+  const system = [{ type: 'text', cache_control: long }]
+  setMark(messages, 1, engineMark({ system, messages }))
+  expect(messages.flatMap(m => blocksOf(m).flatMap(b => b.cache_control ? [b.cache_control] : []))).toEqual([long, long, short])
+  messages.push(u('after'))
+  setMark(messages, 5, engineMark({ system, messages }))
+  expect(blocksOf(messages[5]!)[0]!.cache_control).toEqual(short)
+})
+
 test('parse_body_takes_only_a_messages_object', () => {
   expect(parseBody('{"messages":[{"role":"user","content":"x"}],"model":"m"}')?.messages.length).toBe(1)
   for (const bad of ['', 'x', '[]', '{}', '{"messages":3}', '{"messages":[{"role":1,"content":"x"}]}', '{"messages":[{"role":"user","content":3}]}']) expect(parseBody(bad)).toBeUndefined()
