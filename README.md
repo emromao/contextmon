@@ -188,6 +188,7 @@ A stored run that does not fit a parsed request stays whole for that request; fi
 | `tags unreadable` | The tags directory cannot be listed and the state has no runs or cannot be read. This can also release a session that never pruned. |
 | `shape` | The body is not text, or cannot be parsed and contains a stored run's first or last tool call ID. |
 | `error` | The hook failed before sending and the body is not text or contains a stored run's first or last tool call ID, or the hook failed after saving a jump. |
+| `refused` | The route answered 401 or 403 to a pruned request of the main loop and accepted the same request whole. |
 
 Use `/contextmon prune release` to send the full conversation again. It turns pruning off for the session and removes its tags without overwriting unreadable state. If the command reports a partial release, it still holds in the current process but may not survive a restart.
 
@@ -333,8 +334,7 @@ For tests and diagnosis only.
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
-| `prune-skip`, `prune-off` | `abort`: the request was interrupted or the hook ran out of time; the stored prune stays | Normal: no action. |
-| `prune-skip`, `prune-off` | `refused`: the route answered 401 or 403 to a pruned request and accepted the same request whole; the prune is off for the session | Nothing: the session goes on whole. A new session tries the prune again. |
+| `prune-skip` | `abort`: the request was interrupted or the hook ran out of time; the stored prune stays | Normal: no action. |
 | `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
 | `prune-status`, `prune-off` | `status <n>` | If pruned requests keep failing, run `/contextmon prune release`. |
 | `prune-off` | `sub status <n>` | Continue with whole subagent requests. |
@@ -356,7 +356,7 @@ For tests and diagnosis only.
   - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
   - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed or counts 1,600 tokens per image.
-  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `shape`, `write`, or `error`.
+  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `abort`, `shape`, `write`, or `error`.
   - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
   - `prune-gate`: the break-even gate of an automatic jump; `tokens` is the removed estimate and the reason is `<rule> kept <n> grown <n> head <n> from <i>/<count> [unmeasured] pass|refuse`, or `<rule> off|marks|idle` with `tokens` 0 when the gate does not run. `unmeasured`: the stream has no measured request (the first after a plugin reload or a restart), so grown is 0 and the whole kept tail counts as written again.
   - `compact-avoided`: a request whose real body passed a compaction point of a session with no prune. `tokens` is the weighted credit added to "Compactions avoided"; the reason is `ceiling <n> body <n> [expired]`, the compaction point, the tokens the request sent and whether its cache had expired.
