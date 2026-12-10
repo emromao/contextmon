@@ -2,7 +2,7 @@
 # and the type check (tsc, 0 errors), on the pinned Claude Code CLI. A failed
 # step fails the `checks / checks` job, the one status context of this repo.
 # The runner works in host mode and holds bash, git, curl, jq, python3, flock
-# and tsc 5.9.3. Its /tmp can be noexec, so each run gets a scratch dir under
+# and npx. Its /tmp can be noexec, so each run gets a scratch dir under
 # ~/.cache. The CLI and its mod types come from the generic package registry
 # of the forge that runs this file, under the owner of the repository:
 #   claude-code/<version>/claude
@@ -13,6 +13,8 @@ name: checks
 
 on:
   pull_request:
+  push:
+    tags: ["v*"]
 
 # A new push to a PR cancels that PR's older run.
 concurrency:
@@ -46,18 +48,18 @@ jobs:
           echo "SCRATCH=$dir" >> "$GITHUB_ENV"
           echo "TMPDIR=$dir/tmp" >> "$GITHUB_ENV"
 
-      - name: Clone the PR head
+      - name: Clone the event commit
         env:
           # The job's own token: read access to this repo only.
           CLONE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WANT: ${{ github.event.pull_request.head.sha }}
+          WANT: ${{ github.event.pull_request.head.sha || github.sha }}
           HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
           BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
         run: |
           # The runner works in host mode, so it must run no fork code. A PR
           # whose head is in another repository fails here, before any clone:
           # a fork's branch can carry a name that exists in this repository.
-          if [ -z "${HEAD_REPO_ID:-}" ] || [ "$HEAD_REPO_ID" != "${BASE_REPO_ID:-}" ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && { [ -z "${HEAD_REPO_ID:-}" ] || [ "$HEAD_REPO_ID" != "${BASE_REPO_ID:-}" ]; }; then
             echo "PR head is in another repository (id '${HEAD_REPO_ID:-}', base '${BASE_REPO_ID:-}'): not checked" >&2
             exit 1
           fi
@@ -68,7 +70,7 @@ jobs:
           EOF
           chmod 700 askpass.sh
           rm -rf repo
-          GIT_ASKPASS="$PWD/askpass.sh" git clone --branch "$GITHUB_HEAD_REF" --depth 50 \
+          GIT_ASKPASS="$PWD/askpass.sh" git clone --branch "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" --depth 50 \
             "${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}.git" repo
           # Check the exact commit the PR event names: the branch can move
           # between the event and this job.
@@ -149,7 +151,6 @@ jobs:
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         working-directory: repo
         run: |
-          command -v tsc >/dev/null || { echo "tsc is not on the runner" >&2; exit 1; }
           # The engine writes plugin/.claude-plugin/types/ (gitignored) only
           # for a loaded mod, so this tsconfig names the same options. The
           # types file goes under "files": an "include" folder skips every
@@ -162,15 +163,15 @@ jobs:
             files: [$types],
             include: [($mod + "/hooks"), ($mod + "/types"), ($mod + "/tests")]
           }' > "$SCRATCH/tsconfig.json"
-          tsc --version
+          npx -y -p typescript@5.9.3 tsc --version
           # "files" alone satisfies tsc, so a moved source folder would pass with
           # nothing checked: the file list must hold each source folder.
-          tsc -p "$SCRATCH/tsconfig.json" --listFilesOnly > "$SCRATCH/files.txt"
+          npx -y -p typescript@5.9.3 tsc -p "$SCRATCH/tsconfig.json" --listFilesOnly > "$SCRATCH/files.txt"
           for d in hooks types tests; do
             grep -qF "/plugin/$d/" "$SCRATCH/files.txt" \
               || { echo "tsc reads no file under plugin/$d" >&2; exit 1; }
           done
-          tsc -p "$SCRATCH/tsconfig.json"
+          npx -y -p typescript@5.9.3 tsc -p "$SCRATCH/tsconfig.json"
 
       - name: Remove this run's scratch dir
         if: always()

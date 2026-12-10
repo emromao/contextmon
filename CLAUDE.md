@@ -15,7 +15,7 @@ Use TypeScript 5.9.3. Claude Code writes the generated mod types to `plugin/.cla
 
 The test runner uses its own temporary `CLAUDE_CONFIG_DIR`, not the user's configuration.
 
-CI (`checks / checks`, `.gitea/workflows/checks.yaml`) runs both checks on every PR, on the CLI version the workflow pins. Configure the repository not to run workflows for fork PRs. That setting is the security boundary: a PR can change the fork guard in the workflow itself. To move the pin, put that version's `claude` and `claude-code.d.ts` in the forge's generic package registry, then change `CLAUDE_VERSION` and the 2 digests in the workflow.
+CI (`checks / checks`, `.gitea/workflows/checks.yaml`) runs both checks on PRs and pushes of `v*` tags, on the CLI version the workflow pins. Configure the repository not to run workflows for fork PRs. That setting is the security boundary: a PR can change the fork guard in the workflow itself. To move the pin, put that version's `claude` and `claude-code.d.ts` in the forge's generic package registry, then change `CLAUDE_VERSION` and the 2 digests in the workflow.
 
 ## Ship
 
