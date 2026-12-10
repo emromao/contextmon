@@ -14,7 +14,7 @@ async function submit(o: { last?: number; timestamp?: string; tokens?: number; o
   Object.assign(f.$.session, { usage: async () => ({ context: { tokens: o.tokens ?? 100000 } }) })
   Object.assign(f.$.ui, { ask: async (...args: unknown[]) => { asks.push(args); if (o.answer === 'reject') throw Error('closed'); return o.answer ?? 'Send' } })
   const result = await coldGuard(f.$, { ...prompt, ...o.prompt }, o.last)
-  return { result, asks, events: f.rows.map(r => [r.event, r.tokens, r.reason]) }
+  return { result, asks, events: f.rows.map(r => [r.event, r.tokens, r.reason, r.ttl]) }
 }
 
 test('cold guard passes without asking when warm, below threshold, off, not idle, or missing a timestamp', async () => {
@@ -28,7 +28,7 @@ test('cold guard records send, cancel or ask error; resumed sessions use the tra
   for (const [answer, reason] of [['Send', 'send'], ['Cancel', 'cancel'], ['reject', 'error']] as const) {
     const attachment = reason === 'cancel'
     expect(await submit({ answer, ...(attachment ? { last: 0, prompt: { attachments: [{}] as never } } : { timestamp: new Date(0).toISOString() }) })).toEqual({
-      asks: [[question, ['Send', attachment ? 'Cancel (attachments are lost)' : 'Cancel']]], result: reason === 'cancel' ? drop : undefined, events: [['cold-ask', 100000, reason]],
+      asks: [[question, ['Send', attachment ? 'Cancel (attachments are lost)' : 'Cancel']]], result: reason === 'cancel' ? drop : undefined, events: [['cold-ask', 100000, reason, '5m']],
     })
   }
 })
