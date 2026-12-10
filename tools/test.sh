@@ -19,4 +19,6 @@ trap 'rm -rf -- "${TMP:?}"' EXIT
 export CLAUDE_CONFIG_DIR=$TMP/config XDG_CONFIG_HOME=$TMP/xdg
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 python3 -m unittest discover -s "$REPO/tools" -p 'test_*.py'
+npx -y -p typescript@5.9.3 tsc --noCheck --target es2022 --module commonjs --rootDir "$REPO/plugin" --outDir "$TMP/js" "$REPO/plugin/hooks/events.ts"
+node "$REPO/tools/test-event.cjs" "$TMP/js"
 claude plugin test "$REPO/plugin"

@@ -46,6 +46,13 @@ test('logEvent: appends 1 JSON line with ts, session, event, tokens and reason',
   expect(JSON.parse(runs[1]!.argv[5]!)).toEqual({ ts: '1970-01-01T00:00:01.000Z', session: 'abc-1', event: 'arm', tokens: 1234 })
 })
 
+test('a rejected process.run does not block the next event', async () => {
+  await logEvent(eventEngine('run').$, 'ask', 1)
+  const { $, runs } = eventEngine()
+  await logEvent($, 'next', 2)
+  expect(JSON.parse(runs[0]!.argv[5]!).event).toBe('next')
+})
+
 test('logEvent never throws', async () => {
   const runFailure = eventEngine('run')
   const sessionFailure = eventEngine('session')
