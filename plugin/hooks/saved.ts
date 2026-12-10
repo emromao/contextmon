@@ -267,10 +267,10 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       if (!await $.fs.exists(path)) continue
       const state = JSON.stringify(JSON.parse(await $.fs.read(path)))
       const refs = new Set(state.split(/[^A-Za-z0-9_-]+/))
-      for (const alias of new Set(Array.from(state.matchAll(/\/s\d+\/([0-9a-f]{8}p)\//g), m => m[1]!))) {
+      for (const alias of new Set(Array.from(state.matchAll(/\/s\d+\/([0-9a-f]{8}p)(?![\w-])/g), m => m[1]!))) {
         const owner = await $.process.run(['readlink', '--', dir + '/links/' + alias], RUN)
-        if (owner.exitCode !== 0) throw new Error('could not read prune alias ' + alias)
-        refs.add(owner.stdout.trimEnd())
+        // A record that is gone names no folder: it must not stop the sweep of the rest.
+        if (owner.exitCode === 0) refs.add(owner.stdout.trimEnd())
       }
       ids = ids.filter(id => id === name || !refs.has(id))
       if (!ids.length) return
