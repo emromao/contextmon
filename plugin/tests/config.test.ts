@@ -11,11 +11,13 @@ test('claudeDir: resolves a relative dir against an absolute PWD', async () => {
     ['rel/dir', '/work', '/work/rel/dir'],
     ['rel/dir', '/', '/rel/dir'],
     ['/abs', '/work', '/abs'],
-    ['rel/dir', undefined, 'rel/dir'],
+    ['rel/dir', undefined, undefined],
+    ['rel/dir', 'relative', undefined],
   ]) {
     const env: Record<string, string | undefined> = { CLAUDE_CONFIG_DIR: dir, PWD: pwd }
     const $ = { env: { get: async (name: string) => env[name] } } as unknown as EngineInterface
-    expect(await claudeDir($)).toBe(expected)
+    if (expected === undefined) await expect(claudeDir($)).rejects.toThrow('relative CLAUDE_CONFIG_DIR requires an absolute PWD')
+    else expect(await claudeDir($)).toBe(expected)
   }
 })
 

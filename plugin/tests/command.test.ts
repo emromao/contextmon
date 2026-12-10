@@ -169,6 +169,13 @@ test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
   expect(b.compacts).toEqual([])
 })
 
+test('session start warns once on an unsupported platform', async ($, on) => {
+  const b = engine(on)
+  on('session.info', () => ({ value: { platform: 'windows' } }) as never)
+  await bind($)
+  expect(b.toasts).toEqual(['contextmon supports Linux and macOS only.'])
+})
+
 test('session start warns once about ineffective settings', async ($, on) => {
   const b = engine(on, { env: { DISABLE_PROMPT_CACHING: '1' }, config: { shareStartCache: true } })
   await bind($)

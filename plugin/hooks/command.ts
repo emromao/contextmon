@@ -62,6 +62,8 @@ export function registerCommand(on: On): void {
       logError($, `contextmon: could not register the command: ${message(err)}`)
     }
     try {
+      const platform = (await $.session.info().catch(() => undefined))?.platform
+      if (platform && !['linux', 'macos', 'wsl'].includes(platform)) await $.ui.toast('contextmon supports Linux and macOS only.')
       if (await configBroken($)) await $.ui.toast('contextmon: config.json is no JSON object, so every setting is at its default. Fix or remove the file.')
       const lines = await notInEffect($, await readConfig($))
       if (lines.length) await $.ui.toast('contextmon: not in effect: ' + lines.join('; '))

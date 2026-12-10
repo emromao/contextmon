@@ -6,14 +6,14 @@ contextmon reminds Claude to offer compaction when context use passes a threshol
 
 ## Install
 
-Replace `<this repo>` with the repository URL or local path.
+Replace `<this repo>` with the repository URL and `<tag>` with a release tag such as `v0.6.8`. For a local checkout, give its path with no `#<tag>`.
 
 ```sh
-claude plugin marketplace add <this repo>
+claude plugin marketplace add <this repo>#<tag>
 claude plugin install contextmon@contextmon
 ```
 
-Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. Windows is not supported: the mod uses POSIX paths and runs `sh`, `mv`, `rm`, `mkdir`, `find`, `tail` and `grep`.
+Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs `sh`, `mv`, `rm`, `mkdir`, `find`, `tail` and `grep`.
 
 ## Commands
 
@@ -176,9 +176,11 @@ A user settings file that seats contextmon:
 
 A settings file that already has `appendPlugins` gets the ID added to its list. On a machine with managed settings the entry goes in the managed settings.
 
+The prune and its request counts see only model POSTs whose URL path ends in `/v1/messages`. Bedrock and Vertex URLs do not match; a gateway using `ANTHROPIC_BASE_URL` with that path and Foundry do. Fetch hooks after contextmon see the body after contextmon changes it. If the rewritten request is refused, those hooks can see a second request with the original body.
+
 The prune identifies subagent requests by the `x-claude-code-agent-id` header. It finds the main loop by the request line in the first system block. With `CLAUDE_CODE_ATTRIBUTION_HEADER=0` or a gateway that removes the line, the automatic main-loop prune does nothing. With `pruneEnabled` on, if the hook checked requests but found no main-loop request by the end of the process’s first main turn, it shows the warning below once.
 
-A route that answers 401 or 403 to a pruned request and accepts the same request whole gets the whole conversation from then on: the prune turns itself off for the session and a message says so. `/contextmon prune` works on every route whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, contextmon has no seat.
+A route that answers 401 or 403 to a pruned request and accepts the same request whole gets the whole conversation from then on: the prune turns itself off for the session and a message says so. `/contextmon prune` works on matching routes whose requests carry the engine's cache mark. When the hook saw no model request in the session yet, `/contextmon prune` says so: if the next prompt changes nothing, check both the seat and the route.
 
 ### Guard
 
@@ -279,7 +281,7 @@ The link needs an `ln` with `-T` (GNU coreutils or uutils). With another `ln` th
 
 ## Data and privacy
 
-contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `chmod`, `rm`, `find`, `ls`, `head`, `tail`, `grep`, `gzip`, `wc`, `sed` and `mv`). The only network requests it rewrites are the engine’s own model requests.
+contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `chmod`, `rm`, `find`, `ls`, `head`, `tail`, `grep`, `cut`, `id`, `ln`, `readlink`, `wc`, `sed` and `mv`). The only network requests it rewrites are the engine’s own model requests.
 
 **Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed, and the images of removed tool results, such as screenshots, are stored beside them. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Each event write sets the `contextmon` folder to `0700` and `events.jsonl` to `0600`. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
 
@@ -287,7 +289,7 @@ Once per process, after the first turn, contextmon removes each session’s prun
 
 ## Files
 
-The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`.
+The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, otherwise `$HOME/.claude`. A relative `$CLAUDE_CONFIG_DIR` requires an absolute `$PWD`; without one, contextmon cannot resolve its files.
 
 - `<claude config dir>/contextmon/config.json`: settings. A key the mod does not know is ignored, and the setting it was meant for keeps its default; a settings write leaves that key in the file. The compact suggestion's switch is `cpcEnabled`: an `enabled` key has no effect. The old keys `cpcThresholdPct`, `cpcRemindPts`, `cpcUrgencyPts` and `cpcWorkflowPts` count only while no token key is set and all 4 hold the values of 1 old level: they then read as that level's token values, and the first token key written stores them. A missing or invalid value uses its default. A file that is no JSON object reads as every default: a toast says so at session start, and a settings write fails and keeps the file. Changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
@@ -295,12 +297,13 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`. Images in removed tool results are stored next to the file at every jump, whatever `pruneImages` says. An image over 16 MiB of base64 text, or with invalid base64, has no copy: the file marks it `[image: no copy kept]`. A document part and a tool reference have no copy: the file marks each as `[document: no copy kept]` or `[tool_reference: <name>, no longer loaded]`.
 - `<claude config dir>/contextmon/shorten/<session id>/<tool call id>.txt`: full text behind a shortened result. The first finished turn of a process sweeps other sessions’ shorten folders older than 30 days (or `cleanupPeriodDays` if lower).
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
+- `<claude config dir>/contextmon/links/`: records which session owns each short prune path.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
 - `<claude config dir>/contextmon/saved-<day>-<session id>.json`: daily saving counts for one session; removed after 30 days (or `cleanupPeriodDays` if lower).
 
 ### Debug switches
 
-For tests and diagnosis only.
+For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT=1` or `CONTEXTMON_PRUNE_NORESEND=1` takes effect in sessions launched from that shell. Together they make pruned requests fail rather than recover.
 
 - `CONTEXTMON_PRUNE_SHAPE=1`: log the shape and size of model requests.
 - `CONTEXTMON_PRUNE_FAULT=1`: add extra cache marks to a rewritten request to test rejection.
