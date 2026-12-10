@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
@@ -160,4 +160,17 @@ test('legacy compact levels convert only when no token setting is present', () =
   expect(read()).toMatchObject({ cpcThresholdTokens: 300000, cpcWorkflowTokens: 15000, cpcTimeoutMin: 2 })
   expect(read({ cpcThresholdPct: 31 })).toMatchObject({ cpcThresholdTokens: 200000, cpcWorkflowTokens: 25000 })
   expect(read({ cpcRemindTokens: 8000 })).toMatchObject({ cpcThresholdTokens: 200000, cpcRemindTokens: 8000 })
+})
+
+test('configNotes: unknown keys, refused values and old keys that do not convert', () => {
+  expect(parseConfig('{"enabled": false}').cpcEnabled).toBe(true)
+  expect(configNotes('{"enabled": false}')).toEqual(['enabled'])
+  expect(configNotes('{"cpcThresholdPct":40,"cpcThresholdTokens":"150000","cpcTimeoutMin":9999,"pruneEnabled":false,"constructor":1}')).toEqual(['cpcThresholdPct', 'cpcThresholdTokens', 'cpcTimeoutMin', 'constructor'])
+  expect(configNotes('{"cpcThresholdPct":30,"cpcRemindPts":10,"cpcUrgencyPts":20,"cpcWorkflowPts":3}')).toEqual([])
+  for (const text of [undefined, '', '[1]', 'null', '{bad']) expect(configNotes(text)).toEqual([])
+})
+
+test('no Pruning level below max sets scratchpadAlias; max turns it off', () => {
+  for (const level of ['off', 'low', 'medium', 'high'] as const) expect('scratchpadAlias' in PRUNE_LEVELS[level]).toBe(false)
+  expect(PRUNE_LEVELS.max.scratchpadAlias).toBe(false)
 })

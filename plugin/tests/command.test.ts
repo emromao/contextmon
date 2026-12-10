@@ -181,3 +181,20 @@ test('session start warns once about ineffective settings', async ($, on) => {
   await bind($)
   expect(b.toasts).toEqual(['contextmon: not in effect: shareStartCache: DISABLE_PROMPT_CACHING set in user settings or shell'])
 })
+
+const IGNORED = (names: string) => `contextmon: config.json has keys this version ignores: ${names}. Their settings keep the defaults.`
+test('session start names a key this version does not know', async ($, on) => {
+  const b = engine(on, { configText: '{"enabled": false}' })
+  await bind($)
+  expect(b.toasts).toEqual([IGNORED('enabled')])
+})
+test('session start names an old key that did not convert', async ($, on) => {
+  const b = engine(on, { configText: '{"cpcThresholdPct": 40}' })
+  await bind($)
+  expect(b.toasts).toEqual([IGNORED('cpcThresholdPct')])
+})
+test('session start names a value it refuses', async ($, on) => {
+  const b = engine(on, { configText: '{"cpcThresholdTokens": "150000"}' })
+  await bind($)
+  expect(b.toasts).toEqual([IGNORED('cpcThresholdTokens')])
+})

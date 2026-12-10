@@ -47,15 +47,15 @@ const pruneOff = {
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
-  shareStartCache: false, shareStartParts: false, subBatchRule: false, scratchpadAlias: false,
+  shareStartCache: false, shareStartParts: false, subBatchRule: false,
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
-// high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max; scratchpadAlias waits for a bench, so no level sets it on.
+// high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max; scratchpadAlias waits for a bench: only max sets it, off.
 const pruneHigh = { ...pruneMedium, loopHandoff: true, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeats: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
-  max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true },
+  max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true, scratchpadAlias: false },
 }
 export const COMPACT_LEVELS: LevelTable = {
   off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0, coldGuard: false, coldGuardMinTokens: 100000 },
@@ -111,20 +111,30 @@ const tokenKeys = ['cpcThresholdTokens', 'cpcRemindTokens', 'cpcUrgencyTokens', 
 const oldKeys = ['cpcThresholdPct', 'cpcRemindPts', 'cpcUrgencyPts', 'cpcWorkflowPts'] as const
 const oldLevels = { low: [30, 10, 20, 3], medium: [25, 10, 20, 3], high: [15, 10, 18, 5], max: [15, 5, 10, 10] } as const
 
+/** The old level the file's old percent keys convert to: none while a token key is set. */
+function oldLevel(raw: Record<string, unknown>): keyof typeof oldLevels | undefined {
+  if (tokenKeys.some(key => key in raw)) return undefined
+  return (Object.keys(oldLevels) as (keyof typeof oldLevels)[]).find(level => oldKeys.every((key, i) => raw[key] === oldLevels[level][i]))
+}
+
 /** Every key of the file's text, a missing or bad one as its default. */
 export function parseConfig(text: string | undefined): Config {
   const raw = objectOf(text) ?? {}
-  if (!tokenKeys.some(key => key in raw)) {
-    for (const level of Object.keys(oldLevels) as (keyof typeof oldLevels)[]) {
-      if (oldKeys.every((key, i) => raw[key] === oldLevels[level][i])) {
-        for (const key of tokenKeys) raw[key] = COMPACT_LEVELS[level][key]
-        break
-      }
-    }
-  }
+  const level = oldLevel(raw)
+  if (level !== undefined) for (const key of tokenKeys) raw[key] = COMPACT_LEVELS[level][key]
   const config: Record<string, unknown> = {}
   for (const key of Object.keys(DEFAULTS) as (keyof Config)[]) config[key] = checked(key, raw[key]) ?? DEFAULTS[key]
   return config as Config
+}
+
+/** The file's keys that read as no setting: unknown keys, values `checked` refuses, and old keys that did not convert. */
+export function configNotes(text: string | undefined): string[] {
+  const raw = objectOf(text)
+  if (raw === undefined) return []
+  const converted = oldLevel(raw) !== undefined
+  return Object.keys(raw).filter(key => Object.hasOwn(DEFAULTS, key)
+    ? checked(key as keyof Config, raw[key]) === undefined
+    : !(converted && (oldKeys as readonly string[]).includes(key)))
 }
 
 /** The file's text with `key` set to `value`, every other key kept; throws for a value `checked` refuses. */
