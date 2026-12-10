@@ -10,25 +10,28 @@ const stored = { runs: [{ first: 't1', last: 't1', note: 'stored note' }], fails
 const files = { [STATE]: JSON.stringify(stored) }
 const messages = [u('p'), call('t1'), res('t1'), a('done'), u('next')]
 const model = () => eventOf(bodyOf(messages))
-const caught = (aborted: boolean) => Object.assign(async () => { throw new Error('unexpected send') }, { called: false, origin: ORIGIN, signal: { aborted } })
+// The shape the engine gives a catch handler: the signal is not aborted, and the error names the kind.
+const caught = (kind: 'throw' | 'timeout') => Object.assign(async () => { throw new Error('unexpected send') }, { called: false, origin: ORIGIN, signal: { aborted: false }, error: { kind } })
 
-fetchTest('an aborted fetch skips without releasing the prune', async f => {
+fetchTest('a fetch hook that ran out of time skips without releasing the prune, and a second overrun releases', async f => {
   const e = model()
   let failure: unknown
   try { await dispatch(f, e, ORIGIN, true) } catch (err) { failure = err }
   expect(String(failure)).toContain('request left without this hook')
   expect(sent).toHaveLength(0)
-  expect(await catchFetch(f.$, e, caught(true))).toBeUndefined()
+  expect(await catchFetch(f.$, e, caught('timeout'))).toBeUndefined()
   await settle()
   expect(JSON.parse(f.files.get(STATE)!)).toEqual(stored)
   expect(f.toasts).toEqual([])
-  expect(f.rows.filter(row => row.event === 'prune-skip')).toEqual([expect.objectContaining({ reason: 'abort', tokens: 0 })])
+  expect(f.rows.filter(row => row.event === 'prune-skip')).toEqual([expect.objectContaining({ reason: 'timeout', tokens: 0 })])
   await dispatch(f, e)
   expect(sent[0]!.init.body).toContain('stored note')
+  expect(await catchFetch(f.$, e, caught('timeout'))).toBeUndefined()
+  expect(JSON.parse(f.files.get(STATE)!)).toEqual({ ...stored, off: 'released' })
 }, { files })
 
-fetchTest('a non-abort fetch error still releases the prune', async f => {
-  expect(await catchFetch(f.$, model(), caught(false))).toBeUndefined()
+fetchTest('a thrown fetch error still releases the prune', async f => {
+  expect(await catchFetch(f.$, model(), caught('throw'))).toBeUndefined()
   expect(JSON.parse(f.files.get(STATE)!)).toEqual({ ...stored, off: 'released' })
   expect(f.toasts[0]).toContain('could not be applied (error)')
 }, { files })

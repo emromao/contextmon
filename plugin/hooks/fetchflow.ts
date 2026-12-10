@@ -111,6 +111,7 @@ function growth(id: string, agent: string | undefined, text: string): number | u
 }
 
 export function resetFetch(): void {
+  overruns = 0
   measured.clear()
   heldBack.clear()
   tail = Promise.resolve()
@@ -825,6 +826,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const second = again.value?.status
     if (second !== undefined && second < 400) {
       void logEvent($, 'prune-status', 0, `status ${status}`)
+      if (r.first !== undefined) dropJump()
       await queue(() => releaseNow($, 'refused')).catch(() => undefined)
       try {
         $.ui.toast(`contextmon: this API route refused a pruned request (status ${status}) and accepted the full one. This session sends the full conversation from now on, and the prune is off in it.`)
@@ -959,11 +961,15 @@ export async function requestRelease($: EngineInterface): Promise<string> {
   })
 }
 
-export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string }; signal?: { aborted: boolean } }): Promise<R | undefined> {
+// shortcut: counts per process, so 2 rare overruns hours apart release too; count consecutive overruns if that shows in the log.
+let overruns = 0
+
+export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string }; error?: { kind: string } }): Promise<R | undefined> {
   if (next.called) return next(e)
   if (!isEngineMessages(next.origin, e)) return undefined
-  if (next.signal?.aborted) {
-    void logEvent($, 'prune-skip', 0, 'abort')
+  // The hook outran its budget: this request goes whole and the stored prune stays. A second overrun releases, so a hook that is always late stops costing its budget.
+  if (next.error?.kind === 'timeout' && ++overruns < 2) {
+    void logEvent($, 'prune-skip', 0, 'timeout')
     return undefined
   }
   const body = e.init?.body

@@ -148,7 +148,7 @@ When a prune removes the run that starts at the first assistant message of the c
 | At least the newest 4 tool messages in the running turn. Calls and results count as separate messages. | inside-turn, subagent inside a turn | plugin/tests/fetchflow.test.ts "the_inside_flag_prunes_a_running_turn_and_keeps_4_tool_messages" |
 | The first assistant message's calls and input if the run starts there and the next message holds all their results. | all | plugin/tests/notes.test.ts "2 calls in the first message"; plugin/tests/notes.test.ts "a first message with 2 calls whose results stand in 2 messages is not kept" |
 | Images in messages before the first assistant message, such as the first prompt of a session. | all | plugin/tests/cuts.test.ts "an image in the first prompt stays" |
-| The user's refusal comment when an error result contains “To tell you how to proceed, the user said:” starting in its first 300 characters. This is a text match. | all | plugin/tests/notes.test.ts "a refusal comment stays whole"; plugin/tests/notes.test.ts "an error with a late refusal lead does not supply refusal words" |
+| The user's refusal comment when an error result starts with the engine's refusal text, which ends in “To tell you how to proceed, the user said:”. This is a text match: tool output that starts with the same text reads as a refusal. | all | plugin/tests/notes.test.ts "a refusal comment stays whole"; plugin/tests/notes.test.ts "an error cannot quote refusal words: page says: To tell you how to proceed, the user said:" |
 
 A prune replaces a run's removed tool calls and results with a note that names the prune file.
 
@@ -276,7 +276,7 @@ The link needs an `ln` with `-T` (GNU coreutils or uutils). With another `ln` th
 
 contextmon sends nothing itself. It runs only local commands (`sh`, `mkdir`, `rm`, `find`, `ls`, `head`, `tail`, `grep`, `gzip`, `wc`, `sed` and `mv`). The only network requests it rewrites are the engine’s own model requests.
 
-**Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
+**Trust boundary.** Any process running as your OS user can read the config directory, including the prune files and `events.jsonl`. Prune files hold the exact text of removed tool calls and results, including any secrets a tool printed, and the images of removed tool results, such as screenshots, are stored beside them. `events.jsonl` holds event metadata, not tool output. contextmon does not encrypt these files. Root can read them, and backups and disk images of the directory contain them too. Mode `700` on new prune and tags folders keeps out other ordinary OS users, not processes running as you.
 
 Once per process, after the first turn, contextmon removes each session’s prune folder and its tags if the folder has had no write for 30 days. It also removes `saved-*` files older than 30 days. `events.jsonl` is capped at 1 MiB.
 
@@ -287,7 +287,7 @@ The Claude config directory is `$CLAUDE_CONFIG_DIR` when set and non-empty, othe
 - `<claude config dir>/contextmon/config.json`: settings. A key the mod does not know is ignored, and the setting it was meant for keeps its default; a settings write leaves that key in the file. The compact suggestion's switch is `cpcEnabled`: an `enabled` key has no effect. The old keys `cpcThresholdPct`, `cpcRemindPts`, `cpcUrgencyPts` and `cpcWorkflowPts` count only while no token key is set and all 4 hold the values of 1 old level: they then read as that level's token values, and the first token key written stores them. A missing or invalid value uses its default. A file that is no JSON object reads as every default: a toast says so at session start, and a settings write fails and keeps the file. Changes take effect without a reload.
 - `<claude config dir>/contextmon/events.jsonl`: Events, one JSON object per line. Past 1 MiB the file is cut to its newest half. An event of a subagent carries `agent`, the subagent id; an event of the main loop has no `agent`.
 - `<claude config dir>/contextmon/prune/<session id>/p<N>.md`: the text one prune removed, prune `<N>` of the session.
-- `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`. Images in removed tool results are stored next to the file at every jump, whatever `pruneImages` says. A document part and a tool reference have no copy: the file marks each as `[document: no copy kept]` or `[tool_reference: <name>, no longer loaded]`.
+- `<claude config dir>/contextmon/prune/<session id>/i<N>-<n>.<ext>`: an image from jump `<N>`. Images in removed tool results are stored next to the file at every jump, whatever `pruneImages` says. An image over 16 MiB of base64 text, or with invalid base64, has no copy: the file marks it `[image: no copy kept]`. A document part and a tool reference have no copy: the file marks each as `[document: no copy kept]` or `[tool_reference: <name>, no longer loaded]`.
 - `<claude config dir>/contextmon/shorten/<session id>/<tool call id>.txt`: full text behind a shortened result. The first finished turn of a process sweeps other sessions’ shorten folders older than 30 days.
 - `<claude config dir>/contextmon/prune/<session id>/state.json`: the session's prune state.
 - `<claude config dir>/contextmon/tags/`: tags for pruned sessions, written after the state is saved. A tag is written at the first jump, at a later jump whose body contains no earlier stored run, at an adoption, and for a stored run that has no tag yet.
@@ -334,7 +334,7 @@ For tests and diagnosis only.
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
-| `prune-skip` | `abort`: the request was interrupted or the hook ran out of time; the stored prune stays | Normal: no action. |
+| `prune-skip` | `timeout`: the hook ran out of time on 1 request; that request went whole and the stored prune stays. A second overrun in the process releases the session with `error` | 1 row: no action. With a release: check the speed of the disk that holds the config directory. |
 | `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
 | `prune-status`, `prune-off` | `status <n>` | If pruned requests keep failing, run `/contextmon prune release`. |
 | `prune-off` | `sub status <n>` | Continue with whole subagent requests. |
@@ -356,8 +356,8 @@ For tests and diagnosis only.
   - `prune-warn`: `sub-check` when a subagent is asked to write a checkpoint.
   - `prune-dry`: `tokens` estimates what a manual prune would remove. The reason gives the number of runs or says why nothing would be cut.
   - `prune-cut`: `<kind> <count>` at a jump or compaction; `tokens` estimates the text removed or counts 1,600 tokens per image.
-  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `abort`, `shape`, `write`, or `error`.
-  - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422.
+  - `prune-skip`: `run` (once per session and process for a stored run that does not fit), `nothing`, `marks`, `sub-limit`, `sub-nocheck`, `timeout`, `shape`, `write`, or `error`.
+  - `prune-status`: `status <n>` when a pruned request answers 400, 413, or 422, or answers 401 or 403 and then passes whole.
   - `prune-gate`: the break-even gate of an automatic jump; `tokens` is the removed estimate and the reason is `<rule> kept <n> grown <n> head <n> from <i>/<count> [unmeasured] pass|refuse`, or `<rule> off|marks|idle` with `tokens` 0 when the gate does not run. `unmeasured`: the stream has no measured request (the first after a plugin reload or a restart), so grown is 0 and the whole kept tail counts as written again.
   - `compact-avoided`: a request whose real body passed a compaction point of a session with no prune. `tokens` is the weighted credit added to "Compactions avoided"; the reason is `ceiling <n> body <n> [expired]`, the compaction point, the tokens the request sent and whether its cache had expired.
   - `prune-cache`: after the request of a jump, in the main loop or in a subagent. `tokens` is what that request read from the cache; the reason is `write <n>, extra <m>`, the tokens it wrote and the part charged to the jump.

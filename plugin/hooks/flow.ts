@@ -252,7 +252,7 @@ export function registerFlow(on: On): void {
       const id = await $.session.id()
       // The first main turn end after a compaction marks the size it left: a later Workflow is judged against it.
       const gated = await $.state.get({ ...GATE, id }).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's gate read: ${err}`))
-      if (gated?.value === 'compacted') await $.state.set({ ...GATE, id }, Math.round((await context($)).tokens)).catch((err: unknown) => logError($, `contextmon: the compact suggestion's gate mark: ${err}`))
+      if (gated?.value === 'compacted') await context($).then(c => $.state.set({ ...GATE, id }, Math.round(c.tokens))).catch((err: unknown) => logError($, `contextmon: the compact suggestion's gate mark: ${err}`))
       const p = await pendingOf($, id).catch((err: unknown) => void logError($, `contextmon: the compact suggestion's pending read: ${err}`))
       if (p !== undefined) {
         await setPending($, id, undefined)
