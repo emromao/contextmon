@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
+import { a, call, fetchTest, given, send, sent, u } from './fetchhelp'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
 
@@ -72,12 +73,6 @@ test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses 
   expect(() => withKey('{}', 'cpcThresholdTokens', 0)).toThrow('contextmon: cpcThresholdTokens is not valid')
 })
 
-test('readConfig: an unreadable file gives the defaults', async () => {
-  expect(await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdTokens":400000}' }, fails: ['read'] }).$)).toEqual(DEFAULTS)
-  expect(await readConfig(fake().$)).toEqual(DEFAULTS)
-  expect((await readConfig(fake({ files: { [CONFIG]: '{"cpcThresholdTokens":400000}' } }).$)).cpcThresholdTokens).toBe(400000)
-})
-
 test('writeKey: writes a temp file, then renames it over the config file', async () => {
   const t = fake({ files: { [CONFIG]: '{"other":1}' } })
   await writeKey(t.$, 'cpcThresholdTokens', 300000)
@@ -141,6 +136,26 @@ test('both JSON switches and the preset bars read on; one switch reads custom', 
   expect(levelOf({ ...DEFAULTS, shortenJson: true }, SHORTEN_LEVELS)).toBe('custom')
   expect(parseConfig('{"shortenMinChars":10}').shortenMinChars).toBe(6000)
 })
+
+test('invalid JSON and failed reads turn contextmon off', async () => {
+  for (const t of [fake({ files: { [CONFIG]: '{' } }), fake({ files: { [CONFIG]: '{}' }, fails: ['read'] })]) {
+    expect(await configBroken(t.$)).toBe(true)
+    expect(await readConfig(t.$)).toMatchObject({ pruneEnabled: false, cpcEnabled: false, loopHandoff: false })
+  }
+})
+
+test('missing settings use defaults; valid settings keep their values', async () => {
+  const missing = fake(), valid = fake({ files: { [CONFIG]: '{"pruneEnabled":false}' } })
+  expect(await configBroken(missing.$)).toBe(false)
+  expect(await readConfig(missing.$)).toEqual(DEFAULTS)
+  expect(await configBroken(valid.$)).toBe(false)
+  expect(await readConfig(valid.$)).toEqual({ ...DEFAULTS, pruneEnabled: false })
+})
+
+fetchTest('invalid settings leave an above-threshold request unchanged', async f => {
+  await send(f, [u('first'), call('big'), { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(30000) }] }, a('done'), u('next')])
+  expect(sent).toEqual(given)
+}, { files: { [CONFIG]: '{' } })
 
 test('a file that is no JSON object keeps its text at a save; 2 saves at once keep both keys', async () => {
   const bad = '{"pruneEnabled": false,}'
