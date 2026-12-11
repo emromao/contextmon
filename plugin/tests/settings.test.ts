@@ -1,4 +1,4 @@
-// The config file's settings on the whole of contextmon: read on every use, a bad file as the defaults.
+// The config file's settings on the whole of contextmon: read on every use, with passive settings for a broken file.
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Config } from '../hooks/config'
@@ -13,11 +13,11 @@ test('disabled_sends_no_reminder_and_refuses_the_dialog', async ($, on) => {
   expect(await $.tool.call(compactCall())).toEqual({ deny: OFF_TEXT })
 })
 
-test('bad_config_file_reads_as_defaults', async ($, on) => {
+test('broken_config_uses_passive_settings_and_sends_no_reminder', async ($, on) => {
   const clock = mock.clock(on)
   const b = engine(on, { configText: '{', tokens: 275000 })
   await start($, clock)
-  expect(b.reminders()).toBe(1)
+  expect(b.reminders()).toBe(0)
 })
 
 test('config_change_applies_at_the_next_prompt', async ($, on) => {

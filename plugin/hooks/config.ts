@@ -70,6 +70,8 @@ export const SHORTEN_LEVELS = {
   on: { shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 },
 }
 
+export const PASSIVE: Config = { ...DEFAULTS, ...PRUNE_LEVELS.off, ...COMPACT_LEVELS.off, ...SHORTEN_LEVELS.off }
+
 export function levelOf(cfg: Config, table: Record<string, Partial<Config>>): string {
   return Object.keys(table).find(level => Object.entries(table[level]!).every(([key, value]) => cfg[key as keyof Config] === value)) ?? 'custom'
 }
@@ -119,7 +121,10 @@ function oldLevel(raw: Record<string, unknown>): keyof typeof oldLevels | undefi
 
 /** Every key of the file's text, a missing or bad one as its default. */
 export function parseConfig(text: string | undefined): Config {
-  const raw = objectOf(text) ?? {}
+  return settingsOf(objectOf(text) ?? {})
+}
+
+function settingsOf(raw: Record<string, unknown>): Config {
   const level = oldLevel(raw)
   if (level !== undefined) for (const key of tokenKeys) raw[key] = COMPACT_LEVELS[level][key]
   const config: Record<string, unknown> = {}
@@ -172,13 +177,22 @@ export function configPath(claudeDir: string): string {
   return `${claudeDir}/contextmon/config.json`
 }
 
-/** The settings now; never rejects: a missing or unreadable file reads as the defaults. */
-export async function readConfig($: EngineInterface): Promise<Config> {
-  let text: string | undefined
+/** A missing file has no settings; undefined means the file could not be read as an object. */
+async function configObject($: EngineInterface): Promise<Record<string, unknown> | undefined> {
+  let path: string | undefined
   try {
-    text = await $.fs.read(configPath(await claudeDir($)))
-  } catch { /* A missing or unreadable file uses the defaults. */ }
-  const config = parseConfig(text)
+    path = configPath(await claudeDir($))
+    return objectOf(await $.fs.read(path))
+  } catch {
+    if (path === undefined || !await $.fs.exists(path).catch(() => true)) return {}
+    return undefined
+  }
+}
+
+/** Never rejects: missing settings use defaults; a broken file turns contextmon off. */
+export async function readConfig($: EngineInterface): Promise<Config> {
+  const raw = await configObject($)
+  const config = raw === undefined ? { ...PASSIVE } : settingsOf(raw)
   usePrices(config.priceWeights)
   return config
 }
@@ -195,10 +209,9 @@ export function writeKeys($: EngineInterface, values: Partial<Config>): Promise<
   return (saving = saving.catch(() => undefined).then(() => writeNow($, values)))
 }
 
-/** Whether the file exists and holds no JSON object: every setting then reads as its default. */
+/** Whether the settings file is broken rather than absent. */
 export async function configBroken($: EngineInterface): Promise<boolean> {
-  const path = configPath(await claudeDir($))
-  return (await $.fs.exists(path)) && objectOf(await $.fs.read(path)) === undefined
+  return (await configObject($)) === undefined
 }
 
 async function writeNow($: EngineInterface, values: Partial<Config>): Promise<void> {
