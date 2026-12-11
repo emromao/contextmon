@@ -320,8 +320,8 @@ const share = (n: number, of: number): string => {
   const p = (100 * Math.abs(n)) / of
   return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? (n < 0 ? '<.1' : '<0.1') : digits(p)}%`
 }
-// A value fits 11 columns and a share 8 ("(−<.1%)"; a negative one drops the 0 for fewer symbols); both align right. The panel draws each field at that width.
-const withShare = (v: string, p: string): string => `${v.padStart(11)} ${p && `(${p})`.padStart(8)}`.trimEnd()
+// A value fits 7 columns ("−$9.99", "1234567") and a share 8 ("(−<.1%)"; a negative one drops the 0 for fewer symbols); both align right. The panel draws each field at that width.
+const withShare = (v: string, p: string): string => `${v.padStart(7)} ${p && `(${p})`.padStart(8)}`.trimEnd()
 /** 1 weighted token in US dollars: the weights count in uncached input tokens of Claude Opus 5.5, $4 per 1M tokens (see MODELS). */
 export const USD_PER_WEIGHTED = 4 / 1e6
 // Below $10 with cents, from $10 as a short whole number: $0.02, $544, $1.3k.
@@ -339,7 +339,7 @@ export function savedTable(spans: unknown): string[] {
   if (!Array.isArray(spans)) return ['Saved: unknown, the read failed']
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
-  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
+  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(18)).join('')).trimEnd()
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, spanHead = false) => {
     const row = (label: string, f: (t: Saved) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(pick(x)))
     const before = (t: Saved) => Math.max(0, (t.plain ?? 0) + (t.plainCut ?? 0) - (t.plainOver ?? 0))
@@ -365,8 +365,8 @@ export function savedTable(spans: unknown): string[] {
       cost('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
       cost('  Compactions avoided', t => t.avoided ?? 0),
       cost('  Loop handoff', t => (t.handoff ?? 0) - (t.handoffBack ?? 0)),
-      ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
-      row('Requests priced', t => String(t.steps ?? 0).padStart(11)),
+      ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(7))] : []),
+      row('Requests priced', t => String(t.steps ?? 0).padStart(7)),
     ]
   }
   // A span from an older version has no split until the pane reads the files again.
