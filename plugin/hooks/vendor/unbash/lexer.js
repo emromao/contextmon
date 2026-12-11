@@ -489,6 +489,7 @@ export class Lexer {
     nextState;
     hasPeek;
     pendingHereDocs;
+    nextHereDocTarget;
     substitutionContext;
     _errors = null;
     _buildParts = false;
@@ -511,6 +512,7 @@ export class Lexer {
         this.nextState = new TokenValue(this);
         this.hasPeek = false;
         this.pendingHereDocs = null;
+        this.nextHereDocTarget = 0;
         this.substitutionContext = context;
         if (start === 0 && src.charCodeAt(0) === CH_HASH && src.charCodeAt(1) === CH_BANG) {
             const nl = src.indexOf("\n");
@@ -1359,12 +1361,8 @@ export class Lexer {
     registerHereDocTarget(target) {
         if (this.pendingHereDocs === null)
             return;
-        for (const hd of this.pendingHereDocs) {
-            if (!hd.target) {
-                hd.target = target;
-                return;
-            }
-        }
+        if (this.nextHereDocTarget < this.pendingHereDocs.length)
+            this.pendingHereDocs[this.nextHereDocTarget++].target = target;
     }
     // Read the right-hand operand of =~ in [[ ]]. Bash ends the operand at
     // depth-zero whitespace, `)`, `;`, `&`, `<`, or `>` (but `<(`/`>(` open a
@@ -1925,6 +1923,7 @@ export class Lexer {
             }
         }
         pending.length = 0;
+        this.nextHereDocTarget = 0;
     }
     hereDocClosingPos = -1;
     hereDocClosingEnd = -1;
@@ -3787,7 +3786,10 @@ export class Lexer {
                 if (inner.charCodeAt(separatorStart) === CH_SLASH)
                     separatorStart++;
             }
-            const sepIdx = findUnnested(inner.slice(separatorStart), CH_SLASH);
+            const searchStart = innerStart + separatorStart;
+            const sepIdx = findUnnested(inner.slice(separatorStart), CH_SLASH, false, (index, quoted) => {
+                return this.findNestedShellEnd(searchStart + index, end, quoted) - searchStart;
+            });
             const patternEnd = sepIdx === -1 ? ilen : separatorStart + sepIdx;
             result.operation = {
                 type: "Replace",

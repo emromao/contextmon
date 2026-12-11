@@ -248,6 +248,13 @@ function writesName({ name, args }: Cmd): boolean {
   if (name === 'helm') return has(HELM_WRITES)
   if (name === 'docker' || name === 'podman') return has(DOCKER_WRITES) || args.some((a, i) => a === 'compose' && COMPOSE_WRITES.has(after(i)))
   if (name === 'systemctl') return has(SYSTEMCTL_WRITES)
+  if (name === 'awk') {
+    let i = 0
+    while (/^-[Fv]/.test(args[i] ?? '')) i += args[i]!.length === 2 ? 2 : 1
+    if (args[i] === '--') i++
+    const program = args[i]
+    return program === undefined || program.startsWith('-') || /[>|]|\bsystem\s*\(/.test(program)
+  }
   // sed's `-i` or a short-flag cluster that carries it (`-ri`); a printing sed is a read.
   if (name === 'sed') return args.some(a => a !== undefined && (/^--in-place/.test(a) || /^-[^-]*i/.test(a)))
   if (name === 'tar') return tarWrite(args)

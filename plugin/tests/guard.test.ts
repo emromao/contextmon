@@ -47,6 +47,11 @@ fetchTest('writeTag_creates_the_tags_directory_with_mode_700', async f => {
   expect(f.runs).toContainEqual(['mkdir', '-p', '-m', '700', '--', TAGS])
 })
 
+fetchTest('a failed tag directory existence check is unreadable', async f => {
+  f.$.fs.exists = async () => { throw new Error('unreadable') }
+  expect(await tagsOf(f.$)).toBeUndefined()
+})
+
 fetchTest('dropTags_skips_a_tag_removed_after_listing', async f => {
   expect(await tagsOf(f.$)).toEqual(['ca-1.-'])
   f.files.delete(TAG)

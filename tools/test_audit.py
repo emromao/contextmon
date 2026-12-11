@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Check the local run audit against temporary transcripts.
-# Version: 3
-# Last Changed: 2026-12-08 UTC
+# Version: 4
+# Last Changed: 2026-12-11 UTC
 
 import getpass
 import json
@@ -131,6 +131,13 @@ class AuditTest(unittest.TestCase):
         self.event("prune")
         self.assertEqual(self.load()["source"], "event")
 
+    def test_event_without_kind(self):
+        self.req("x")
+        self.event("prune")
+        del self.events[0]["event"]
+        self.load()
+        self.assertEqual(self.ev, [])
+
     def test_loop(self):
         self.loop()
         self.load()
@@ -179,7 +186,12 @@ class AuditTest(unittest.TestCase):
         self.api("b", "a")
         self.req("after", 100, 500)
         self.load()
-        self.assertLess(audit.c5(self.runs, self.ev)[0]["net"], 0)
+        first = audit.c5(self.runs, self.ev)[0]
+        self.assertLess(first["net"], 0)
+        self.runs[0]["jumps"] *= 2
+        twice = audit.c5(self.runs, self.ev)[0]
+        self.assertEqual(twice["jumps"], 2)
+        self.assertEqual(twice["cost"], first["cost"])
         self.lines.pop()
         self.req("after")
         self.load()

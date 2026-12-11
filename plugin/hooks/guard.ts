@@ -24,13 +24,8 @@ export async function tagsOf($: EngineInterface): Promise<string[] | undefined> 
   const cached = listed.get(id)
   if (cached) return cached
   const dir = await tagsDir($)
-  let exists: boolean
   try {
-    exists = await $.fs.exists(dir)
-  } catch {
-    return []
-  }
-  try {
+    const exists = await $.fs.exists(dir)
     const names = exists ? (await $.fs.list(dir)).map(({ name }) => name) : []
     listed.set(id, names)
     return names

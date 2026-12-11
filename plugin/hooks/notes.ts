@@ -156,7 +156,7 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
     for (const b of blocksOf(m)) {
       if (b?.type !== 'tool_result' || b.is_error !== true) continue
       const text = resultText(b)
-      if (text.startsWith(REFUSAL_LEAD)) words.push({ type: 'text', text: "[the refused call's result said] " + JSON.stringify(text.slice(REFUSAL_LEAD.length).trim().slice(0, 1000)) })
+      if (text.startsWith(REFUSAL_LEAD)) words.push({ type: 'text', text: "[the refused call's result said] " + JSON.stringify(text.slice(REFUSAL_LEAD.length).trim().slice(0, 1000).replace(/[\uD800-\uDBFF]$/, '')) })
     }
   }
   if (kept && hasResults(messages, run.start)) {

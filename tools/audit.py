@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Audit local contextmon runs for pruning, recovery, cost and failures.
-# Version: 3
-# Last Changed: 2026-12-08 UTC
+# Version: 4
+# Last Changed: 2026-12-11 UTC
 
 from __future__ import annotations
 
@@ -107,6 +107,8 @@ def parse_events(path, since, stats):
     events = []
     first = None
     for ts, e in records(path, since, stats):
+        if "event" not in e:
+            continue
         first = ts if first is None else min(ts, first)
         if ts >= since and isinstance(e.get("session"), str):
             events.append(dict(e, time=ts, agent=e.get("agent") or "main"))
@@ -554,8 +556,8 @@ def c5(runs, events):
     for r in runs:
         reqs = r["requests"]
         times = [q[0] for q in reqs]
-        indices = [bisect_left(times, j) for j in r["jumps"]]
-        mapped = set(indices)
+        mapped = {bisect_left(times, j) for j in r["jumps"]}
+        indices = sorted(mapped)
         baseline = median([q[2] for i, q in enumerate(reqs) if i not in mapped] or [0])
         saved = cost = 0
         for i, end in zip(indices, indices[1:] + [len(reqs)]):
@@ -570,7 +572,7 @@ def c5(runs, events):
                     r,
                     r["jumps"][0],
                     "input-token units",
-                    jumps=len(indices),
+                    jumps=len(r["jumps"]),
                     saved=round(saved, 2),
                     cost=round(cost, 2),
                     net=round(saved - cost, 2),

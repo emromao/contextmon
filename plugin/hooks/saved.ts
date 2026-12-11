@@ -278,11 +278,19 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
     const found = await $.process.run(['find', root, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', `+${days}`], RUN)
     let ids = found.stdout.split('\n').map(line => line.split('/').at(-1) ?? '').filter(id => ID.test(id) && id !== ownId)
     if (!ids.length) return
+    const unreadable = new Set<string>()
     for (const { name, kind } of await $.fs.list(root)) {
       if (kind !== 'dir' || !ID.test(name)) continue
       const path = root + '/' + name + '/state.json'
-      if (!await $.fs.exists(path)) continue
-      const state = JSON.stringify(JSON.parse(await $.fs.read(path)))
+      let state: string
+      try {
+        if (!await $.fs.exists(path)) continue
+        state = JSON.stringify(JSON.parse(await $.fs.read(path)))
+      } catch (err) {
+        if (!ids.includes(name)) throw err
+        unreadable.add(name)
+        continue
+      }
       const refs = new Set(state.split(/[^A-Za-z0-9_-]+/))
       for (const alias of new Set(Array.from(state.matchAll(/\/s\d+\/([0-9a-f]{8}p)(?![\w-])/g), m => m[1]!))) {
         const owner = await $.process.run(['readlink', '--', dir + '/links/' + alias], RUN)
@@ -292,6 +300,8 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       ids = ids.filter(id => id === name || !refs.has(id))
       if (!ids.length) return
     }
+    // A later reference can keep a folder whose state we skipped.
+    if ([...unreadable].some(name => !ids.includes(name))) return
     // shortcut: an adoption that lands between the state read and the delete can lose its parent; the sweep only takes folders idle past the retention, lock the prune root when that matters.
     const tags = await tagsDir($)
     const names = await $.fs.exists(tags) ? (await $.fs.list(tags)).map(({ name }) => name) : []
