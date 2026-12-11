@@ -54,17 +54,16 @@ test('readSaved counts the days with a plain count', async () => {
   f.clock.ms = DAY + 1000
   expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain])).toEqual([[1, 1, 40], [2, 1, 40], [2, 1, 40]])
 })
-test('readSaved leaves a day out of the plain count when a priced file of it has none', async () => {
+test('readSaved counts the plain sum of a day from the files that hold one', async () => {
   const dir = '/h/.claude/contextmon/'
   const f = fake({ id: 'plainpart', files: {
     [dir + 'saved-1970-01-01-a.json']: '{"v":4,"steps":1,"plain":7}',
-    // A file with no priced request takes no plain sum from its day.
     [dir + 'saved-1970-01-01-b.json']: '{"v":4,"sent":5}',
     [dir + 'saved-1970-01-02-a.json']: '{"v":4,"steps":3}',
     [dir + 'saved-1970-01-02-b.json']: '{"v":4,"steps":1,"plain":40,"plainCut":5,"sub":{"plain":10}}',
   } })
   f.clock.ms = DAY + 1000
-  expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain, s.total.plainCut, s.sub.plain, s.total.steps])).toEqual([[1, 0, 0, 0, 0, 4], [2, 1, 7, 0, 0, 5], [2, 1, 7, 0, 0, 5]])
+  expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain, s.total.plainCut, s.sub.plain, s.total.steps])).toEqual([[1, 1, 40, 5, 10, 4], [2, 2, 47, 5, 10, 5], [2, 2, 47, 5, 10, 5]])
 })
 test('priceOf uses the model list read ratio', () => {
   try {
