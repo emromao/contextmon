@@ -192,6 +192,39 @@ fetchTest('a refused request with the batch rule goes again without it, and the 
   expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
 })
 
+fetchTest('a request with the batch rule refused with 403 goes again without it, and the subagent goes on without the rule when that passes', async f => {
+  await set(f, {})
+  await set(f, { subBatchRule: true })
+  const messages = [u('prompt forbidden')]
+  await send(f, messages, 'batch-403')
+  messages.push(call('r1'), res('r1'))
+  answers.push(403, 200)
+  const e = event(messages, 'batch-403')
+  await dispatch(f, e)
+  await settle()
+  expect(sent.at(-2)!.init.body).toContain('as tool calls in 1 message')
+  expect(sent.at(-1) === e).toBe(true)
+  messages.push(call('r2'), res('r2'))
+  await send(f, messages, 'batch-403')
+  expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
+})
+
+fetchTest('a request with the batch rule refused with 403 twice keeps the rule for the subagent', async f => {
+  await set(f, {})
+  await set(f, { subBatchRule: true })
+  const messages = [u('prompt denied')]
+  await send(f, messages, 'batch-denied')
+  messages.push(call('r1'), res('r1'))
+  answers.push(403, 403)
+  const e = event(messages, 'batch-denied')
+  await dispatch(f, e)
+  await settle()
+  expect(sent.at(-1) === e).toBe(true)
+  messages.push(call('r2'), res('r2'))
+  await send(f, messages, 'batch-denied')
+  expect(JSON.stringify(out())).toContain('as tool calls in 1 message')
+})
+
 fetchTest('with subBatchRule on, a subagent that starts carries the batch rule in its first prompt until it ends', async f => {
   // A subagent that started with the switch off stays whole after the switch goes on.
   await set(f, {})
