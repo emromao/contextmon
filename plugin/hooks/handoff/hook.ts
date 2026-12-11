@@ -145,7 +145,7 @@ export function registerLoopHandoff(on: On): void {
       const key = e.session_id + '\0' + e.source
       if (starts.has(key)) return r
       starts.set(key, now)
-      const rule = `contextmon loop handoff: before a task, estimate how many model requests with read-only tool calls it needs (file reads, searches, log and status commands, test runs; parallel calls in 1 request, or 1 REPL script with all its reads, count as 1). Target: ${limits.target} or fewer in this session, a guideline. When the estimate is clearly above ${limits.target}, send the checks and test runs to a contextmon:scout subagent from the start, with this brief:
+      const rule = `contextmon loop handoff: before a task, estimate how many model requests with read-only tool calls it needs (file reads, searches, log and status commands, test runs; parallel calls in 1 request, or 1 REPL script with all its reads, count as 1). Target: ${limits.target} or fewer for each task in this session, a guideline. When the estimate is clearly above ${limits.target}, send the checks and test runs to a contextmon:scout subagent from the start, with this brief:
 
 ${TEMPLATE}
 

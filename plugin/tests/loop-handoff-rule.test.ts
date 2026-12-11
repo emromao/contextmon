@@ -18,7 +18,7 @@ test('the configured target appears in the rule and all brief fields remain', as
   const result = await $.classic.SessionStart(start('configured'))
   expect(result.additionalContext?.[0]).toBe('existing')
   const text = result.additionalContext?.[1] ?? ''
-  for (const part of ['contextmon:scout', 'Goal:', 'Hypothesis:', 'Known:', 'Checks:', 'Stop:', 'Target: 5 or fewer in this session, a guideline', 'model requests with read-only tool calls', '1 REPL script with all its reads, count as 1']) expect(text).toContain(part)
+  for (const part of ['contextmon:scout', 'Goal:', 'Hypothesis:', 'Known:', 'Checks:', 'Stop:', 'Target: 5 or fewer for each task in this session, a guideline', 'model requests with read-only tool calls', '1 REPL script with all its reads, count as 1']) expect(text).toContain(part)
   expect(text).not.toContain('refuses')
   expect(text).not.toContain('8')
 })
