@@ -327,7 +327,7 @@ export function briefGaps(prompt: string): string[] {
     const prefix = /^[ \t>#*_`]*(?:(?:[-*+]|\d+[.)])[ \t>#*_`]*)?/.exec(line)![0]
     const bare = line.slice(prefix.length)
     const match = new RegExp(`^${field}(?![a-z0-9])[^:]*:`, 'i').exec(bare) ??
-      (prefix.includes('#') ? new RegExp(`^${field}(?![a-z0-9])`, 'i').exec(bare) : null)
+      (prefix.includes('#') ? new RegExp(`^${field}(?![a-z0-9])[^:]*$`, 'i').exec(bare) : null)
     return match ? bare.slice(match[0].length) : undefined
   }
   const at = (field: string) => lines.findIndex(line => head(line, field) !== undefined)

@@ -303,3 +303,9 @@ test('briefGaps: Markdown fields', () => {
   }
   expect(briefGaps('**Goal:**\nHypothesis: none\nKnown: x\nChecks: x')).toEqual(['Goal', 'Stop'])
 })
+
+test('briefGaps: a heading without a colon needs text below it', () => {
+  const lines = '## Goal: x\n## Hypothesis: none\n## Known: x\n## Checks, in order\n'
+  expect(briefGaps(lines + '## Stop\nx')).toEqual(['Checks'])
+  expect(briefGaps(lines + 'read the logs\n## Stop\nx')).toEqual([])
+})
