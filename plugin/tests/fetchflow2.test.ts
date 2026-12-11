@@ -97,8 +97,8 @@ fetchTest('two_user_notes_in_a_row_stand_before_the_preceding_system_message', a
   expect(plain.slice(1, 3).map(text)).toEqual(['N1', 'N2'])
 })
 
-fetchTest('a run after a system message at index one keeps its system note in place', async f => {
+fetchTest('a run after a system message at index one takes a user note before that message', async f => {
   await setMemory(f.$, { runs: [{ first: 't1', last: 't1', note: 'N' }], fails: 0 })
   await send(f, SYS)
-  expect(out().messages.slice(1, 4)).toEqual([sys('S0'), { role: 'system', content: [{ type: 'text', text: 'N' }] }, sys('S1')])
+  expect(out().messages.slice(1, 4)).toEqual([{ role: 'user', content: [{ type: 'text', text: 'N' }] }, sys('S0'), sys('S1')])
 })

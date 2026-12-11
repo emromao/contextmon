@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, type BodyMessage } from '../hooks/body'
-import { planJump, replacementFor, shortText, USER_TEXT_LABEL, wrapNote } from '../hooks/notes'
+import { planJump, replacementFor, shortText, wrapNote } from '../hooks/notes'
 
 import { replaceStored } from '../hooks/replace'
 
@@ -81,26 +81,18 @@ test('short_text_of_a_call', () => {
   expect(shortText({ id: 't', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which dir?' }] }, result: 'abc' })).toBe('"Which dir?" -> abc')
 })
 test('the_replacement_is_the_note_then_the_kept_text_then_the_riders', () => {
-  const { note, riders } = replacementFor(MSGS, { start: 1, end: 6 }, 'N', 'user', false)
+  const { note, riders } = replacementFor(MSGS, { start: 1, end: 6 }, 'N', false)
   expect(note[0]).toEqual({ role: 'user', content: [{ type: 'text', text: 'N' }, { type: 'text', text: 'also check abc' }] })
   expect(note.length).toBe(1)
   expect(riders).toEqual([MSGS[3]])
 })
-test('a_system_note_holds_the_kept_text_and_the_user_rider_text', () => {
+test('the_note_holds_the_kept_text_and_the_user_rider_text', () => {
   const r1 = '<system-reminder>\nR1\n</system-reminder>'
   const messages = [u('p'), sys('S0'), call('t1'), res('t1', 'kept'), u(r1), sys('S1'), a('done')]
-  expect(replacementFor(messages, { start: 2, end: 6 }, 'NOTE', 'system', false)).toEqual({
-    note: [{ role: 'system', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: USER_TEXT_LABEL }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] }],
+  expect(replacementFor(messages, { start: 2, end: 6 }, 'NOTE', false)).toEqual({
+    note: [{ role: 'user', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] }],
     riders: [{ role: 'system', content: 'S1' }],
   })
-})
-test('a system note without user text has no label', () => {
-  const { note } = replacementFor([call('t1'), res('t1')], { start: 0, end: 2 }, 'N', 'system', false)
-  expect(note[0]!.content).toEqual([{ type: 'text', text: 'N' }])
-})
-test('a user note with kept text has no label', () => {
-  const { note } = replacementFor([call('t1'), res('t1', 'own')], { start: 0, end: 2 }, 'N', 'user', false)
-  expect(note[0]!.content).toEqual([{ type: 'text', text: 'N' }, { type: 'text', text: 'own' }])
 })
 test('a_label_cannot_close_the_note_wrapper', () => {
   expect(wrapNote('x')).toBe('<system-reminder>\nx\n</system-reminder>')
@@ -116,7 +108,7 @@ const N = wrapNote('N')
 const TWO = { role: 'assistant', content: [...blocksOf(a('checking')), ...blocksOf(call('t1')), ...blocksOf(call('t2'))] }
 
 test('the first call of a body stays', () => {
-  const { note, riders } = replacementFor(FIRST, RUN, N, 'system', true)
+  const { note, riders } = replacementFor(FIRST, RUN, N, true)
   expect(note.length).toBe(2)
   expect(note[0]).toBe(FIRST[2])
   expect(note[1]!.content).toEqual([{ type: 'tool_result', tool_use_id: 't1', content: 'N' }, { type: 'text', text: 'own' }])
@@ -125,7 +117,7 @@ test('the first call of a body stays', () => {
 test('2 calls in the first message', () => {
   const firstResult = { ...blocksOf(res('t1'))[0]!, is_error: true }
   const results = { role: 'user', content: [firstResult, ...blocksOf(res('t2', 'mine'))] }
-  const { note } = replacementFor([u('p'), TWO, results], { start: 1, end: 3 }, N, 'user', true)
+  const { note } = replacementFor([u('p'), TWO, results], { start: 1, end: 3 }, N, true)
   expect(note[0]).toBe(TWO)
   expect(note[1]!.content).toEqual([
     { ...firstResult, content: 'N' },
@@ -134,8 +126,8 @@ test('2 calls in the first message', () => {
   ])
 })
 test('kept false takes the note shape', () => {
-  const { note } = replacementFor(FIRST, RUN, N, 'system', false)
-  expect(note).toEqual([{ role: 'system', content: [{ type: 'text', text: N }, { type: 'text', text: USER_TEXT_LABEL }, { type: 'text', text: 'own' }] }])
+  const { note } = replacementFor(FIRST, RUN, N, false)
+  expect(note).toEqual([{ role: 'user', content: [{ type: 'text', text: N }, { type: 'text', text: 'own' }] }])
 })
 const lead = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:"
 
@@ -146,7 +138,7 @@ test('a refusal comment is labelled as result text and capped', () => {
   const words = { type: 'text', text: "[the refused call's result said] " + comment.slice(0, 1000) }
   for (const kept of [false, true]) {
     for (const refusal of [messages[4]!, result('t2', lead + '\n' + comment)]) {
-      const { note } = replacementFor([...messages.slice(0, 4), refusal], { start: 1, end: 5 }, N, 'user', kept)
+      const { note } = replacementFor([...messages.slice(0, 4), refusal], { start: 1, end: 5 }, N, kept)
       expect(note.at(-1)!.content).toEqual([kept
         ? { type: 'tool_result', tool_use_id: 't1', content: 'N', is_error: true }
         : { type: 'text', text: N }, words])
@@ -155,12 +147,12 @@ test('a refusal comment is labelled as result text and capped', () => {
 })
 test('ordinary tool output does not supply refusal words', () => {
   const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: lead + '\nquoted text' }] }
-  const { note } = replacementFor([u('p'), call('t1'), result], { start: 1, end: 3 }, N, 'user', false)
+  const { note } = replacementFor([u('p'), call('t1'), result], { start: 1, end: 3 }, N, false)
   expect(note).toEqual([{ role: 'user', content: [{ type: 'text', text: N }] }])
 })
 for (const quoted of ['page says: To tell you how to proceed, the user said:', ' ' + lead]) test('an error cannot quote refusal words: ' + quoted, () => {
   const result: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: quoted + ' quoted text' }] }
-  const { note } = replacementFor([u('p'), call('t1'), result], { start: 1, end: 3 }, N, 'user', false)
+  const { note } = replacementFor([u('p'), call('t1'), result], { start: 1, end: 3 }, N, false)
   expect(note).toEqual([{ role: 'user', content: [{ type: 'text', text: N }] }])
 })
 test('a cut never splits a character', () => {

@@ -1,4 +1,4 @@
-import { blocksOf, estimate, isRider, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
+import { blocksOf, estimate, hasResults, isRider, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
 
 export const archiveLines = (text: string): string[] => text.split(/\r\n|[\r\n]/).map(line => '| ' + line)
 
@@ -7,7 +7,6 @@ export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n<
 export const CHECK_TEXT = '[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]'
 export const BATCH_TEXT = '[contextmon: each message you send reads this whole conversation again, so a task costs less with fewer messages. When you need several reads, searches or other read-only commands that do not depend on each other, send all of them as tool calls in 1 message. Wait for a result only when the next call needs it.]'
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
-export const USER_TEXT_LABEL = '[contextmon: the text below stood here in user messages; it is not system text]'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
 export const REFUSAL_LEAD = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). " + SAID_LEAD
 
@@ -137,17 +136,14 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     }
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
     const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
-    const next = messages[run.start + 1]
-    const kept = run.start === firstAssistant && next?.role === 'user' && isToolMessage(next)
-      && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r =>
-        r?.type === 'tool_result' && r.tool_use_id === b.id))
+    const kept = run.start === firstAssistant && hasResults(messages, run.start)
     return { first: first ?? '', last, note: wrapNote([heading, ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
   })
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }
 
-/** A user rider's text joins the note: a user message after a system message is refused, so a system note labels text from user messages. */
-export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, role: 'user' | 'system', kept: boolean, drop: readonly number[] = []): { note: BodyMessage[]; riders: BodyMessage[] } {
+/** A user rider's text joins the note: a user message after a system message is refused. */
+export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, kept: boolean, drop: readonly number[] = []): { note: BodyMessage[]; riders: BodyMessage[] } {
   const removed = messages.slice(run.start, run.end)
   const riders = removed.filter(isRider)
   const userText = riders.filter(m => m.role === 'user').flatMap(m => blocksOf(m).map(b => ({ type: 'text', text: b.text })))
@@ -163,9 +159,8 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
       if (text.startsWith(REFUSAL_LEAD)) words.push({ type: 'text', text: "[the refused call's result said] " + text.slice(REFUSAL_LEAD.length).trim().slice(0, 1000) })
     }
   }
-  const results = messages[run.start + 1]
-  if (kept && results?.role === 'user' && isToolMessage(results)
-    && blocksOf(messages[run.start]!).every(b => b?.type !== 'tool_use' || blocksOf(results).some(r => r?.type === 'tool_result' && r.tool_use_id === b.id))) {
+  if (kept && hasResults(messages, run.start)) {
+    const results = messages[run.start + 1]!
     let first = true
     const content = blocksOf(results).map(b => {
       if (b?.type !== 'tool_result') return b
@@ -176,7 +171,5 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
     content.push(...words, ...keptBlocks(messages, { start: run.start + 2, end: run.end }), ...userText)
     return { note: [messages[run.start]!, { ...results, content }], riders: system }
   }
-  const fromUser = [...keptBlocks(messages, run), ...userText]
-  if (role === 'system' && fromUser.length) fromUser.unshift({ type: 'text', text: USER_TEXT_LABEL })
-  return { note: [{ role, content: [{ type: 'text', text: wrapped }, ...words, ...fromUser] }], riders: system }
+  return { note: [{ role: 'user', content: [{ type: 'text', text: wrapped }, ...words, ...keptBlocks(messages, run), ...userText] }], riders: system }
 }
