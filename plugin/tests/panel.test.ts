@@ -1,7 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { DEFAULTS, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
-import { ABOUT, ABOUT_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
+import { DEFAULTS, EXPERIMENTAL, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
+import { ABOUT, EXPERIMENTAL_TAG, ROW_LEAD, ROW_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
 import { PRICE } from '../hooks/saved'
 import { engine, turnEnd } from './engine'
 import { settle } from './fake'
@@ -27,7 +27,12 @@ test('seven-day shorten shares use baseline cost and include historical kinds in
 })
 
 test('each description fits 1 line of a narrow pane', () => {
-  for (const [key, about] of Object.entries(ABOUT)) expect([key, about.length <= ABOUT_MAX]).toEqual([key, true])
+  // A row: the lead, a share field of 6 with its gap where the setting has one, the description, the tag with its gap.
+  const shares = switchShares(DEFAULTS, undefined)
+  for (const [key, about] of Object.entries(ABOUT)) {
+    const width = ROW_LEAD + (key in shares ? 7 : 0) + about.length + ((EXPERIMENTAL as readonly string[]).includes(key) ? 1 + EXPERIMENTAL_TAG.length : 0)
+    expect([key, width <= ROW_MAX]).toEqual([key, true])
+  }
 })
 
 test('numberOptions: 0 of cpcWorkflowTokens reads disabled', () => {
@@ -98,7 +103,7 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   await settle()
   expect(await ui.find({ type: 'Text', text: 'Metrics · cost: list weights at $4 per 1M input tokens' })).toBeDefined()
   expect((await ui.find({ key: 'level-prune:off' }))?.text).toBe(' off ')
-  expect(await ui.find({ type: 'Text', text: 'Prune when a turn starts after the cache expired' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Prune at turn start on an expired cache' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
   for (const name of ['shortenJsonTable'.padEnd(18), 'cpcEnabled'.padEnd(18), 'Pruning'.padEnd(20), 'Show advanced'.padEnd(20)]) expect(texts).toContain(name)
