@@ -371,15 +371,15 @@ export function registerPanel(on: On): void {
               <Text key={`saved-${i}`}>
                 {label}
                 {cells.map((c, k) => {
-                  // Each cell keeps its 22 columns: value field 11, a space, share field 8, 2 spaces; Shortened: fields 6, 4, 5.
+                  // Each cell keeps its 18 columns, so 3 spans fit an 82-column pane: value field 7, a space, share field 8, 2 spaces; Shortened: fields 6, 4, 5 and a space.
                   const [value = '', share = ''] = c.trim().split(/\s+(?=\()/)
                   const field = (key: string, text: string, color: string) => <Text key={key} color={color} backgroundColor={FIELD_BG}>{text}</Text>
                   return [
                     <Text key={`b${k}`}>{'│ '}</Text>,
-                    ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(11), FIELD_FG)]),
-                    <Text key={`g${k}`}>{inShort ? '   ' : ' '}</Text>,
+                    ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(7), FIELD_FG)]),
+                    <Text key={`g${k}`}> </Text>,
                     inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') !== less ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
-                    <Text key={`s${k}`}>{'  '}</Text>,
+                    inShort ? null : <Text key={`s${k}`}>{'  '}</Text>,
                   ]
                 })}
               </Text>

@@ -44,9 +44,9 @@ test('the token rows count plain tokens, only on the days with a plain count', (
   // The weighted share keeps its weighted base: 50 of 1050.
   expect(cellsOf(rows, 'Cost after cmon')[0]).toBe('$0.00 (−4.8%)')
   expect(cellsOf(rows, 'Requests priced')[0]).toBe('12')
-  // The table keeps the width the pane holds: 3 cells of 22 columns after the 22 of the label.
-  expect(Math.max(...rows.map(r => r.length))).toBeLessThanOrEqual(94)
-  expect(rows.slice(0, 5).map(r => [...r].flatMap((ch, i) => ch === '│' ? [i] : []))).toEqual(Array(5).fill([22, 46, 70]))
+  // The table keeps the width the pane holds: 3 cells of 20 columns after the 22 of the label.
+  expect(Math.max(...rows.map(r => r.length))).toBeLessThanOrEqual(82)
+  expect(rows.slice(0, 5).map(r => [...r].flatMap((ch, i) => ch === '│' ? [i] : []))).toEqual(Array(5).fill([22, 42, 62]))
 })
 test('readSaved counts the days with a plain count', async () => {
   const dir = '/h/.claude/contextmon/'
@@ -173,7 +173,7 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   expect(savedTable(s)[0]).toContain('7 days (2)')
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(15, 17)).toEqual(['Main session', 'Tokens before cmon'.padEnd(22) + '│ —'.padEnd(24).repeat(3).trimEnd()])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(15, 17)).toEqual(['Main session', 'Tokens before cmon'.padEnd(22) + '│ —'.padEnd(20).repeat(3).trimEnd()])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })
@@ -280,7 +280,8 @@ test('addShortened shares the day file and sums cuts and recoveries across spans
   expect(day.sent).toBe(10)
   const spans = await readSaved(f.$)
   expect(spans?.[0]?.shorten).toEqual(totals)
-  expect(savedTable(spans).slice(-4)).toEqual([' ', "Shortened             │ tokens cuts reads     │ tokens cuts reads     │ tokens cuts reads", "json-min              │      0    1     0     │     5k    1     0     │     5k    1     0", "log                   │     4k    2     1     │     4k    2     1     │     4k    2     1"])
+  expect(savedTable(spans).slice(-4)).toEqual([' ', "Shortened             │ tokens cuts reads │ tokens cuts reads │ tokens cuts reads", "json-min              │      0    1     0 │     5k    1     0 │     5k    1     0", "log                   │     4k    2     1 │     4k    2     1 │     4k    2     1"])
+  expect(Math.max(...savedTable(spans).map(r => r.length))).toBeLessThanOrEqual(82)
 })
 test('sweepOld ages shorten files before removing empty sibling folders without a prune folder', async () => {
   const root = '/h/.claude/contextmon/shorten'
