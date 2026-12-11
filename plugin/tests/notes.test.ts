@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, type BodyMessage } from '../hooks/body'
-import { planJump, replacementFor, shortText, wrapNote } from '../hooks/notes'
+import { planJump, replacementFor, shortText, USER_TEXT_LABEL, wrapNote } from '../hooks/notes'
 
 import { replaceStored } from '../hooks/replace'
 
@@ -90,9 +90,17 @@ test('a_system_note_holds_the_kept_text_and_the_user_rider_text', () => {
   const r1 = '<system-reminder>\nR1\n</system-reminder>'
   const messages = [u('p'), sys('S0'), call('t1'), res('t1', 'kept'), u(r1), sys('S1'), a('done')]
   expect(replacementFor(messages, { start: 2, end: 6 }, 'NOTE', 'system', false)).toEqual({
-    note: [{ role: 'system', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] }],
+    note: [{ role: 'system', content: [{ type: 'text', text: 'NOTE' }, { type: 'text', text: USER_TEXT_LABEL }, { type: 'text', text: 'kept' }, { type: 'text', text: r1 }] }],
     riders: [{ role: 'system', content: 'S1' }],
   })
+})
+test('a system note without user text has no label', () => {
+  const { note } = replacementFor([call('t1'), res('t1')], { start: 0, end: 2 }, 'N', 'system', false)
+  expect(note[0]!.content).toEqual([{ type: 'text', text: 'N' }])
+})
+test('a user note with kept text has no label', () => {
+  const { note } = replacementFor([call('t1'), res('t1', 'own')], { start: 0, end: 2 }, 'N', 'user', false)
+  expect(note[0]!.content).toEqual([{ type: 'text', text: 'N' }, { type: 'text', text: 'own' }])
 })
 test('a_label_cannot_close_the_note_wrapper', () => {
   expect(wrapNote('x')).toBe('<system-reminder>\nx\n</system-reminder>')
@@ -127,7 +135,7 @@ test('2 calls in the first message', () => {
 })
 test('kept false takes the note shape', () => {
   const { note } = replacementFor(FIRST, RUN, N, 'system', false)
-  expect(note).toEqual([{ role: 'system', content: [{ type: 'text', text: N }, { type: 'text', text: 'own' }] }])
+  expect(note).toEqual([{ role: 'system', content: [{ type: 'text', text: N }, { type: 'text', text: USER_TEXT_LABEL }, { type: 'text', text: 'own' }] }])
 })
 const lead = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:"
 
