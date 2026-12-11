@@ -144,6 +144,12 @@ test('invalid JSON and failed reads turn contextmon off', async () => {
   }
 })
 
+test('an unresolved config directory uses defaults and is not broken', async () => {
+  const { $ } = fake({ env: { CLAUDE_CONFIG_DIR: 'relative' } })
+  expect(await readConfig($)).toEqual(DEFAULTS)
+  expect(await configBroken($)).toBe(false)
+})
+
 test('missing settings use defaults; valid settings keep their values', async () => {
   const missing = fake(), valid = fake({ files: { [CONFIG]: '{"pruneEnabled":false}' } })
   expect(await configBroken(missing.$)).toBe(false)

@@ -184,7 +184,7 @@ async function configObject($: EngineInterface): Promise<Record<string, unknown>
     path = configPath(await claudeDir($))
     return objectOf(await $.fs.read(path))
   } catch {
-    if (path !== undefined && !await $.fs.exists(path).catch(() => true)) return {}
+    if (path === undefined || !await $.fs.exists(path).catch(() => true)) return {}
     return undefined
   }
 }
