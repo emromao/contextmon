@@ -30,7 +30,7 @@ export function usePrices(set: 'plan' | 'list'): void {
 const MODELS: readonly [string, number, number][] = [['claude-fable-5-2', 2, 0.025], ['claude-mythos-5-2', 2, 0.025], ['claude-opus-5-5', 1, 0.05], ['claude-sonnet-5-5', 0.5, 0.05], ['claude-haiku-5-5', 0.025, 0.1], ['claude-opus-4-8', 1.25, 0.1], ['gpt-6.2-astra', 2, 0.05], ['gpt-6.1-terra', 0.125, 0.05]]
 // OpenAI lists a cached input at 5% of the input price and an output at 5 times; it reports no cache write, so a write counts as input.
 const openai = { in: 1, read: 0.05, write5m: 1, write1h: 1, out: 5 }
-const FAMILY = /(?<![a-z])(?:fable|mythos|opus|sonnet|haiku)(?![a-z])/
+const FAMILY = /(?<![A-Za-z])(?:fable|mythos|opus|sonnet|haiku)(?![A-Za-z])/
 /** The row of a model id: the row whose id it holds, with any provider prefix or suffix, else the first row of its family.
  * shortcut: a version with no row counts at its family's first row; add its row when its price matters. */
 function rowOf(model: string) {

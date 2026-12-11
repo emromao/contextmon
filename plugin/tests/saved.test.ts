@@ -85,7 +85,7 @@ test('priceOf finds the row inside a longer id, then the first row of the family
     usePrices('list')
     expect(priceOf('claude-opus-4-1').read).toBe(0.05)
     // A family word inside another word names no family.
-    expect([priceOf('vendor/octopus-1').read, priceOf('opustools').read]).toEqual([0.1, 0.1])
+    expect(['vendor/octopus-1', 'opustools', 'opusTools', 'Xopus'].map(id => priceOf(id).read)).toEqual([0.1, 0.1, 0.1, 0.1])
   } finally {
     usePrices('plan')
   }
