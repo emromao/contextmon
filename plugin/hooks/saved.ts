@@ -186,7 +186,7 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
     const settled = dayOf(now - SETTLE_MS)
-    const daily = new Map<string, { total: Saved; split: boolean; bare: boolean; main: Saved; sub: Saved }>()
+    const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
       if (day === undefined || day < firsts[firsts.length - 1]!) continue
@@ -207,10 +207,8 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       for (const [kind, add] of Object.entries(one.shorten ?? {})) {
         spans.forEach((s, i) => { if (day >= firsts[i]!) tally(s.shorten, kind, add) })
       }
-      const sum = daily.get(day) ?? { total: zero(), split: false, bare: false, main: zero(), sub: zero() }
-      // A priced file with no plain sum comes from a version before the sum: the day's sum would hold a part of the day.
-      // shortcut: a file that an older and a newer version both wrote holds a part unseen; count plain requests when that matters.
-      if (one.steps > 0 && one.plain === 0) sum.bare = true
+      const sum = daily.get(day) ?? { total: zero(), split: false, main: zero(), sub: zero() }
+      // A file from a version before the plain sum adds 0: the token rows count the sessions that hold a sum.
       addTo(sum.total, one)
       if (one.sub) {
         sum.split = true
@@ -220,7 +218,6 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       daily.set(day, sum)
     }
     for (const [day, one] of daily) {
-      if (one.bare) for (const part of [one.total, one.main, one.sub]) part.plain = part.plainCut = part.plainOver = 0
       spans.forEach((s, i) => {
         if (day < firsts[i]!) return
         s.days++
