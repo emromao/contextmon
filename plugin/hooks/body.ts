@@ -187,11 +187,21 @@ export function keptBlocks(messages: readonly BodyMessage[], run: Span): Block[]
 }
 
 export function estimate(messages: readonly BodyMessage[], span: Span): number {
-  return estimateChars(messages.slice(span.start, span.end).reduce((chars, m) => chars + JSON.stringify(m).length, 0))
+  return bodyTokens(messages.slice(span.start, span.end).map(m => JSON.stringify(m)).join(''))
 }
 
 export function estimateChars(chars: number): number {
   return Math.ceil(chars / 2.6)
+}
+
+// An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
+export const IMAGE_TOKENS = 1600
+
+/** The tokens of a request body, estimated from its length with each base64 image as IMAGE_TOKENS. */
+export function bodyTokens(text: string): number {
+  let images = 0
+  const rest = text.replace(/"data":"[A-Za-z0-9+/=]{256,}"/g, () => (images++, '""'))
+  return estimateChars(rest.length) + IMAGE_TOKENS * images
 }
 
 function hasMark(value: unknown): boolean {
