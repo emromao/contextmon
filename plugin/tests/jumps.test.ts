@@ -3,7 +3,7 @@ import { blocksOf, estimate, isFinished, runsIn, turnsOf, type BodyMessage } fro
 import { autoPick, paysBack, type JumpRules } from '../hooks/jumps'
 import { a, call, res, sys, tcall, u } from './fetchhelp'
 
-import { PRICE, usePrices } from '../hooks/saved'
+import { PRICE, priceOf, usePrices } from '../hooks/saved'
 
 test('list weights pay back a jump that plan weights refuse', () => {
   try {
@@ -15,6 +15,16 @@ test('list weights pay back a jump that plan weights refuse', () => {
   }
   expect(PRICE.read).toBe(0.04)
   expect(paysBack(1000, 2000)).toBe(false)
+})
+
+test('paysBack uses the model list read ratio', () => {
+  try {
+    usePrices('list')
+    expect(paysBack(1000, 2000, priceOf('claude-opus-4-8'))).toBe(true)
+    expect(paysBack(1000, 2000, priceOf('claude-fable-5-2'))).toBe(false)
+  } finally {
+    usePrices('plan')
+  }
 })
 
 const notes = new Set<number>()

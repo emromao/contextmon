@@ -52,10 +52,10 @@ function keptStart(messages: readonly BodyMessage[], last: Span, latest = Infini
 // and only 22% reached 97, so a jump that needs 97 often never paid back. 49 gives the ratio 50/49.
 export const BREAK_EVEN_REQUESTS = 49
 
-/** True when a jump on a live cache pays back: the reads it saves on this request and on the next BREAK_EVEN_REQUESTS cover the write of the text after its first run. Both sizes in estimated tokens. */
-export function paysBack(removed: number, rewritten: number): boolean {
+/** True when a jump on a live cache pays back at the request model’s prices: the reads it saves on this request and on the next BREAK_EVEN_REQUESTS cover the write of the text after its first run. Both sizes in estimated tokens. */
+export function paysBack(removed: number, rewritten: number, price: typeof PRICE = PRICE): boolean {
   // The last factor lets the exact break-even point pass: float rounding puts it a hair below.
-  return PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS) >= (PRICE.write1h - PRICE.read) * rewritten * (1 - 1e-9)
+  return price.read * removed * (1 + BREAK_EVEN_REQUESTS) >= (price.write1h - price.read) * rewritten * (1 - 1e-9)
 }
 
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }

@@ -6,7 +6,7 @@ import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, PRICE, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
+import { addBy, addSaved, priceOf, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
@@ -604,7 +604,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               const removed = Math.max(0, estimate(messages, { start: from, end: messages.length }) - kept)
               // shortcut: the cuts of the jump (images, repeats, skills) are not priced, so the gate refuses a little more than the prices say; price the planned cuts when such a refusal shows up.
               const again = Math.max(0, kept - grown)
-              const pass = paysBack(removed, again)
+              const price = priceOf(typeof body.model === 'string' ? body.model : undefined)
+              const pass = paysBack(removed, again, price)
               const gate = () => logEvent($, 'prune-gate', removed, `${rule} kept ${kept} grown ${grown} head ${estimate(messages, { start: 0, end: from })} from ${from}/${messages.length}${measuredGrowth === undefined ? ' unmeasured' : ''} ${pass ? 'pass' : 'refuse'}`)
               if (pass) void gate()
               else {
@@ -614,7 +615,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
                   void logEvent($, 'prune-skip', removed, 'break-even')
                   void gate()
                   // The gate's own price model (paysBack).
-                  void addSaved($, { held: Math.max(0, (PRICE.write1h - PRICE.read) * again - PRICE.read * removed * (1 + BREAK_EVEN_REQUESTS)) })
+                  void addSaved($, { held: Math.max(0, (price.write1h - price.read) * again - price.read * removed * (1 + BREAK_EVEN_REQUESTS)) })
                 }
                 heldBack.set(id, first)
                 runs = undefined
@@ -696,6 +697,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const latest = await loadState($)
             const index = latest.runs.length > 1 ? runIndex(body.messages) : undefined
             const runs = latest.runs.filter(r => findRun(body.messages, r.first, r.last, index) !== undefined)
+            // Stored runs can regain a missing tag, but a tag without runs signals lost state.
+            if (runs.length === 0) await dropTags($).catch(() => undefined)
             await saveState($, { ...latest, runs, cuts: cuts.length ? cuts : undefined, restored: seen })
             if (added) cutEvents($, added.stats)
           } else if (dropped) await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined })
