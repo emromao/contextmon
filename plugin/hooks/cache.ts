@@ -134,8 +134,11 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
       const { base, block, sections } = sent.start
       const blockRead = Math.min(block * k, Math.max(0, read - base * k)), parts = Math.min(blockRead, sections * k)
       shared = blockRead * (w - price.read)
-      void addBy($, 'shareStartParts', parts)
-      void addBy($, 'shareStartCache', blockRead - parts)
+      if (agent !== undefined) void addBy($, 'shareSubStart', blockRead)
+      else {
+        void addBy($, 'shareStartParts', parts)
+        void addBy($, 'shareStartCache', blockRead - parts)
+      }
     }
     void addSaved($, { shared, cost, gain, loss, rewrite, avoided, steps: 1, plain: input + read + write + out, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (avoided) void logEvent($, 'compact-avoided', Math.round(avoided), `ceiling ${ceiling} body ${input + read + write}${expired ? ' expired' : ''}`, agent)

@@ -4,7 +4,7 @@ import type { Config } from './config'
 import { thresholdOf } from './flow'
 import { tokenK } from './rules'
 
-const keys = ['shareStartCache', 'shareStartParts'] as const
+const keys = ['shareStartCache', 'shareStartParts', 'shareSubStart'] as const
 const name = 'DISABLE_PROMPT_CACHING'
 
 export async function ineffectiveHints($: EngineInterface, config: Config): Promise<Record<string, string>> {

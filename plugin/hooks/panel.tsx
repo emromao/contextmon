@@ -74,6 +74,7 @@ export const ABOUT: Record<SettingKey, string> = {
   priceWeights: 'Weights for metrics and prune break-even',
   shareStartCache: 'Cache instructions across sessions',
   shareStartParts: 'Also cache style, agent and skill lists',
+  shareSubStart: 'Cache subagent instructions across runs',
   scratchpadAlias: 'A short link stands in for the long scratchpad path',
   shortenJson: 'Minify JSON without losing values',
   shortenJsonTable: 'Show similar JSON objects as a table',
@@ -90,7 +91,7 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Subagent', keys: ['subBatchRule'] },
-  { title: 'Cache', keys: ['priceWeights', 'shareStartCache', 'shareStartParts'] },
+  { title: 'Cache', keys: ['priceWeights', 'shareStartCache', 'shareStartParts', 'shareSubStart'] },
   { title: 'Cold cache', keys: ['coldGuard', 'coldGuardMinTokens'] },
   { title: 'Loop handoff', keys: ['loopHandoff', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'] },
   { title: 'Scratchpad', keys: ['scratchpadAlias'] },
@@ -149,8 +150,9 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
   const total = week?.total
   shares.pruneBreakEven = share(cfg.pruneBreakEven === true, total?.held ?? 0, '~')
   shares.scratchpadAlias = share(cfg.scratchpadAlias === true, (total?.alias ?? 0) - (total?.aliasLine ?? 0))
-  const start = (by.shareStartCache ?? 0) + (by.shareStartParts ?? 0)
-  for (const key of ['shareStartCache', 'shareStartParts'] as const) shares[key] = share(cfg[key] === true, start ? (total?.shared ?? 0) * (by[key] ?? 0) / start : 0, '~')
+  const startKeys = ['shareStartCache', 'shareStartParts', 'shareSubStart'] as const
+  const start = startKeys.reduce((s, key) => s + (by[key] ?? 0), 0)
+  for (const key of startKeys) shares[key] = share(cfg[key] === true, start ? (total?.shared ?? 0) * (by[key] ?? 0) / start : 0, '~')
   const weighted = ['pruneIdle', 'pruneInsideTurn', 'pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored'] as const
   const sum = weighted.reduce((s, key) => s + (by[key] ?? 0), by.pruneEnabled ?? 0)
   for (const key of weighted) shares[key] = share(cfg[key] === true, sum ? net(week?.main) * (by[key] ?? 0) / sum : 0, '~')
