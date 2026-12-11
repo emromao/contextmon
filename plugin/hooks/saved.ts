@@ -54,8 +54,7 @@ export const netSaved = (t: Saved): number => pruneSaved(t) + (t.alias ?? 0) - (
 /** The modelled cost before cmon in weighted tokens: the base of each weighted share. */
 export const baseCost = (t: Saved): number => (t.cost ?? 0) + netSaved(t)
 
-// An image counts as about 1600 tokens: its base64 length says nothing of its tokens.
-export const IMAGE_TOKENS = 1600
+export { bodyTokens, IMAGE_TOKENS } from './body'
 
 // Measured over 498 compactions of 30 days: the 75th percentile size before a compaction, and the median size after it.
 export const COMPACT_AT = 245_000
@@ -74,13 +73,6 @@ export function compactions(full: number, ceiling: number): number {
 export function sawtooth(full: number, ceiling: number): number {
   if (!(ceiling > COMPACT_RESTART) || full <= ceiling) return full
   return COMPACT_RESTART + (full - ceiling) % (ceiling - COMPACT_RESTART)
-}
-
-/** The tokens of a request body, estimated from its length with each base64 image as IMAGE_TOKENS. */
-export function bodyTokens(text: string): number {
-  let images = 0
-  const rest = text.replace(/"data":"[A-Za-z0-9+/=]{256,}"/g, () => (images++, '""'))
-  return estimateChars(rest.length) + IMAGE_TOKENS * images
 }
 
 const KEY = /^[A-Za-z]{1,32}$/

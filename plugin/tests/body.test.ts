@@ -87,6 +87,13 @@ test('kept_text_riders_and_the_estimate', () => {
   expect(keptBlocks(MSGS, { start: 2, end: 8 })).toEqual([])
   expect(estimate(MSGS, { start: 0, end: 1 })).toBe(Math.ceil(JSON.stringify(MSGS[0]).length / 2.6))
 })
+test('the_estimate_counts_an_image_as_image_tokens', () => {
+  const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(450_000) } }
+  const shot: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [image] }] }
+  const empty: BodyMessage = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ ...image, source: { ...image.source, data: '' } }] }] }
+  // The 450,000 chars count 1600, not 173,077; the key "data": goes with them.
+  expect(Math.abs(estimate([call('t1'), shot], { start: 0, end: 2 }) - estimate([call('t1'), empty], { start: 0, end: 2 }) - 1600)).toBeLessThan(5)
+})
 test('marks_are_counted_and_the_engine_mark_is_the_last_one', () => {
   const mark = { type: 'ephemeral', ttl: '1h' }
   const marked: BodyMessage = { role: 'user', content: [{ type: 'text', text: 'x', cache_control: mark }] }
