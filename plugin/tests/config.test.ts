@@ -89,9 +89,9 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
   expect(Object.fromEntries(t.files)).toEqual({ [CONFIG]: '{"other":1}' })
 })
 
-test('the levels set every setting; the pane state and price weights stay out of them', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.on }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => k !== 'showAdvanced' && k !== 'priceWeights').sort())
-  for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ loopHandoff: level === 'high' || level === 'max', loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '' })
+test('the levels exclude pane state, price weights and handoff tuning', () => {
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.on }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'].includes(k)).sort())
+  for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ loopHandoff: level === 'high' || level === 'max' })
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
   expect(levelOf({ ...DEFAULTS, shareStartCache: true }, PRUNE_LEVELS)).toBe('custom')
@@ -194,4 +194,12 @@ test('configNotes: unknown keys, refused values and old keys that do not convert
 test('no Pruning level below max sets scratchpadAlias; max turns it off', () => {
   for (const level of ['off', 'low', 'medium', 'high'] as const) expect('scratchpadAlias' in PRUNE_LEVELS[level]).toBe(false)
   expect(PRUNE_LEVELS.max.scratchpadAlias).toBe(false)
+})
+
+test('pruning levels preserve handoff settings', () => {
+  for (const level of LEVELS) {
+    const preset = PRUNE_LEVELS[level]
+    for (const key of ['loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites']) expect(key in preset).toBe(false)
+    expect(levelOf({ ...DEFAULTS, ...preset, loopHandoffStop: 90, loopHandoffWrites: 'deploy' }, PRUNE_LEVELS)).toBe(level)
+  }
 })

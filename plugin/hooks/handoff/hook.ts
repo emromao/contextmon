@@ -3,7 +3,7 @@ import type { EngineInterface, On, TurnUsage } from 'claude-code'
 import { readConfig, type Config } from '../config'
 import { logError, logEvent } from '../events'
 import { addSaved, priceOf } from '../saved'
-import { TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, repeatHandoffText } from './count'
+import { STOP_REFUSALS, TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, refusable, repeatHandoffText, yieldText } from './count'
 
 // start: the size of the agent's first request; last: of its latest.
 type StepTotals = { model: string; calls: number; read: number; write: number; input: number; output: number; start: number; last: number }
@@ -28,11 +28,13 @@ export function noteSubStep(agentId: string, usage: TurnUsage): void {
 
 const SCOUT = 'contextmon:scout'
 
-// Closed main requests with reads since the last prompt or scout report.
+// Closed main requests with reads since the last reset.
 let count = 0
 let readInStep = false
 let refusedInStep = false
-// The target note was given since the last prompt or scout report.
+let refusedSteps = 0
+let stoodDown = false
+// The target note was given since the last reset.
 let nudged = false
 
 // The size and model of main's last request: a loop run in main would carry that context on each request.
@@ -60,6 +62,8 @@ function reset(): void {
   count = 0
   readInStep = false
   refusedInStep = false
+  refusedSteps = 0
+  stoodDown = false
   nudged = false
 }
 
@@ -74,9 +78,9 @@ async function limit($: EngineInterface, given?: Config) {
 }
 
 /** A main read's verdict: the refusal at the stop, the target note, or undefined: the call runs. */
-async function refusal($: EngineInterface, tool: string, values: Config): Promise<{ deny: string } | { note: string } | undefined> {
+async function refusal($: EngineInterface, tool: string, values: Config, input: { command?: string }, always: ReadonlySet<string>): Promise<{ deny: string } | { note: string } | undefined> {
   const limits = await limit($, values)
-  if (limits === undefined) return undefined
+  if (limits === undefined || stoodDown) return undefined
   const { target, stop } = limits
   if (count < stop) {
     readInStep = true
@@ -84,17 +88,26 @@ async function refusal($: EngineInterface, tool: string, values: Config): Promis
     nudged = true
     return { note: nudgeText(count, target) }
   }
+  if (!refusable(tool, input, always)) {
+    readInStep = true
+    return undefined
+  }
   if (refusedInStep) return { deny: repeatHandoffText }
   // Claim the brief before awaiting usage so parallel calls cannot duplicate it.
-  refusedInStep = true
+  const yielding = refusedSteps >= STOP_REFUSALS
+  if (yielding) stoodDown = true
+  else {
+    refusedInStep = true
+    refusedSteps += 1
+  }
   const calls = count + 1
   try {
     const tokens = (await $.session.usage()).context.tokens
-    void logEvent($, 'handoff-stop', tokens ?? 0, undefined, undefined, { tool, calls: String(calls) })
+    void logEvent($, yielding ? 'handoff-yield' : 'handoff-stop', tokens ?? 0, undefined, undefined, { tool, calls: String(calls) })
   } catch (err) {
     logError($, `contextmon: the loop handoff's refusal log: ${err}`)
   }
-  return { deny: handoffText(stop) }
+  return yielding ? { note: yieldText } : { deny: handoffText(stop) }
 }
 
 /** Scout `id` reported to main: the count starts again, and its requests since its last report are logged. */
@@ -144,7 +157,7 @@ A small overrun is fine when a scout would cost more than it saves. Never skip o
     }
   })
   // A RegExp: some releases' tool name types hold no Grep or Glob.
-  on('tool.call', { tool: /^(Read|Grep|Glob|Bash|Agent)$/ }, async ($, e, next) => {
+  on('tool.call', { tool: /^(Read|Grep|Glob|Bash|Agent|Edit|Write|NotebookEdit)$/ }, async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
     if (e.tool === 'Agent') {
       if (e.subagent_type !== SCOUT) return next(e)
@@ -169,8 +182,14 @@ A small overrun is fine when a scout would cost more than it saves. Never skip o
     try {
       const values = await readConfig($)
       if (!values.loopHandoff) return next(e)
+      if (e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit') {
+        reset()
+        return next(e)
+      }
       const always = new Set(values.loopHandoffWrites.split(/\s+/).filter(Boolean))
-      if (countable(e.tool, { command: e.tool === 'Bash' ? e.command : undefined }, always)) verdict = await refusal($, e.tool, values)
+      const input = { command: e.tool === 'Bash' ? e.command : undefined }
+      if (countable(e.tool, input, always)) verdict = await refusal($, e.tool, values, input, always)
+      else if (e.tool === 'Bash') reset()
     } catch (err) {
       logError($, `contextmon: the loop handoff: ${err}`)
     }
