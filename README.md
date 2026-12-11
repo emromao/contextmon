@@ -55,20 +55,20 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneKeepTurns` | int | 0 | 0-10: the newest finished turns that the turn-end jump and the idle jump leave whole; 0 prunes every finished turn |
 | `pruneIdle` | bool | true | on: the idle jump runs |
 | `pruneInsideTurn` | bool | true | on: the jump inside a running turn runs |
-| `pruneBreakEven` | bool | false | Experimental. on: a turn-end jump or a jump inside a turn on a live cache runs only when the reads it saves in the next 49 requests cover the text it writes again: the kept text after its first run is at most 50/49 (`plan`) or 50/19 (`list`) times the removed text. A refused jump waits: a later jump with more removed text, or the idle jump, takes its runs. The idle jump, a manual prune and a subagent jump stay as they are |
-| `pruneSubagents` | bool | false | Experimental. on: the prune also runs on subagent requests; needs `pruneEnabled` |
+| `pruneBreakEven` | bool | false | on: a turn-end jump or a jump inside a turn on a live cache runs only when the reads it saves in the next 49 requests cover the text it writes again: the kept text after its first run is at most 50/49 (`plan`) or 50/19 (`list`) times the removed text. A refused jump waits: a later jump with more removed text, or the idle jump, takes its runs. The idle jump, a manual prune and a subagent jump stay as they are |
+| `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneSubSilent` | bool | false | Experimental. on: a subagent that writes no checkpoint in the 3 messages after the request jumps too; needs `pruneSubagents` |
-| `pruneImages` | bool | false | Experimental. on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
-| `pruneAgentOutput` | bool | false | Experimental. on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
-| `pruneSkills` | bool | false | Experimental. on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
-| `pruneRepeats` | bool | false | Experimental. on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
-| `pruneRestored` | bool | false | Experimental. on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
+| `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
+| `pruneAgentOutput` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
+| `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
+| `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
+| `pruneRestored` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
 | `pruneRepeatParts` | bool | false | Experimental. on: a `## ` section of 200 chars or more that repeats inside one system message is sent once; needs `pruneEnabled` |
-| `entryRepeats` | bool | false | Experimental. on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `cpcEnabled` and `pruneEnabled` |
+| `entryRepeats` | bool | false | on: copy 1, 11, 21, ... of the output style reminder enters the context, the other copies are stored empty; independent of `cpcEnabled` and `pruneEnabled` |
 | `entrySkills` | bool | false | Experimental. on: the skills block the engine adds after a compaction keeps only each skill's name and path; independent of `cpcEnabled` and `pruneEnabled` |
-| `subBatchRule` | bool | false | Experimental. on: the first prompt of a subagent that starts carries a rule to send independent read-only tool calls in 1 message; independent of `cpcEnabled` and `pruneEnabled` |
-| `shareStartCache` | bool | false | Experimental. on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place. If that succeeds, the mark stays there for the session; independent of `cpcEnabled` and `pruneEnabled` |
-| `shareStartParts` | bool | false | Experimental. on: the output style, language, agent list and skill list sections leave the system message immediately after the opening user message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; with an output style that has a level-1 heading of its own, every section stays in place; needs `shareStartCache` |
+| `subBatchRule` | bool | false | on: the first prompt of a subagent that starts carries a rule to send independent read-only tool calls in 1 message; independent of `cpcEnabled` and `pruneEnabled` |
+| `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place. If that succeeds, the mark stays there for the session; independent of `cpcEnabled` and `pruneEnabled` |
+| `shareStartParts` | bool | false | on: the output style, language, agent list and skill list sections leave the system message immediately after the opening user message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; with an output style that has a level-1 heading of its own, every section stays in place; needs `shareStartCache` |
 | `shareSubStart` | bool | false | Experimental. on: a subagent request gets 1 more cache mark, on the last instruction block at the start of its first message, so the next run with the same instructions, model and account reads those blocks from the cache inside the cache lifetime; no text moves and every other mark stays; a request that already holds 4 marks, or has no task text after the instruction blocks, stays as it is; a request that the API refuses with status 400, 401, 403, 413 or 422 goes again 1 time without the mark, and if that succeeds no subagent request of the session gets it; no Pruning level turns it on; independent of `cpcEnabled` and `pruneEnabled` |
 | `scratchpadAlias` | bool | false | Experimental. on: at a session or subagent start in bypassPermissions mode, a symlink `<temp>/s<uid>/<4 to 8 hex>` points to the session's scratchpad and 1 context line asks the model to write it in place of the long path; independent of `cpcEnabled` and `pruneEnabled` |
 | `shortenJson` | bool | false | Experimental. Remove JSON whitespace; keep every value |
@@ -82,7 +82,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 
 High and max pruning levels and the on preset for shortening turn on experimental features.
 
-The pane matches each row against its current settings. The defaults are Pruning medium, Compact suggestion high and Shorten tool output off. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0. Of the Pruning levels, only max sets `scratchpadAlias`, to off.
+The pane matches each row against its current settings. The defaults are Pruning medium, Compact suggestion high and Shorten tool output off. Off leaves the numeric settings unchanged except for Workflow wait, which it sets to 0. High and max turn `scratchpadAlias` on, and the lower Pruning levels turn it off.
 
 **Pruning**
 
@@ -91,8 +91,8 @@ The pane matches each row against its current settings. The defaults are Pruning
 | off | off | unchanged | unchanged | off | off | off | none | none | none |
 | low | on | 20000 | 2 | on | off | off | none | none | none |
 | medium | on | 5000 | 0 | on | on | off | none | none | none |
-| high | on | 5000 | 0 | on | on | on | images, agent results, skills, repeats, restored files | repeats | both |
-| max | on | 2500 | 0 | on | on | on | all six | repeats, skills | both |
+| high | on | 5000 | 0 | on | on | on | images, agent results, skills, restored files | repeats | all three |
+| max | on | 2500 | 0 | on | on | on | all six | repeats, skills | all three |
 
 "Break-even, subagents, batch rule" is `pruneBreakEven`, `pruneSubagents` and `subBatchRule`. No level turns on `pruneSubSilent`.
 
