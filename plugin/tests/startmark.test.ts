@@ -3,9 +3,9 @@ import { expect, test } from 'claude-code/testing'
 import type { BodyMessage } from '../hooks/body'
 import { requestPrune } from '../hooks/fetchflow'
 import { bodyTokens } from '../hooks/saved'
-import { moveStartMark, startSizes } from '../hooks/startmark'
+import { markSubStart, moveStartMark, startSizes } from '../hooks/startmark'
 import { settle } from './fake'
-import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, MARK, out, res, send, sent, sys, u } from './fetchhelp'
+import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, MARK, out, res, send, sent, subBodyOf, sys, u } from './fetchhelp'
 
 const block = (text: string) => ({ type: 'text', text })
 const RULES = '<system-reminder>rules'
@@ -230,3 +230,51 @@ fetchTest('shareStartCache on: a pruned request also leaves with the moved mark'
   expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
   expect(body.messages.map((m: BodyMessage) => JSON.stringify(m)).join('')).toContain('tool calls ran here')
 }, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ shareStartCache: true }) } })
+
+const SUB = [block('x; cc_is_subagent=true;'), { ...block('role'), cache_control: MARK }]
+const HOOKS = { role: 'system', content: [{ ...block('hooks'), cache_control: MARK }] }
+const subRequest = (content: unknown[], system: unknown = SUB) => JSON.stringify({ model: 'm', system, messages: [{ role: 'user', content }, HOOKS] })
+const MORE = '<system-reminder>more'
+
+test('markSubStart: the last instruction block of a subagent request takes 1 more mark, the rest stays', () => {
+  const b = JSON.parse(markSubStart(subRequest([block(RULES), block(MORE), block('task'), block('<system-reminder>late')]))!)
+  expect(b.system).toEqual(SUB)
+  expect(b.messages).toEqual([{ role: 'user', content: [block(RULES), { ...block(MORE), cache_control: MARK }, block('task'), block('<system-reminder>late')] }, HOOKS])
+  // A mark quoted inside a text is no mark.
+  expect(markSubStart(subRequest([block(RULES), block('"cache_control": "cache_control": "cache_control":')]))).toBeDefined()
+  const original = subRequest([block(RULES), block(MORE), block('task')]), size = (v: unknown) => bodyTokens(JSON.stringify(v))
+  expect(startSizes(original, markSubStart(original)!)).toEqual({ base: size(SUB), block: size(block(RULES)) + size({ ...block(MORE), cache_control: MARK }), sections: 0, fresh: true })
+})
+
+test('markSubStart: a main request, a request with no instruction block or no task after it, and a request with 4 marks stay', () => {
+  expect(markSubStart(request())).toBeUndefined()
+  expect(markSubStart(subRequest([block('task')]))).toBeUndefined()
+  expect(markSubStart(subRequest([block(RULES)]))).toBeUndefined()
+  expect(markSubStart(subRequest([{ ...block(RULES), cache_control: MARK }, block('task')]))).toBeUndefined()
+  expect(markSubStart(subRequest([block(RULES), block('task')], [...SUB, { ...block('a'), cache_control: MARK }, { ...block('b'), cache_control: MARK }]))).toBeUndefined()
+  expect(markSubStart(subRequest([block(RULES), block('task')], [...SUB, { ...block('a'), cache_control: MARK }]))).toBeDefined()
+})
+
+const subOn = { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareSubStart: true }) } }
+const SUB_START = [{ role: 'user', content: [block(RULES), block('task')] }, { role: 'system', content: [block('hooks')] }]
+fetchTest('shareSubStart on: a subagent request leaves with 1 more mark, and a refused one goes again without it for the session', async f => {
+  const body = subBodyOf(SUB_START)
+  await dispatch(f, eventOf(body))
+  expect(sentBody(0).messages[0].content[0].cache_control).toEqual(MARK)
+  expect(sentBody(0).system).toEqual(JSON.parse(body).system)
+  answers.push(400, 200)
+  const result = await dispatch(f, eventOf(body))
+  expect(sent).toHaveLength(3)
+  expect(sent[2]).toBe(given[1])
+  expect(result.value.status).toBe(200)
+  await dispatch(f, eventOf(body))
+  expect(sent[3]).toBe(given[2])
+}, subOn)
+fetchTest('shareSubStart on: a main request leaves unchanged', async f => {
+  await send(f, START)
+  expect(sent[0]).toBe(given[0])
+}, subOn)
+fetchTest('shareSubStart off: a subagent request leaves unchanged', async f => {
+  await dispatch(f, eventOf(subBodyOf(SUB_START)))
+  expect(sent[0]).toBe(given[0])
+}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false }) } })

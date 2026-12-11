@@ -36,6 +36,7 @@ Switch shares estimate savings against the 7-day cost before cmon. `pruneEnabled
 
 `scratchpadAlias` counts the output and cache write saved by short paths followed by `/` in tool arguments, less the cost of writing the alias instructions. The net counts under Text removed.
 `shareStartCache` and `shareStartParts` split the estimated write cost avoided by reading the extended prefix on first or expired requests. Moved sections count toward Parts, the remaining block toward Cache; both count under Shared start.
+`shareSubStart` counts the write cost avoided when the first request of a subagent reads its instruction blocks from the cache; it counts under Shared start too, and the 3 switches split that row by tokens.
 
 From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and pruneThreshold 5000; pruneSubagents is off by default, and from 0.4.42 the levels high and max turn it on. A config file that sets a key keeps its value.
 
@@ -68,6 +69,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `subBatchRule` | bool | false | Experimental. on: the first prompt of a subagent that starts carries a rule to send independent read-only tool calls in 1 message; independent of `cpcEnabled` and `pruneEnabled` |
 | `shareStartCache` | bool | false | Experimental. on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place. If that succeeds, the mark stays there for the session; independent of `cpcEnabled` and `pruneEnabled` |
 | `shareStartParts` | bool | false | Experimental. on: the output style, language, agent list and skill list sections leave the system message immediately after the opening user message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; with an output style that has a level-1 heading of its own, every section stays in place; needs `shareStartCache` |
+| `shareSubStart` | bool | false | Experimental. on: a subagent request gets 1 more cache mark, on the last instruction block at the start of its first message, so the next run with the same instructions, model and account reads those blocks from the cache inside the cache lifetime; no text moves and every other mark stays; a request that already holds 4 marks, or has no task text after the instruction blocks, stays as it is; a request that the API refuses with status 400, 401, 403, 413 or 422 goes again 1 time without the mark, and if that succeeds no subagent request of the session gets it; no Pruning level turns it on; independent of `cpcEnabled` and `pruneEnabled` |
 | `scratchpadAlias` | bool | false | Experimental. on: at a session or subagent start in bypassPermissions mode, a symlink `<temp>/s<uid>/<4 to 8 hex>` points to the session's scratchpad and 1 context line asks the model to write it in place of the long path; independent of `cpcEnabled` and `pruneEnabled` |
 | `shortenJson` | bool | false | Experimental. Remove JSON whitespace; keep every value |
 | `shortenJsonTable` | bool | false | Experimental. Show an array of similar JSON objects as a table |
@@ -144,7 +146,7 @@ When a prune removes the run that starts at the first assistant message of the c
 | The user's prompt text and their own text beside a tool result. That text stays with the note. | all | plugin/tests/notes.test.ts "the_replacement_is_the_note_then_the_kept_text_then_the_riders" |
 | Final answers. Assistant text beside a removed call goes into the prune file. | all | plugin/tests/fetchflow.test.ts "the_flag_makes_one_jump_at_a_turn_start"; plugin/tests/notes.test.ts "the_file_holds_every_removed_part_in_order" |
 | The system prompt. On a main request, `shareStartParts` with `shareStartCache` can move 4 sections from the second message, if it is a system message, into the prompt. | all | plugin/tests/startmark.test.ts "shareStartParts on with shareStartCache: a main request leaves with the sections in the system array" |
-| System cache marks. On a main request, `shareStartCache` can move the last unscoped system mark to the instruction block. The engine's last message mark can give way to a prune mark (no test). | all | plugin/tests/startmark.test.ts "moveStartMark: the last unscoped system mark moves to the instruction block, the rest stays" |
+| System cache marks. On a main request, `shareStartCache` can move the last unscoped system mark to the instruction block. The engine's last message mark can give way to a prune mark (no test). On a subagent request, `shareSubStart` can add 1 mark to an instruction block of the first message. | all | plugin/tests/startmark.test.ts "moveStartMark: the last unscoped system mark moves to the instruction block, the rest stays" |
 | The newest `n` finished turns (`0` if omitted). | manual (`/contextmon prune [n]`) | plugin/tests/fetchflow.test.ts "keep_1_leaves_the_newest_finished_turn_whole" |
 | The newest `pruneKeepTurns` finished turns. An inside-turn jump can still prune their tool messages. | automatic, idle, subagent at turn end | plugin/tests/jumps.test.ts "keepTurns leaves the newest finished turns"; plugin/tests/jumps.test.ts "J3 takes the runs of a finished turn that keepTurns kept" |
 | The current unfinished turn. These jumps prune only finished turns. | manual, automatic, idle, subagent at turn end | plugin/tests/fetchflow.test.ts "the_flag_waits_while_a_turn_runs_and_the_mark_is_set" |
@@ -164,7 +166,7 @@ The engine does not run this mod's request hook, and the prune does nothing, in 
 - The machine has a managed MCP file.
 - The session runs on a team or enterprise login.
 
-A user-level `appendPlugins` is then not read, and the hooks on classic events, prompt attachments and compactions never run either, so `shareStartCache`, `shareStartParts`, `subBatchRule`, the entry rules, the scratchpad alias and the bookkeeping after a compaction do nothing.
+A user-level `appendPlugins` is then not read, and the hooks on classic events, prompt attachments and compactions never run either, so `shareStartCache`, `shareStartParts`, `shareSubStart`, `subBatchRule`, the entry rules, the scratchpad alias and the bookkeeping after a compaction do nothing.
 
 A user settings file that seats contextmon:
 
@@ -365,7 +367,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 ## Stable interface
 
-- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
+- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `scratchpadAlias`, `shortenJson`, `shortenJsonTable`, `shortenMinChars`, `shortenMinLines`, `shortenMinGain`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from a prompt attachment.
 - `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.

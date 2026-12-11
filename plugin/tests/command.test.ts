@@ -20,8 +20,8 @@ test('parseArgs', () => {
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
   const text = statusText({ ...DEFAULTS, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcUrgencyTokens: 100000, pruneEnabled: false, pruneThreshold: 10000, pruneKeepTurns: 1, pruneSubagents: false }, 96000, '1h')
-  expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off. Cache: weights: plan; shared start off; start sections off. Levels: pruning custom; compact suggestion custom; shorten tool output off.')).toBe(true)
-  expect(statusText({ ...DEFAULTS, priceWeights: 'list', shareStartCache: true }, 1, '1h')).toContain(' Cache: weights: list; shared start on; start sections off. Levels:')
+  expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off. Cache: weights: plan; shared start off; start sections off; subagent start off. Levels: pruning custom; compact suggestion custom; shorten tool output off.')).toBe(true)
+  expect(statusText({ ...DEFAULTS, priceWeights: 'list', shareStartCache: true }, 1, '1h')).toContain(' Cache: weights: list; shared start on; start sections off; subagent start off. Levels:')
   expect(statusText(DEFAULTS, 1, '1h').endsWith('Levels: pruning medium; compact suggestion high; shorten tool output off.')).toBe(true)
   expect(statusText(DEFAULTS, 96000, '1h', 200000)).toContain('Threshold 200k tokens (100k on this 200k window);')
   expect(text.startsWith('on. Threshold 200k tokens')).toBe(true)
