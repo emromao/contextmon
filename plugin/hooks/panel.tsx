@@ -361,8 +361,8 @@ export function registerPanel(on: On): void {
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
             const bad = line.startsWith('  Fetched again')
-            // An After row shows the change from its Before row: there a minus is the saving.
-            const less = line.startsWith('Tokens after') || line.startsWith('Cost after')
+            // The Tokens after row shows the change from its Before row: there a minus is the saving.
+            const less = line.startsWith('Tokens after')
             if (head || line === ' ') return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
             // Each value cell is a read-only field; a row with a blank label names the columns, so it stays dim.
             const [label, ...cells] = line.split('│ ')
