@@ -143,7 +143,7 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     void addSaved($, { shared, cost, gain, loss, rewrite, avoided, steps: 1, plain: input + read + write + out, ...(back ? { rerun: cost } : {}) }, agent !== undefined)
     if (avoided) void logEvent($, 'compact-avoided', Math.round(avoided), `ceiling ${ceiling} body ${input + read + write}${expired ? ' expired' : ''}`, agent)
     if (!jumped) return
-    await logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}`, agent)
+    void logEvent($, 'prune-cache', read, `write ${write}, extra ${extra}`, agent)
   } catch (error) {
     try { await logError($, String(error)) } catch { /* Debug output must not break the step. */ }
   }
@@ -181,7 +181,7 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
     if (prev && live && misses === 3) {
       const name = agentId === undefined ? 'main' : 'subagent ' + agentId.slice(0, 8)
       const causes = await $.session.usage().then(u => u.promptCache?.lastMissCauses, () => undefined)
-      await logEvent($, 'cache-alarm', write, `${name}: 3 misses, read ${read} of ${prev.prefix}` + (causes?.length ? ', latest miss ' + causes.join('+') : ''), agentId)
+      void logEvent($, 'cache-alarm', write, `${name}: 3 misses, read ${read} of ${prev.prefix}` + (causes?.length ? ', latest miss ' + causes.join('+') : ''), agentId)
       await $.ui.toast(`contextmon: ${name} missed the prompt cache on 3 requests in a row. Each request now writes about ${Math.round(write / 1000)}k tokens again.` + (causes?.length ? ` The engine's latest miss cause: ${causes.join(', ')} (it can come from another request).` : ''))
     }
   } catch (error) {

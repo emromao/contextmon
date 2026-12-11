@@ -22,7 +22,7 @@ async function recovered($: EngineInterface, agentId: string | undefined, text: 
   for (const { kind, tokens } of recovery.read(agent, text)) {
     await addShortened($, kind, { recovered: 1 })
     await addSaved($, { shortBack: tokens * writePrice(agentId) }, sub)
-    await logEvent($, 'shorten-read', 0, kind, agent)
+    void logEvent($, 'shorten-read', 0, kind, agent)
   }
 }
 
@@ -70,7 +70,7 @@ export async function shorten($: EngineInterface, e: SessionAppendInput) {
     const tokens = estimateChars(before - text.length)
     await addShortened($, cut, { count: 1, before, after: text.length, tokens })
     await addSaved($, { short: tokens * writePrice(e.agentId) }, e.agentId !== undefined)
-    await logEvent($, 'shorten', tokens, cut, agent)
+    void logEvent($, 'shorten', tokens, cut, agent)
     recovery.cut(agent, savedAt, cut, estimateChars(before))
   }
   return { ...e, message: { ...e.message, content } }

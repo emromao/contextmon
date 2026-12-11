@@ -7,7 +7,7 @@ import type { Config } from '../hooks/config'
 import { NOTE, registerEntry, skillStubs } from '../hooks/entry'
 import { registerFlow } from '../hooks/flow'
 import { engine, turnEnd } from './engine'
-import { fake } from './fake'
+import { fake, settle } from './fake'
 
 const STYLE = 'Plain Mill output style is active. Keep it short.'
 const style = (text = STYLE, agentId?: string) => ({ type: 'output_style', text, origin: { kind: 'engine' as const }, ...(agentId === undefined ? {} : { agentId }) }) as never
@@ -51,6 +51,7 @@ test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async (
   expect(out.map((t, i) => (t === null ? i + 1 : 0)).filter(Boolean)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 12])
   expect(out[0]).toBe(STYLE)
   expect(out[10]).toBe(STYLE)
+  await settle()
   expect(b.events.filter(n => n === 'entry-cut').length).toBe(10)
 })
 
@@ -129,6 +130,7 @@ test('entrySkills: 3 sections become stubs, the header stays, bodies go', async 
   const want = [HEADER, stub('alpha-tool', '/p/alpha/SKILL.md'), stub('beta-tool', '/p/beta/SKILL.md'), stub('gamma-tool', '/p/gamma/SKILL.md')].join(SEP)
   expect(skillStubs(THREE)).toBe(want)
   expect((await $.prompt.attachment(skills(THREE))).text).toBe(want)
+  await settle()
   expect(b.events).toEqual(['entry-cut'])
 })
 
