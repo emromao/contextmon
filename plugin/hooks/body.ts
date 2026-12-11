@@ -51,6 +51,13 @@ export function isToolMessage(m: BodyMessage): boolean {
   return type !== undefined && blocksOf(m).some(b => b?.type === type)
 }
 
+/** The call message at `at` has every result of it in the next message: the form in which the first call of a body stays. */
+export function hasResults(messages: readonly BodyMessage[], at: number): boolean {
+  const next = messages[at + 1]
+  return next?.role === 'user' && isToolMessage(next)
+    && blocksOf(messages[at]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r => r?.type === 'tool_result' && r.tool_use_id === b.id))
+}
+
 export function isRider(m: BodyMessage): boolean {
   if (m.role === 'system') return true
   if (m.role !== 'user') return false

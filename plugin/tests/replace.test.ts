@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { runsIn, turnsOf } from '../hooks/body'
-import { planJump, USER_TEXT_LABEL, wrapNote } from '../hooks/notes'
+import { planJump, wrapNote } from '../hooks/notes'
 import { replace, replaceStored } from '../hooks/replace'
 import { a, call, res, sys, tcall, u } from './fetchhelp'
 
@@ -17,10 +17,10 @@ test('the kept pair is no waiting run', () => {
   expect(runsIn(out, { start: 0, end: out.length }, indices)).toEqual([])
   expect(turnsOf(out, indices).length).toBe(turnsOf(messages, new Set()).length)
 })
-test('a stored run with no kept flag at the first assistant message takes the note shape', () => {
+test('a stored run with no kept flag at the first assistant message takes a user note before the system message', () => {
   const { messages: out, notes } = replaceStored(messages, [run])
-  expect([...notes.keys()]).toEqual([out[2]])
-  expect(out[2]).toEqual({ role: 'system', content: [{ type: 'text', text: run.note }, { type: 'text', text: USER_TEXT_LABEL }, { type: 'text', text: 'own' }] })
+  expect([...notes.keys()]).toEqual([out[1]])
+  expect(out.slice(0, 3)).toEqual([messages[0], { role: 'user', content: [{ type: 'text', text: run.note }, { type: 'text', text: 'own' }] }, messages[1]])
 })
 
 test('a_stored_run_that_forms_no_run_counts_as_missed', () => {

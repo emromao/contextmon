@@ -322,7 +322,7 @@ const stage = (k: number, riders: boolean): BodyMessage[] => [
 // A mark turns string content into one text block; the API reads both forms as the same text.
 const normalized = (m: BodyMessage) => strip({ ...m, content: blocksOf(m) })
 
-fetchTest('a split result on the first call leaves the system note after both marked and unmarked system messages', async f => {
+fetchTest('a split result on the first call takes a user note before the system messages, and the mark stays on the unchanged part', async f => {
   config(f)
   const pair = { role: 'assistant', content: [...tool('t1').content, ...tool('t2').content] }
   const body = [u('p0'), u('p1'), sys('one'), sys('two'), pair, big('t1'), big('t2'), tool('t3'), big('t3'), a('done'), u('next')]
@@ -331,10 +331,10 @@ fetchTest('a split result on the first call leaves the system note after both ma
   request.messages[0].content[0].cache_control = MARK
   await send(f, JSON.stringify(request))
   const messages: BodyMessage[] = out().messages
-  expect(messages.map(m => m.role)).toEqual(['user', 'user', 'system', 'system', 'system', 'assistant', 'user'])
-  expect(JSON.stringify(messages[4])).toContain('contextmon prune: 3 tool calls')
+  expect(messages.map(m => m.role)).toEqual(['user', 'user', 'user', 'system', 'system', 'assistant', 'user'])
+  expect(JSON.stringify(messages[2])).toContain('contextmon prune: 3 tool calls')
   const marks = messages.flatMap((m, i) => blocksOf(m).some(b => 'cache_control' in b) ? [i] : [])
-  expect(marks).toEqual([0, 3])
+  expect(marks).toEqual([0, 1])
   for (const i of marks) expect(messages.slice(0, i + 1).map(normalized)).toEqual(body.slice(0, i + 1).map(normalized))
 })
 
