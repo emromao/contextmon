@@ -82,7 +82,7 @@ function guardEngine(values: Record<string, unknown> = {}) {
     let r = await gen.next()
     while (r.done !== true) r = await gen.next()
   }
-  return { box, agents, logs, uiLogs, files, read, bash, agent, submit, complete, step }
+  return { call, box, agents, logs, uiLogs, files, read, bash, agent, submit, complete, step }
 }
 
 const done = (agentId: string) => ({ result: { status: 'completed', agentId, content: [{ type: 'text', text: 'found it' }] } })
@@ -155,14 +155,14 @@ test('loop_handoff_writes: a name in Always a write never counts and is never re
   expect(await k.read()).toEqual(RAN)
   noteMainStep()
   expect(await k.bash("deploy-wrap web1 'cat /etc/x'")).toEqual(RAN)
-  expect(await k.read()).toEqual(DENY)
+  expect(await k.read()).toEqual(RAN)
   const bad = guardEngine({ loopHandoffWrites: ['deploy-wrap'] })
   await bad.submit()
   await bad.bash("deploy-wrap web1 'cat /etc/x'")
   noteMainStep()
   await bad.read()
   noteMainStep()
-  expect(await bad.bash("deploy-wrap web1 'cat /etc/x'")).toEqual(DENY)
+  expect(await bad.read()).toEqual(DENY)
 })
 
 test('loop_handoff_parallel: reads in one request all run, including more than N', async () => {
@@ -313,4 +313,33 @@ test('loop_handoff_credit: a scout report books its credit against main\'s last 
   const saved = [...k.files].find(([path]) => path.includes('/contextmon/saved-'))
   expect(JSON.parse(saved![1])).toMatchObject({ handoff: credit, handoffBack: 0 })
   expect(k.logs.find(l => l.event === 'scout-return')?.tokens).toBe(Math.round(credit))
+})
+
+test('loop_handoff_stop: unknown Bash runs and Edit resets', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read(); noteMainStep()
+  await k.read(); noteMainStep()
+  expect(await k.bash('npm install')).toEqual(RAN)
+  expect(await k.bash('cat f')).toEqual(DENY)
+  expect(await k.call({ tool: 'Edit' })).toEqual(RAN)
+  expect(await k.read()).toEqual(RAN)
+})
+
+test('loop_handoff_yield: request four runs; a new prompt rearms', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.read(); noteMainStep()
+  await k.read(); noteMainStep()
+  for (let i = 0; i < 3; i++) {
+    expect(await Promise.all([k.read(), k.read()])).toEqual([DENY, REPEAT])
+    noteMainStep()
+  }
+  expect(await Promise.all([k.read(), k.read()])).toEqual([{ ...RAN, context: ['contextmon: loop handoff, no scout report came after 3 refused requests, so reads run here again for the rest of this prompt.'] }, RAN])
+  await settle()
+  expect(k.logs.map(l => l.event)).toEqual(['handoff-stop', 'handoff-stop', 'handoff-stop', 'handoff-yield'])
+  await k.submit()
+  await k.read(); noteMainStep()
+  await k.read(); noteMainStep()
+  expect(await k.read()).toEqual(DENY)
 })

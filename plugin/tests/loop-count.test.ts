@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BRIEF_FIELDS, briefGaps, briefText, countable, handoffText, isWrite } from '../hooks/handoff/count'
+import { BRIEF_FIELDS, briefGaps, briefText, countable, handoffText, isWrite, provableRead } from '../hooks/handoff/count'
 
 test('reads count, writes do not', () => {
   expect(countable('Read', {})).toBe(true)
@@ -289,4 +289,17 @@ test('the brief refusal names the gaps', () => {
   const t = briefText(['Stop', 'Known'])
   expect(t).toContain('Stop')
   expect(t).toContain('Known')
+})
+
+test('provableRead: only known reads can be refused', () => {
+  for (const cmd of ['cat a | grep b', 'git log -3', 'cd x && ls', 'sed -n 1,5p f']) expect(provableRead(cmd)).toBe(true)
+  for (const cmd of ['npm install', 'make', 'gh pr merge 3', 'curl -X DELETE u', 'bash tools/test.sh', 'cat a > out.txt', 'sed -i s/a/b/ f']) expect(provableRead(cmd)).toBe(false)
+})
+
+test('briefGaps: Markdown fields', () => {
+  for (const form of ['**F:** x', '**F**: x', '## F\nx', '1. F: x', '- **F:** x', 'lower', 'upper', '  F: x', '`F`: x', '> 2) __F__: x']) {
+    const lines = BRIEF_FIELDS.map(f => form === 'lower' ? f.toLowerCase() + ': x' : form === 'upper' ? f.toUpperCase() + ': x' : form.replace('F', f))
+    expect(briefGaps(lines.join('\n'))).toEqual([])
+  }
+  expect(briefGaps('**Goal:**\nHypothesis: none\nKnown: x\nChecks: x')).toEqual(['Goal', 'Stop'])
 })

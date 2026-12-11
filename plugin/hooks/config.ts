@@ -43,7 +43,7 @@ export const DEFAULTS: Config = {
 export type LevelTable = Record<Level, Partial<Config>>
 
 const pruneOff = {
-  loopHandoff: false, loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '',
+  loopHandoff: false,
   pruneEnabled: false, pruneIdle: false, pruneInsideTurn: false, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,

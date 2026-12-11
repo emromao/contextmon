@@ -1,8 +1,5 @@
-// Loop handoff counts model requests with reads. The read classifier and scout
-// brief checks are pure. A read (Read, Grep, Glob, and any Bash the shell parser
-// cannot prove to be a write) can be refused after that limit; a write
-// never counts and is never refused, so the guard cannot stop the main session
-// in the middle of a change. The write verbs come from contextmon's shell parser
+// Loop handoff counts model requests with reads. At the stop a Bash call is refused only when
+// every command is a known read; any other Bash call runs. The write verbs come from contextmon's shell parser
 // (bash-parse.ts): every command of a pipe or list is a Cmd of its own, and one
 // write among them makes the whole call a write. Redirects are matched on the
 // source with quoted spans and heredoc bodies dropped: their `>` is data (a
@@ -19,6 +16,8 @@ import { commands, type Cmd } from '../shorten/bash-parse'
 
 export const BRIEF_FIELDS = ['Goal', 'Hypothesis', 'Known', 'Checks', 'Stop'] as const
 
+const READ_NAMES = new Set(('cat head tail less more grep egrep fgrep rg ag ls tree fd wc stat file du df nl sort uniq cut tr awk jq yq diff cmp comm column xxd od hexdump strings basename dirname realpath readlink pwd echo printf date env printenv which whereis type id whoami hostname uname ps pgrep free uptime lsof ss netstat ip dig nslookup host ping journalctl dmesg test [ true false sleep md5sum sha1sum sha256sum zcat zgrep bat tac rev cd pushd popd export ' +
+  'git kubectl helm docker podman systemctl aws sed tar find tee mkdir cp mv').split(' '))
 const WRITE_NAMES = new Set(['rm', 'dd', 'touch', 'chmod', 'chown', 'ln', 'truncate', 'install', 'rmdir', 'shred', 'unlink', 'patch'])
 const GIT_WRITES = new Set(['commit', 'push', 'reset', 'checkout', 'merge', 'rebase', 'pull', 'fetch', 'switch', 'restore', 'clean', 'tag', 'am', 'apply', 'cherry-pick', 'revert', 'rm', 'mv', 'add', 'init', 'clone', 'gc', 'prune', 'update-ref', 'commit-tree', 'filter-branch', 'replace', 'bisect'])
 // git's global options whose value sits in the next word (`-C x`, `-c k=v`, `--git-dir x`); an
@@ -277,6 +276,14 @@ export function isWrite(command: string, always?: ReadonlySet<string>): boolean 
   return redirectsOut(shellOf(command)) || list.some(c => alwaysWrite(c, always) || writesName(c) || (c.text !== undefined && redirectsOut(shellOf(c.text))))
 }
 
+export function provableRead(command: string, always?: ReadonlySet<string>): boolean {
+  return !isWrite(command, always) && commands(command, true)?.every(c => READ_NAMES.has(c.name)) === true
+}
+
+export function refusable(tool: string, input: { command?: string }, always?: ReadonlySet<string>): boolean {
+  return tool === 'Read' || tool === 'Grep' || tool === 'Glob' || (tool === 'Bash' && typeof input.command === 'string' && provableRead(input.command, always))
+}
+
 /** True for a plain read tool or a Bash that is not a write. */
 export function countable(tool: string, input: { command?: string }, always?: ReadonlySet<string>): boolean {
   if (tool === 'Read' || tool === 'Grep' || tool === 'Glob') return true
@@ -291,9 +298,12 @@ Known: <facts and commands already run, so the scout does not repeat them>
 Checks: <what to look at, in order>
 Stop: <the condition that ends the search>`
 
+export const STOP_REFUSALS = 3
+export const yieldText = `contextmon: loop handoff, no scout report came after ${STOP_REFUSALS} refused requests, so reads run here again for the rest of this prompt.`
+
 /** The first refusal in a request: hand the remaining checks to the scout, with the brief template. */
 export function handoffText(n: number): string {
-  return `You have run read-only tool calls in ${n} model requests in this prompt. Send the remaining checks and test runs to the contextmon:scout subagent instead of running them here, with a brief in this shape:\n\n${TEMPLATE}\n\nKeep the diagnosis, the decisions and every change in this session. A follow-up to a scout goes by SendMessage, not a new Agent.`
+  return `You have run read-only tool calls in ${n} model requests in this prompt. Send the remaining checks and test runs to the contextmon:scout subagent instead of running them here, with a brief in this shape:\n\n${TEMPLATE}\n\nKeep the diagnosis, the decisions and every change in this session. A follow-up to a scout goes by SendMessage, not a new Agent. If the scout cannot start, say so and go on: after ${STOP_REFUSALS} refused requests the reads run here again.`
 }
 
 /** The note on the first read after the target is reached, once per count cycle. */
@@ -313,16 +323,19 @@ export function briefText(gaps: string[]): string {
  * do (`Checks:` then `- a`), until the next field's line. */
 export function briefGaps(prompt: string): string[] {
   const lines = prompt.split('\n')
-  // The line with an optional list marker stripped, so `- Checks: z` is the Checks line.
-  const bare = (line: string) => line.replace(/^(?:[-*+][ \t]*)?/, '')
-  // The field's head: its name, optional words before the colon (`Checks, in order:`), the colon.
-  const head = (line: string, field: string) => new RegExp(`^${field}\\b[^:]*:`).exec(bare(line))?.[0]
+  const head = (line: string, field: string) => {
+    const prefix = /^[ \t>#*_`]*(?:(?:[-*+]|\d+[.)])[ \t>#*_`]*)?/.exec(line)![0]
+    const bare = line.slice(prefix.length)
+    const match = new RegExp(`^${field}(?![a-z0-9])[^:]*:`, 'i').exec(bare) ??
+      (prefix.includes('#') ? new RegExp(`^${field}(?![a-z0-9])`, 'i').exec(bare) : null)
+    return match ? bare.slice(match[0].length) : undefined
+  }
   const at = (field: string) => lines.findIndex(line => head(line, field) !== undefined)
   const isFieldLine = (line: string) => BRIEF_FIELDS.some(f => head(line, f) !== undefined)
   return BRIEF_FIELDS.filter(field => {
     const line = at(field)
     if (line < 0) return true
-    if (bare(lines[line]!).slice(head(lines[line]!, field)!.length).trim() !== '') return false
+    if (/[^*_`\s]/.test(head(lines[line]!, field)!)) return false
     for (let i = line + 1; i < lines.length; i++) {
       if (isFieldLine(lines[i]!)) break
       if (lines[i]!.trim() !== '') return false
