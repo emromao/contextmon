@@ -38,33 +38,37 @@ const LEVEL_NAME_WIDTH = Math.max(NAME_WIDTH + 2, ...['Pruning', 'Compact sugges
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
 type SettingKey = Exclude<keyof Config, 'showAdvanced'>
 
-/** What each setting does, in 1 line beside its control: ABOUT_MAX characters at most, so it fits a narrow pane. */
-export const ABOUT_MAX = 55
+// The tag of an experimental setting, at the end of its row: 3 letters, so the description keeps its 1 line.
+export const EXPERIMENTAL_TAG = 'exp'
+/** The columns a setting row takes before its description: the mark, the name and the control, each with its gap. */
+export const ROW_LEAD = 1 + 1 + NAME_WIDTH + 1 + CONTROL_WIDTH + 1
+/** What each setting does, in 1 line beside its control: the whole row fits the 82 columns of the Saved table (the tests check each row). */
+export const ROW_MAX = 82
 export const ABOUT: Record<SettingKey, string> = {
   cpcEnabled: 'Enable the compact suggestion monitor',
   cpcThresholdTokens: 'Context tokens where the reminders start',
-  cpcTimeoutMin: 'Minutes the dialog waits; 0: until the cache deadline',
+  cpcTimeoutMin: 'Minutes the dialog waits; 0: to cache deadline',
   cpcOnTimeout: 'What an unanswered dialog does',
-  cpcRemindTokens: 'Context growth, in tokens, that sends the next reminder',
-  cpcUrgencyTokens: 'Tokens of growth after which the wording steps up',
-  cpcWorkflowTokens: 'Tokens below the threshold where a new Workflow waits',
+  cpcRemindTokens: 'Tokens of growth before the next reminder',
+  cpcUrgencyTokens: 'Tokens of growth before the wording steps up',
+  cpcWorkflowTokens: 'Tokens below threshold where a Workflow waits',
   pruneEnabled: 'Enable the prune mechanism',
-  pruneThreshold: 'Amount of accumulated tokens that triggers a prune',
+  pruneThreshold: 'Accumulated tokens that trigger a prune',
   pruneKeepTurns: 'Keep the last N finished turns untouched',
-  pruneIdle: 'Prune when a turn starts after the cache expired',
+  pruneIdle: 'Prune at turn start on an expired cache',
   pruneInsideTurn: 'Prune also inside a running turn',
-  pruneBreakEven: 'Skip a prune that costs more than it saves',
+  pruneBreakEven: 'Skip a prune that saves too little',
   pruneSubagents: 'Prune also subagent requests',
   pruneSubSilent: 'Subagent jump with no checkpoint',
-  pruneImages: 'Store old images in files and leave notes',
-  pruneAgentOutput: 'File old subagent results when pruning',
-  pruneSkills: 'File old skill bodies when pruning',
-  pruneRepeats: 'Remove older copies of repeated reminders',
-  pruneRestored: 'Replace restored file text with a note',
-  pruneRepeatParts: 'Send repeated system sections only once',
-  subBatchRule: 'Subagents get a rule to batch read-only calls',
+  pruneImages: 'Old images become files with notes',
+  pruneAgentOutput: 'File old subagent results',
+  pruneSkills: 'File old skill bodies',
+  pruneRepeats: 'Remove older copies of reminders',
+  pruneRestored: 'A note replaces restored file text',
+  pruneRepeatParts: 'Send repeated system sections once',
+  subBatchRule: 'Subagents batch read-only calls',
   entryRepeats: 'Keep 1 in 10 output style reminders',
-  entrySkills: 'Prune loaded skills after a compaction',
+  entrySkills: 'Trim skills after a compaction',
   loopHandoff: 'Loop handoff',
   loopHandoffCalls: 'Handoff target (requests)',
   loopHandoffStop: 'Hard stop at requests',
@@ -73,14 +77,14 @@ export const ABOUT: Record<SettingKey, string> = {
   coldGuardMinTokens: 'Smallest context to ask about (tokens)',
   priceWeights: 'Weights for metrics and prune break-even',
   shareStartCache: 'Cache instructions across sessions',
-  shareStartParts: 'Also cache style, agent and skill lists',
-  shareSubStart: 'Cache subagent instructions across runs',
-  scratchpadAlias: 'A short link stands in for the long scratchpad path',
+  shareStartParts: 'Cache style, agent and skill lists',
+  shareSubStart: 'Cache subagent instructions',
+  scratchpadAlias: 'A short link to the scratchpad path',
   shortenJson: 'Minify JSON without losing values',
-  shortenJsonTable: 'Show similar JSON objects as a table',
-  shortenMinChars: 'Characters an output needs before it is shortened',
-  shortenMinLines: 'Lines an output needs before it is shortened',
-  shortenMinGain: 'Percent an output must shrink, or it stays whole',
+  shortenJsonTable: 'Similar JSON objects as a table',
+  shortenMinChars: 'Smallest output to shorten (characters)',
+  shortenMinLines: 'Smallest output to shorten (lines)',
+  shortenMinGain: 'Smallest gain to shorten (percent)',
 }
 
 const EXPERIMENTAL_FG = '#c678dd'
@@ -408,13 +412,13 @@ export function registerPanel(on: On): void {
             {group.keys.map(key => (
               <Box flexDirection="column">
                 <Box flexDirection="row" gap={1}>
-                  {/* No shrink: a description too long for the row wraps in its own column and leaves the columns before it whole. */}
+                  {/* No shrink: a hint too long for the row wraps in its own column and leaves the columns before it whole. */}
                   <Box flexShrink={0}><Text color={CHANGED_FG}>{changed(key) ? '●' : ' '}</Text></Box>
                   <Box flexShrink={0}><Text>{key.padEnd(NAME_WIDTH)}</Text></Box>
                   <Box width={CONTROL_WIDTH} flexShrink={0}>{control(key)}</Box>
                   {shares[key] !== undefined ? field(shares[key]) : null}
                   <Box flexGrow={1}><Text dimColor>{v.hints[key] ? 'not in effect: ' + v.hints[key] : ABOUT[key]}</Text></Box>
-                  {(EXPERIMENTAL as readonly string[]).includes(key) ? <Box flexShrink={0}><Text color={EXPERIMENTAL_FG}>Experimental</Text></Box> : null}
+                  {(EXPERIMENTAL as readonly string[]).includes(key) ? <Box flexShrink={0}><Text color={EXPERIMENTAL_FG}>{EXPERIMENTAL_TAG}</Text></Box> : null}
                 </Box>
                 {optionRows(key)}
               </Box>
