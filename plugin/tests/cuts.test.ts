@@ -137,6 +137,22 @@ fetchTest('a new summary trims missing runs before writing the transcript copy',
   expect((await f.$.state.get({ plugin: 'contextmon', key: 'prune' })).value).toMatchObject({ state: { runs: runs.slice(2) } })
 })
 
+fetchTest('a new summary that retires the last run keeps pruning enabled', async f => {
+  const tag = STATE.replace('prune/ca-1/state.json', 'tags/ca-1.-')
+  f.files.set(tag, 'tag')
+  f.files.set(STATE, JSON.stringify({ runs: [{ first: 'old', last: 'old', note: 'old note' }], fails: 0 }))
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  const messages = [summary, a('done'), u('next')]
+  await send(f, messages)
+  expect(JSON.parse(f.files.get(STATE)!).runs).toEqual([])
+  await send(f, [...messages, a('reply'), u('again')])
+  await settle()
+  expect(f.rows.filter(row => row.event === 'prune-release')).toEqual([])
+  expect(JSON.parse(f.files.get(STATE)!).off).toBeUndefined()
+  expect(f.files.has(tag)).toBe(false)
+  expect(f.toasts.filter(t => t.includes('stored prune'))).toEqual([])
+})
+
 test('sections: exact duplicates only, within a system message', () => {
   const block = { type: 'text', text: section }
   const marked = { ...block, cache_control: {} }

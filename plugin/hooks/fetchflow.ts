@@ -696,6 +696,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const latest = await loadState($)
             const index = latest.runs.length > 1 ? runIndex(body.messages) : undefined
             const runs = latest.runs.filter(r => findRun(body.messages, r.first, r.last, index) !== undefined)
+            // Stored runs can regain a missing tag, but a tag without runs signals lost state.
+            if (runs.length === 0) await dropTags($).catch(() => undefined)
             await saveState($, { ...latest, runs, cuts: cuts.length ? cuts : undefined, restored: seen })
             if (added) cutEvents($, added.stats)
           } else if (dropped) await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined })
