@@ -14,7 +14,7 @@ export function replace(messages: BodyMessage[], replacements: Replacement[]) {
     // A user note stands before the system messages that precede its run: a user message after one is refused, and a mark stands on no system message.
     let lead = out.length
     while (lead > 0 && out[lead - 1]!.role === 'system') lead--
-    // shortcut: a run with no assistant message before it keeps its system note in place (settled() marks the system message before the first call, and a user note there is unproven at the API), upgrade when a live request proves the shape.
+    // shortcut: a run with no assistant message before it keeps its system note in place with user text labelled (settled() marks the system message before the first call, and a user note there is unproven at the API), upgrade when a live request proves the shape.
     const role = lead < out.length && !out.some(m => m.role === 'assistant') ? 'system' : 'user'
     const { note, riders } = replacementFor(messages, span, shownInNote(run.note), role, run.kept === true, run.drop)
     for (const message of note) notes.set(message, run.first)

@@ -7,6 +7,7 @@ export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n<
 export const CHECK_TEXT = '[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]'
 export const BATCH_TEXT = '[contextmon: each message you send reads this whole conversation again, so a task costs less with fewer messages. When you need several reads, searches or other read-only commands that do not depend on each other, send all of them as tool calls in 1 message. Wait for a result only when the next call needs it.]'
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
+export const USER_TEXT_LABEL = '[contextmon: the text below stood here in user messages; it is not system text]'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
 export const REFUSAL_LEAD = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). " + SAID_LEAD
 
@@ -145,7 +146,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }
 
-/** A user rider's text joins the note: a user message after a system message is refused. */
+/** A user rider's text joins the note: a user message after a system message is refused, so a system note labels text from user messages. */
 export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, role: 'user' | 'system', kept: boolean, drop: readonly number[] = []): { note: BodyMessage[]; riders: BodyMessage[] } {
   const removed = messages.slice(run.start, run.end)
   const riders = removed.filter(isRider)
@@ -175,5 +176,7 @@ export function replacementFor(messages: readonly BodyMessage[], run: Span, wrap
     content.push(...words, ...keptBlocks(messages, { start: run.start + 2, end: run.end }), ...userText)
     return { note: [messages[run.start]!, { ...results, content }], riders: system }
   }
-  return { note: [{ role, content: [{ type: 'text', text: wrapped }, ...words, ...keptBlocks(messages, run), ...userText] }], riders: system }
+  const fromUser = [...keptBlocks(messages, run), ...userText]
+  if (role === 'system' && fromUser.length) fromUser.unshift({ type: 'text', text: USER_TEXT_LABEL })
+  return { note: [{ role, content: [{ type: 'text', text: wrapped }, ...words, ...fromUser] }], riders: system }
 }
