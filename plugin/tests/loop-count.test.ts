@@ -16,6 +16,13 @@ test('reads count, writes do not', () => {
   expect(countable('Agent', {})).toBe(false)
 })
 
+test('awk reads only with a known non-writing program', () => {
+  expect(provableRead("awk '{print $1}' input")).toBe(true)
+  for (const command of [`awk '{print > "out"}'`, `awk '{print | "cat"}'`, `awk '{system("date")}'`, "awk -i inplace '{print}' data", 'awk -f script', 'awk "$program"']) {
+    expect(isWrite(command)).toBe(true)
+  }
+})
+
 test('a command name in the always-a-write set makes the call a write', () => {
   const always = new Set(['deploy-wrap'])
   const wrapped = "sudo -u ops /usr/local/bin/deploy-wrap web1 'cat /etc/x'"

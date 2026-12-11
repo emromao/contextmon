@@ -36,6 +36,7 @@ describe('peel', () => {
 
 test('a pipeline of views reads files, a mixed command does not', () => {
   expect(viewsFiles('cd x; cat a | head; echo ---; nl b')).toBe(true)
+  expect(viewsFiles('echo ${x/$(printf /; date)/z}; cat file')).toBe(false)
   expect(viewsFiles('cat a; ./worker')).toBe(false)
 })
 

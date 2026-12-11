@@ -132,10 +132,10 @@ test('kept false takes the note shape', () => {
 const lead = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:"
 
 test('a refusal comment is labelled as result text and capped', () => {
-  const comment = 'c'.repeat(3000)
+  const comment = 'c'.repeat(999) + '\u{10000}'
   const result = (id: string, content: unknown): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: true }] })
   const messages = [u('p'), call('t1'), result('t1', 'error'), call('t2'), result('t2', [{ type: 'text', text: lead }, { type: 'image' }, { type: 'text', text: comment }])]
-  const words = { type: 'text', text: "[the refused call's result said] " + JSON.stringify(comment.slice(0, 1000)) }
+  const words = { type: 'text', text: "[the refused call's result said] " + JSON.stringify(comment.slice(0, 999)) }
   for (const kept of [false, true]) {
     for (const refusal of [messages[4]!, result('t2', lead + '\n' + comment)]) {
       const { note } = replacementFor([...messages.slice(0, 4), refusal], { start: 1, end: 5 }, N, kept)

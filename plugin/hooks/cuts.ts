@@ -178,11 +178,9 @@ export function imageWriter($: EngineInterface, file: string) {
     const image = imageOf(block)
     if (!image || image.data.length > MAX_IMAGE_CHARS || image.data.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(image.data)) return
     const path = file.replace(/\/p(\d+)\.md$/, '/i$1-' + ++n + '.' + image.ext)
-    try {
-      // A crash in this write leaves a partial file that no note names: the state is saved after it.
-      await $.fs.write(path, { base64: image.data })
-      return path
-    } catch { /* A failed archive leaves the block whole. */ }
+    // A crash in this write leaves a partial file that no note names: the state is saved after it.
+    await $.fs.write(path, { base64: image.data })
+    return path
   }
 }
 

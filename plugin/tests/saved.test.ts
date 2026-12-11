@@ -196,6 +196,16 @@ test('sweepOld removes an old folder after its tags, never the own session or an
   expect(f.runs.find(argv => argv[0] === 'find' && argv[1] === ROOT)).toEqual(['find', ROOT, '-mindepth', '1', '-maxdepth', '1', '-type', 'd', '-mtime', '+30'])
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([['rm', '-f', '--', TAGS + '/old1.t1', TAGS + '/old1.t2'], ['rm', '-rf', '--', ROOT + '/old1']])
 })
+test('unreadable state stops deletion unless its own folder will be deleted', async () => {
+  for (const name of ['old1', 'ca-1']) {
+    const f = sweepFake()
+    f.files.set(ROOT + '/' + name + '/state.json', '{')
+    const list = f.$.fs.list
+    f.$.fs.list = async path => path === ROOT ? [{ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+    await sweepOld(f.$, 'ca-1')
+    expect(f.runs.some(argv => argv[1] === '-rf')).toBe(name === 'old1')
+  }
+})
 test('sweepOld keeps the folder when a tag removal fails', async () => {
   const f = sweepFake(argv => argv[0] === 'rm' && argv[1] === '-f' ? { exitCode: 1 } : undefined)
   await sweepOld(f.$, 'ca-1')

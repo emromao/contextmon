@@ -189,6 +189,14 @@ fetchTest('images in removed results go to disk without a stored cut', async f =
   expect(f.rows.find(row => row.event === 'prune-cut' && row.reason === 'image 1')?.tokens).toBe(1600)
 })
 
+fetchTest('an image write failure keeps the run', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, [u('before'), call('a'), { role: 'user', content: [{ ...blocksOf(res('a'))[0]!, content: [image] }] }, a('done'), u('open')])
+  expect(JSON.parse(f.files.get(STATE)!).runs).toEqual([])
+  expect(f.files.has(P1)).toBe(false)
+}, { writeFails: P1.replace('p1.md', 'i1-1.png') })
+
 test('a sole reminder stays and near misses are not candidates', () => {
   const messages = [u(reminder)], [c] = candidates(messages)
   expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }], messages)).toEqual(messages)

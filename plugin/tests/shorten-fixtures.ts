@@ -252,7 +252,7 @@ export const PYTEST_FAIL = [
   "E       Failed: DID NOT RAISE <class 'shop.errors.RefundError'>", '', 'tests/test_refunds.py:17: Failed',
   `${'='.repeat(31)} warnings summary ${'='.repeat(31)}`, 'tests/test_orders03.py::test_list_items',
   "  /work/shop/.venv/lib/python3.12/site-packages/httpx/_models.py:408: DeprecationWarning: Use 'content=<...>' to upload raw bytes/text content.", '',
-  '-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html', `${'='.repeat(27)} short test summary info ${'='.repeat(28)}`,
+  '-- Docs: https://docs.example.org/en/stable/how-to/capture-warnings.html', `${'='.repeat(27)} short test summary info ${'='.repeat(28)}`,
   'FAILED tests/test_orders.py::test_order_total - assert 24.97 == 24.98',
   "FAILED tests/test_refunds.py::test_refund_rejects_closed - Failed: DID NOT RAISE <class 'shop.errors.RefundError'>",
   "ERROR tests/test_export.py::test_export_csv - PermissionError: [Errno 13] Permission denied: '/tmp/pytest-of-ci/pytest-0/export0'",
@@ -290,7 +290,7 @@ const scHit = (i: number) => {
   const fix = code === 'SC2086' ? ['', 'Did you mean:', 'cp "$SRC" /srv/app/'] : []
   return ['', `In ${pick(['deploy.sh', 'backup.sh', 'lib/common.sh'], i)} line ${10 + i * 7}:`, src, `${' '.repeat(col)}^${'-'.repeat(width - 2)}^ ${code} (${level}): ${msg}`, ...fix]
 }
-export const SHELLCHECK_OUT = [...range(24).flatMap(scHit), '', 'For more information:', ...SC.map(([code, , msg]) => `  https://www.shellcheck.net/wiki/${code} -- ${msg.slice(0, 40)}...`)].join('\n')
+export const SHELLCHECK_OUT = [...range(24).flatMap(scHit), '', 'For more information:', ...SC.map(([code, , msg]) => `  https://www.example.org/wiki/${code} -- ${msg.slice(0, 40)}...`)].join('\n')
 
 
 const hunk = (f: number, h: number) => [
