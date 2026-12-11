@@ -80,7 +80,15 @@ test('priceOf finds the row inside a longer id, then the first row of the family
   expect(priceOf('vendor/claude-opus-4-8@a')).toEqual(priceOf('claude-opus-4-8'))
   expect(priceOf('claude-haiku')).toEqual(priceOf('claude-haiku-5-5'))
   expect(priceOf('fable')).toEqual(priceOf('claude-fable-5-2'))
-  expect(priceOf('claude-opus-4-1')).toEqual(PRICE)
+  try {
+    // Under list the first Opus row and a model of no row differ in the read weight.
+    usePrices('list')
+    expect(priceOf('claude-opus-4-1').read).toBe(0.05)
+    // A family word inside another word names no family.
+    expect([priceOf('vendor/octopus-1').read, priceOf('opustools').read]).toEqual([0.1, 0.1])
+  } finally {
+    usePrices('plan')
+  }
 })
 test('a share below 0.1% fits the 8 columns the panel draws', () => {
   const t = { ...parseSaved('{"v":4}'), cost: 1_000_000, gain: 50_000, rerun: 9 }
