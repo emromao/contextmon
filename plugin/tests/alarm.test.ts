@@ -3,7 +3,7 @@ import type { EngineInterface, HookFor, On } from 'claude-code'
 
 import { registerCache, resetCache } from '../hooks/cache'
 import { registerFlow } from '../hooks/flow'
-import { fake } from './fake'
+import { fake, settle } from './fake'
 
 function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
   let stepHook!: HookFor<'turn.step'>
@@ -27,6 +27,7 @@ function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
     const stream = Object.assign((async function* () { return result })(), { result: Promise.resolve(result) })
     const output = await stepHook($, input, (() => stream) as never).next()
     expect(output.value).toBe(result)
+    await settle()
   }
   return { reset: resetCache, step, rows, toasts, debug, wait: (ms: number) => { now += ms } }
 }

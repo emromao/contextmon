@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { coldGuard } from '../hooks/coldguard'
 import { checked } from '../hooks/config'
-import { fake } from './fake'
+import { fake, settle } from './fake'
 
 const prompt = { text: 'hello', origin: { kind: 'composer' } } as PromptSubmitInput
 const drop = { drop: 'Not sent: the cache is cold. Your text is back in the prompt.' }
@@ -14,6 +14,7 @@ async function submit(o: { last?: number; timestamp?: string; tokens?: number; o
   Object.assign(f.$.session, { usage: async () => ({ context: { tokens: o.tokens ?? 100000 } }) })
   Object.assign(f.$.ui, { ask: async (...args: unknown[]) => { asks.push(args); if (o.answer === 'reject') throw Error('closed'); return o.answer ?? 'Send' } })
   const result = await coldGuard(f.$, { ...prompt, ...o.prompt }, o.last)
+  await settle()
   return { result, asks, events: f.rows.map(r => [r.event, r.tokens, r.reason, r.ttl]) }
 }
 

@@ -26,7 +26,7 @@ export async function coldGuard($: EngineInterface, e: PromptSubmitInput, lastMs
   const question = `Cache cold (TTL ${ttl}): this send re-caches ~${Math.round(tokens / 1000)}K tokens. Send it?`
   const cancel = e.attachments?.length ? 'Cancel (attachments are lost)' : 'Cancel'
   const choice = await $.ui.ask(question, ['Send', cancel]).then(answer => answer === 'Send' ? 'send' : 'cancel', () => 'error')
-  await logEvent($, 'cold-ask', tokens, choice, undefined, { ttl })
+  void logEvent($, 'cold-ask', tokens, choice, undefined, { ttl })
   // An ask that fails sends: a broken dialog must not block every prompt.
   if (choice === 'cancel') return { drop: 'Not sent: the cache is cold. Your text is back in the prompt.' }
 }

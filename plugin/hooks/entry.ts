@@ -42,7 +42,7 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
     const chars = e.text.length - text.length
     const tokens = estimateChars(chars)
     void addBy($, 'entrySkills', tokens)
-    await logEvent($, 'entry-cut', tokens, `skills ${chars}`, e.agentId)
+    void logEvent($, 'entry-cut', tokens, `skills ${chars}`, e.agentId)
     return text
   }
   if (!cfg.entryRepeats) return undefined
@@ -58,7 +58,7 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
   if (seen % 10 === 0) return undefined
   const tokens = estimateChars(e.text.length)
   void addBy($, 'entryRepeats', tokens)
-  await logEvent($, 'entry-cut', tokens, `style ${e.text.length}`, e.agentId)
+  void logEvent($, 'entry-cut', tokens, `style ${e.text.length}`, e.agentId)
   return null
 }
 
