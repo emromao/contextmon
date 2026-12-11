@@ -14,7 +14,7 @@ import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, se
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
 import { TTL_MS } from './rules'
-import { moveStartMark, startSizes } from './startmark'
+import { markSubStart, moveStartMark, startSizes } from './startmark'
 import { fault, readSwitches, resetSwitches } from './switches'
 
 export const FETCH_TEXT = {
@@ -35,7 +35,7 @@ let skipped: string | undefined
 let told: string | undefined
 let settings: { config: Config; at: number; refreshing?: boolean } | undefined
 let settingsRead = 0
-let sharedRefused = false, noMark = false
+let sharedRefused = false, subStartRefused = false, noMark = false
 let lastMainAt: number | undefined
 let session: string | undefined
 const emptyCounts = () => ({ all: 0, checked: 0, main: 0 })
@@ -445,7 +445,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         session = id
         lastMainAt = undefined
         batchRuled.clear()
-        sharedRefused = noMark = false
+        sharedRefused = subStartRefused = noMark = false
         counts = emptyCounts()
         durationsMs.length = 0
       }
@@ -771,14 +771,16 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const ruled = withBatchRule(rewritten ?? text, agent, late?.subBatchRule === true)
     const outgoing = ruled ?? rewritten
     // A subagent request never takes the main start mark, whatever its system text says.
-    const moved = share && !sharedRefused && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
+    const main = share && !sharedRefused && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
+    const moved = main ?? (late?.shareSubStart && !subStartRefused ? markSubStart(outgoing ?? text, agent) : undefined)
     const plain = outgoing === undefined ? e : withBody(e, outgoing)
     checkAbort()
     const first = await next(moved === undefined ? plain : withBody(e, moved))
     const refused = first.value?.status
     if (moved !== undefined && refused !== undefined && refused < 400) {
       start = startSizes(outgoing ?? text, moved)
-      if (start) noteSent(agent, { left: bodyTokens(moved), removed: 0, over: 0, ceiling: 0, readback: false, start })
+      // A subagent with no agent header has no stream of its own to credit.
+      if (start && (main !== undefined || agent !== undefined)) noteSent(agent, { left: bodyTokens(moved), removed: 0, over: 0, ceiling: 0, readback: false, start })
     }
     if ((moved === undefined && ruled === undefined) || (refused !== 400 && refused !== 401 && refused !== 403 && refused !== 413 && refused !== 422)) return first
     if (ruled !== undefined) {
@@ -796,7 +798,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     logError($, `contextmon: shared start: status ${refused}, sent again without the moved mark`)
     checkAbort()
     const again = await next(plain)
-    if (again.value !== undefined && again.value.status < 400) sharedRefused = true
+    if (again.value !== undefined && again.value.status < 400) main === undefined ? subStartRefused = true : sharedRefused = true
     return again
   }
   if (!r) return send()

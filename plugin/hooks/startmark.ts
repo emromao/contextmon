@@ -1,5 +1,5 @@
 import { bodyTokens } from './saved'
-import { blocksOf, bodyKind, parseBody, type Body } from './body'
+import { blocksOf, bodyKind, isSubagent, parseBody, type Body } from './body'
 
 const MOVED = /^(?:# Output Style|# Language\b|Available agent types for the Agent tool:|The following skills are available)/
 const SECTION = /^(?:# |The following (?:deferred tools|MCP servers|skills) |Available agent types )/
@@ -61,12 +61,32 @@ export function moveStartMark(text: string, sections = false): string | undefine
   return JSON.stringify(body)
 }
 
+/** A subagent's request text with 1 more cache mark, on the last instruction block at the start of the first message, so the next run with the same instructions reads them from the cache. No text moves and every other mark stays; undefined when the request does not fit. */
+export function markSubStart(text: string, agent?: string): string | undefined {
+  const body = parseBody(text)
+  if (!body || !isSubagent(body, agent) || !Array.isArray(body.system)) return undefined
+  const user = body.messages[0]
+  const blocks = user?.role === 'user' && Array.isArray(user.content) ? user.content : []
+  let lead = 0
+  while (blocks[lead]?.type === 'text' && typeof blocks[lead]!.text === 'string' && (blocks[lead]!.text as string).startsWith('<system-reminder>')) lead++
+  const target = blocks[lead - 1]
+  // The task text must follow: the mark of the block that ends the message is the engine's.
+  if (!target || lead === blocks.length || 'cache_control' in target) return undefined
+  const source = body.system.findLast(b => b?.cache_control && typeof b.cache_control === 'object' && !Array.isArray(b.cache_control) && !('scope' in b.cache_control))
+  // The API takes 4 marks in 1 request; a quote inside a text is escaped, so only a real mark matches.
+  if (!source || (text.match(/"cache_control":/g)?.length ?? 0) > 3) return undefined
+  target.cache_control = source.cache_control
+  return JSON.stringify(body)
+}
+
 export function startSizes(original: string, moved: string): { base: number; block: number; sections: number; fresh: boolean } | undefined {
   const before = parseBody(original), after = parseBody(moved)
   const first = after?.messages[0]?.content
-  if (!Array.isArray(before?.system) || !Array.isArray(after?.system) || !Array.isArray(first) || !first[0]) return undefined
+  // The marked block ends the part a later start can read.
+  const end = Array.isArray(first) ? first.findIndex(b => b && typeof b === 'object' && 'cache_control' in b) : -1
+  if (!Array.isArray(before?.system) || !Array.isArray(after?.system) || !Array.isArray(first) || end < 0) return undefined
   const size = (part: unknown) => bodyTokens(JSON.stringify(part))
   const tools = before.tools === undefined ? 0 : size(before.tools)
   const base = tools + size(before.system)
-  return { base, block: Math.max(0, tools + size(after.system) + size(first[0]) - base), sections: after.system.length > before.system.length ? size(after.system.at(-1)) : 0, fresh: !after.messages.some(m => m.role === 'assistant') }
+  return { base, block: Math.max(0, tools + size(after.system) + first.slice(0, end + 1).reduce((sum, b) => sum + size(b), 0) - base), sections: after.system.length > before.system.length ? size(after.system.at(-1)) : 0, fresh: !after.messages.some(m => m.role === 'assistant') }
 }

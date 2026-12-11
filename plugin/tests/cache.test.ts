@@ -265,6 +265,22 @@ test('only the first live request credits shared start reads, split by section s
   expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-shared.json')!)).toMatchObject({ shared: 20 * (PRICE.write1h - PRICE.read), by: { shareStartParts: 5, shareStartCache: 15 } })
 })
 
+test('a subagent start credits its read under shareSubStart, at the 5-minute write price', async () => {
+  resetCache()
+  const f = fake({ id: 'substart' })
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  for (const index of [0, 1]) {
+    await hook(f.$, { turnId: 't', index, model: 'm', messageCount: 1, agentId: 'ag1' }, (() => {
+      noteSent('ag1', { left: 50, removed: 0, over: 0, ceiling: 0, readback: false, start: { base: 30, block: 25, sections: 0, fresh: true } })
+      return (async function* () { return { usage: { cache_read_input_tokens: 50 } } })()
+    }) as never).next()
+    await settle()
+  }
+  const shared = 20 * (PRICE.write5m - PRICE.read)
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-substart.json')!)).toMatchObject({ shared, by: { shareSubStart: 20 }, sub: { shared } })
+})
+
 test('a request after a plugin reload credits no shared start: its body already holds an answer', async () => {
   resetCache()
   const f = fake({ id: 'reload' })

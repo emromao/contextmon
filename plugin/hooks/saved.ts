@@ -186,7 +186,7 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
     const settled = dayOf(now - SETTLE_MS)
-    const daily = new Map<string, { total: Saved; split: boolean; bare: boolean; main: Saved; sub: Saved }>()
+    const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
       if (day === undefined || day < firsts[firsts.length - 1]!) continue
@@ -207,10 +207,8 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       for (const [kind, add] of Object.entries(one.shorten ?? {})) {
         spans.forEach((s, i) => { if (day >= firsts[i]!) tally(s.shorten, kind, add) })
       }
-      const sum = daily.get(day) ?? { total: zero(), split: false, bare: false, main: zero(), sub: zero() }
-      // A priced file with no plain sum comes from a version before the sum: the day's sum would hold a part of the day.
-      // shortcut: a file that an older and a newer version both wrote holds a part unseen; count plain requests when that matters.
-      if (one.steps > 0 && one.plain === 0) sum.bare = true
+      const sum = daily.get(day) ?? { total: zero(), split: false, main: zero(), sub: zero() }
+      // A file from a version before the plain sum adds 0: the token rows count the sessions that hold a sum.
       addTo(sum.total, one)
       if (one.sub) {
         sum.split = true
@@ -220,7 +218,6 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       daily.set(day, sum)
     }
     for (const [day, one] of daily) {
-      if (one.bare) for (const part of [one.total, one.main, one.sub]) part.plain = part.plainCut = part.plainOver = 0
       spans.forEach((s, i) => {
         if (day < firsts[i]!) return
         s.days++
@@ -320,8 +317,8 @@ const share = (n: number, of: number): string => {
   const p = (100 * Math.abs(n)) / of
   return `${n < 0 ? '−' : ''}${p > 0 && p < 0.1 ? (n < 0 ? '<.1' : '<0.1') : digits(p)}%`
 }
-// A value fits 11 columns and a share 8 ("(−<.1%)"; a negative one drops the 0 for fewer symbols); both align right. The panel draws each field at that width.
-const withShare = (v: string, p: string): string => `${v.padStart(11)} ${p && `(${p})`.padStart(8)}`.trimEnd()
+// A value fits 7 columns ("−$9.99", "1234567") and a share 8 ("(−<.1%)"; a negative one drops the 0 for fewer symbols); both align right. The panel draws each field at that width.
+const withShare = (v: string, p: string): string => `${v.padStart(7)} ${p && `(${p})`.padStart(8)}`.trimEnd()
 /** 1 weighted token in US dollars: the weights count in uncached input tokens of Claude Opus 5.5, $4 per 1M tokens (see MODELS). */
 export const USD_PER_WEIGHTED = 4 / 1e6
 // Below $10 with cents, from $10 as a short whole number: $0.02, $544, $1.3k.
@@ -339,7 +336,7 @@ export function savedTable(spans: unknown): string[] {
   if (!Array.isArray(spans)) return ['Saved: unknown, the read failed']
   const s = spans as SavedSpan[]
   if (s.every(x => x.days === 0)) return ['Saved: no data yet']
-  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(22)).join('')).trimEnd()
+  const renderRow = (label: string, cell: (x: SavedSpan) => string) => (label.padEnd(22) + s.map(x => '│ ' + cell(x).padEnd(18)).join('')).trimEnd()
   const table = (title: string, days: (x: SavedSpan) => number, pick: (x: SavedSpan) => Saved, spanHead = false) => {
     const row = (label: string, f: (t: Saved) => string) => renderRow(label, x => days(x) === 0 ? '—' : f(pick(x)))
     const before = (t: Saved) => Math.max(0, (t.plain ?? 0) + (t.plainCut ?? 0) - (t.plainOver ?? 0))
@@ -355,9 +352,9 @@ export function savedTable(spans: unknown): string[] {
       // Only the first table names the spans.
       spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
       tokens('Tokens before cmon', before),
-      tokens('Tokens after cmon', t => t.plain ?? 0, t => share((t.plainOver ?? 0) - (t.plainCut ?? 0), before(t))),
+      tokens('Tokens after cmon', t => t.plain ?? 0, t => share((t.plainCut ?? 0) - (t.plainOver ?? 0), before(t))),
       cost('Cost before cmon', baseCost, () => ''),
-      cost('Cost after cmon', t => t.cost ?? 0, t => share(-netSaved(t), baseCost(t))),
+      cost('Cost after cmon', t => t.cost ?? 0, t => share(netSaved(t), baseCost(t))),
       cost('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
       cost('  Shared start', t => t.shared ?? 0),
       cost('  Cache rewrites', t => -(t.rewrite ?? 0)),
@@ -365,8 +362,8 @@ export function savedTable(spans: unknown): string[] {
       cost('  Shortened', t => (t.short ?? 0) - (t.shortBack ?? 0)),
       cost('  Compactions avoided', t => t.avoided ?? 0),
       cost('  Loop handoff', t => (t.handoff ?? 0) - (t.handoffBack ?? 0)),
-      ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(11))] : []),
-      row('Requests priced', t => String(t.steps ?? 0).padStart(11)),
+      ...(spanHead ? [row('Subagent results cut', t => short(t.agent ?? 0).padStart(7))] : []),
+      row('Requests priced', t => String(t.steps ?? 0).padStart(7)),
     ]
   }
   // A span from an older version has no split until the pane reads the files again.

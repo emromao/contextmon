@@ -27,12 +27,12 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
 })
 
 test('experimental settings are off by default', () => {
-  expect(EXPERIMENTAL).toContain('pruneSubagents')
-  for (const level of ['off', 'low', 'medium'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: false, pruneBreakEven: false, subBatchRule: false, pruneRepeats: false })
-  for (const level of ['high', 'max'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: true, pruneBreakEven: true, subBatchRule: true, pruneRepeats: true })
+  expect(EXPERIMENTAL).toContain('pruneSubSilent')
+  for (const level of ['off', 'low', 'medium'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: false, pruneBreakEven: false, subBatchRule: false, pruneRepeats: false, shareSubStart: false, scratchpadAlias: false })
+  for (const level of ['high', 'max'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: true, pruneBreakEven: true, subBatchRule: true, shareSubStart: true, scratchpadAlias: true })
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubSilent: false })
-  expect(PRUNE_LEVELS.high).toMatchObject({ entrySkills: false, pruneRepeatParts: false })
-  expect(PRUNE_LEVELS.max).toMatchObject({ entrySkills: true, pruneRepeatParts: true })
+  expect(PRUNE_LEVELS.high).toMatchObject({ entrySkills: false, pruneRepeatParts: false, pruneRepeats: false })
+  expect(PRUNE_LEVELS.max).toMatchObject({ entrySkills: true, pruneRepeatParts: true, pruneRepeats: true })
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
@@ -52,7 +52,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
   for (const [raw, expected] of [['plan', 'plan'], ['list', 'list'], ['other', 'plan']]) expect(parseConfig(JSON.stringify({ priceWeights: raw })).priceWeights).toBe(expected)
-  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
+  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, shareSubStart: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdTokens":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindTokens":4,"cpcUrgencyTokens":"20","cpcWorkflowTokens":200001}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdTokens":20000.6}').cpcThresholdTokens).toBe(20001)
@@ -191,9 +191,8 @@ test('configNotes: unknown keys, refused values and old keys that do not convert
   for (const text of [undefined, '', '[1]', 'null', '{bad']) expect(configNotes(text)).toEqual([])
 })
 
-test('no Pruning level below max sets scratchpadAlias; max turns it off', () => {
-  for (const level of ['off', 'low', 'medium', 'high'] as const) expect('scratchpadAlias' in PRUNE_LEVELS[level]).toBe(false)
-  expect(PRUNE_LEVELS.max.scratchpadAlias).toBe(false)
+test('high and max turn scratchpadAlias on; the lower Pruning levels turn it off', () => {
+  for (const level of LEVELS) expect(PRUNE_LEVELS[level].scratchpadAlias).toBe(level === 'high' || level === 'max')
 })
 
 test('pruning levels preserve handoff settings', () => {
