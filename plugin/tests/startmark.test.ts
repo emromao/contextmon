@@ -171,6 +171,56 @@ fetchTest('shareStartCache on: a refused request goes again with the mark in its
   expect(sent).toHaveLength(4)
   expect(sent.slice(2)).toEqual(given.slice(1))
 }, on)
+fetchTest('shareStartCache on: a request refused with 403 goes again with the mark in its old place, and the next one keeps it there', async f => {
+  answers.push(403, 200)
+  const result = await send(f, START)
+  expect(sent.length).toBe(2)
+  expect(sentBody(0).messages[0].content[0].cache_control).toEqual(MARK)
+  expect(sent[1]).toBe(given[0])
+  expect(result.value.status).toBe(200)
+  await send(f, START)
+  expect(sent[2]).toEqual(given[1])
+}, on)
+fetchTest('shareStartCache on: a moved mark refused twice with 403 returns the 403, and the next request moves the mark again', async f => {
+  answers.push(403, 403)
+  const result = await send(f, START)
+  expect(sent.length).toBe(2)
+  expect(sent[1]).toBe(given[0])
+  expect(result.value.status).toBe(403)
+  await send(f, START)
+  expect(sentBody(2).messages[0].content[0].cache_control).toEqual(MARK)
+}, on)
+fetchTest('shareStartCache on: a rewritten request leaves without its Content-Length header', async f => {
+  const event = eventOf(bodyOf(START))
+  Object.assign(event.init.headers, { 'Content-Length': '443' })
+  await dispatch(f, event)
+  expect(sent[0]).not.toBe(given[0])
+  expect(sent[0]!.init.headers).toEqual({ a: 'b' })
+}, on)
+fetchTest('shareStartCache on: a rewritten request drops Content-Length from a record of another realm', async f => {
+  const event = eventOf(bodyOf(START))
+  // A record whose prototype is another null-prototype object stands in for a record built in another realm.
+  event.init.headers = Object.assign(Object.create(Object.create(null)), { 'Content-Length': '443', a: 'b' })
+  await dispatch(f, event)
+  expect(sent[0]!.init.headers).toEqual({ a: 'b' })
+}, on)
+fetchTest('shareStartCache on: a rewritten request forwards headers that are no plain record as the same object', async f => {
+  class Headers { a = 'b'; 'Content-Length' = '443' }
+  const event = eventOf(bodyOf(START))
+  const headers = new Headers()
+  event.init.headers = headers
+  await dispatch(f, event)
+  expect(sent[0]).not.toBe(given[0])
+  expect(sent[0]!.init.headers).toBe(headers)
+}, on)
+fetchTest('shareStartCache off: a request that leaves unchanged keeps its Content-Length header', async f => {
+  const event = eventOf(bodyOf(START))
+  Object.assign(event.init.headers, { 'Content-Length': '443' })
+  const headers = event.init.headers
+  await dispatch(f, event)
+  expect(sent[0]!.init.headers).toBe(headers)
+  expect(headers).toEqual({ a: 'b', 'Content-Length': '443' })
+}, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false }) } })
 fetchTest('shareStartCache on: a pruned request also leaves with the moved mark', async f => {
   await requestPrune(f.$, { keep: 0 })
   await send(f, [u(RULES), sys(), a('a0'), u('p1'), call('t1'), res('t1'), sys(), call('t2'), res('t2'), a('A1'), u('p2')])

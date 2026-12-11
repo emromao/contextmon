@@ -414,6 +414,18 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   return { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true, readback }
 }
 
+// The fetch layer sets the length of a string body itself, so a new body drops a stale Content-Length.
+function withBody<E extends { init?: Record<string, unknown> }>(e: E, body: string): E {
+  const headers = e.init?.headers
+  const proto = typeof headers === 'object' && headers !== null ? Object.getPrototypeOf(headers) : undefined
+  // Only a plain record of any realm is copied; any other headers value goes on as the same object.
+  const record = typeof headers === 'object' && headers !== null && !Array.isArray(headers) && (proto === null || Object.getPrototypeOf(proto) === null)
+  const kept = record && Object.keys(headers).some(k => k.toLowerCase() === 'content-length')
+    ? Object.fromEntries(Object.entries(headers!).filter(([k]) => k.toLowerCase() !== 'content-length'))
+    : headers
+  return { ...e, init: { ...e.init, body, ...(kept === headers ? {} : { headers: kept }) } }
+}
+
 /** Rewrites one request at a time; undefined leaves the engine's body untouched. */
 // deny: the stored prune cannot be applied; handleFetch releases the session.
 /** The subagent id Claude Code sends on a subagent's request, when it has a plain id form. */
@@ -760,21 +772,25 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const outgoing = ruled ?? rewritten
     // A subagent request never takes the main start mark, whatever its system text says.
     const moved = share && !sharedRefused && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
-    const plain = outgoing === undefined ? e : { ...e, init: { ...e.init, body: outgoing } }
+    const plain = outgoing === undefined ? e : withBody(e, outgoing)
     checkAbort()
-    const first = await next(moved === undefined ? plain : { ...e, init: { ...e.init, body: moved } })
+    const first = await next(moved === undefined ? plain : withBody(e, moved))
     const refused = first.value?.status
     if (moved !== undefined && refused !== undefined && refused < 400) {
       start = startSizes(outgoing ?? text, moved)
       if (start) noteSent(agent, { left: bodyTokens(moved), removed: 0, over: 0, ceiling: 0, readback: false, start })
     }
-    if ((moved === undefined && ruled === undefined) || (refused !== 400 && refused !== 413 && refused !== 422)) return first
+    if ((moved === undefined && ruled === undefined) || (refused !== 400 && refused !== 401 && refused !== 403 && refused !== 413 && refused !== 422)) return first
     if (ruled !== undefined) {
-      // The batch rule must not fail a request: the body goes again 1 time without it, and the subagent goes on without the rule, so its later requests keep the start that passed.
-      batchRuled.delete(agent!)
+      // The batch rule must not fail a request: the body goes again 1 time without it, and after 400, 413 or 422 the subagent goes on without the rule, so its later requests keep the start that passed; after 401 or 403 the rule stays unless the body without it passes.
+      const auth = refused === 401 || refused === 403
+      if (!auth) batchRuled.delete(agent!)
       logError($, `contextmon: batch rule: status ${refused}, sent again without the rule`)
       checkAbort()
-      return next(rewritten === undefined ? e : { ...e, init: { ...e.init, body: rewritten } })
+      const again = await next(rewritten === undefined ? e : withBody(e, rewritten))
+      // A real authentication failure also gives 401 or 403: the rule goes only when the body without it passes.
+      if (auth && again.value !== undefined && again.value.status < 400) batchRuled.delete(agent!)
+      return again
     }
     // The moved mark must not fail a request: the body goes again 1 time with the mark in its old place, and the code below judges that answer.
     logError($, `contextmon: shared start: status ${refused}, sent again without the moved mark`)
@@ -899,7 +915,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
           return next(e)
         }
         checkAbort()
-        return next(retry && 'body' in retry ? { ...e, init: { ...e.init, body: retry.body } } : e)
+        return next(retry && 'body' in retry ? withBody(e, retry.body) : e)
       }
     }
     const id = await $.session.id()
