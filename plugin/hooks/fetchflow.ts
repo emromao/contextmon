@@ -418,8 +418,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
 function withBody<E extends { init?: Record<string, unknown> }>(e: E, body: string): E {
   const headers = e.init?.headers
   const proto = typeof headers === 'object' && headers !== null ? Object.getPrototypeOf(headers) : undefined
-  // Only a plain record is copied; any other headers value goes on as the same object.
-  const kept = (proto === Object.prototype || proto === null) && Object.keys(headers!).some(k => k.toLowerCase() === 'content-length')
+  // Only a plain record of any realm is copied; any other headers value goes on as the same object.
+  const record = typeof headers === 'object' && headers !== null && !Array.isArray(headers) && (proto === null || Object.getPrototypeOf(proto) === null)
+  const kept = record && Object.keys(headers).some(k => k.toLowerCase() === 'content-length')
     ? Object.fromEntries(Object.entries(headers!).filter(([k]) => k.toLowerCase() !== 'content-length'))
     : headers
   return { ...e, init: { ...e.init, body, ...(kept === headers ? {} : { headers: kept }) } }

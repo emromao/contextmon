@@ -197,6 +197,13 @@ fetchTest('shareStartCache on: a rewritten request leaves without its Content-Le
   expect(sent[0]).not.toBe(given[0])
   expect(sent[0]!.init.headers).toEqual({ a: 'b' })
 }, on)
+fetchTest('shareStartCache on: a rewritten request drops Content-Length from a record of another realm', async f => {
+  const event = eventOf(bodyOf(START))
+  // A record whose prototype is another null-prototype object stands in for a record built in another realm.
+  event.init.headers = Object.assign(Object.create(Object.create(null)), { 'Content-Length': '443', a: 'b' })
+  await dispatch(f, event)
+  expect(sent[0]!.init.headers).toEqual({ a: 'b' })
+}, on)
 fetchTest('shareStartCache on: a rewritten request forwards headers that are no plain record as the same object', async f => {
   class Headers { a = 'b'; 'Content-Length' = '443' }
   const event = eventOf(bodyOf(START))
