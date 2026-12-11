@@ -7,7 +7,7 @@ export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'prun
 
 export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable'] as const
 
-export const EXPERIMENTAL = ['pruneSubagents', 'pruneSubSilent', 'pruneBreakEven', ...CUT_KEYS, 'entryRepeats', 'entrySkills', 'subBatchRule', 'shareStartCache', 'shareStartParts', 'shareSubStart', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
+export const EXPERIMENTAL = ['pruneSubSilent', 'pruneRepeatParts', 'entrySkills', 'shareSubStart', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
@@ -48,14 +48,15 @@ const pruneOff = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false,
   pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false,
   shareStartCache: false, shareStartParts: false, shareSubStart: false, subBatchRule: false,
+  scratchpadAlias: false,
 }
 const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
-// high holds each switch with a passed test; entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max; scratchpadAlias waits for a bench: only max sets it, off.
-const pruneHigh = { ...pruneMedium, loopHandoff: true, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeats: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true }
+// high holds each switch with a passed test, less pruneRepeats, plus shareSubStart and scratchpadAlias; pruneRepeats, entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max.
+const pruneHigh = { ...pruneMedium, loopHandoff: true, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true, shareSubStart: true, scratchpadAlias: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
-  max: { ...pruneHigh, pruneThreshold: 2500, entrySkills: true, pruneRepeatParts: true, scratchpadAlias: false },
+  max: { ...pruneHigh, pruneThreshold: 2500, pruneRepeats: true, entrySkills: true, pruneRepeatParts: true },
 }
 export const COMPACT_LEVELS: LevelTable = {
   off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0, coldGuard: false, coldGuardMinTokens: 100000 },
