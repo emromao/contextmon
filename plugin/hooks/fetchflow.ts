@@ -414,19 +414,20 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
   return { body: rewritten, copies, pruned: stored.notes.size > 0 || jump > 0, sub: true, readback }
 }
 
-/** Rewrites one request at a time; undefined leaves the engine's body untouched. */
-// deny: the stored prune cannot be applied; handleFetch releases the session.
-/** The subagent id Claude Code sends on a subagent's request, when it has a plain id form. */
 // The fetch layer sets the length of a string body itself, so a new body drops a stale Content-Length.
 function withBody<E extends { init?: Record<string, unknown> }>(e: E, body: string): E {
   const headers = e.init?.headers
-  const plain = typeof headers === 'object' && headers !== null && !Array.isArray(headers)
-  const kept = plain && Object.keys(headers).some(k => k.toLowerCase() === 'content-length')
-    ? Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== 'content-length'))
+  const proto = typeof headers === 'object' && headers !== null ? Object.getPrototypeOf(headers) : undefined
+  // Only a plain record is copied; any other headers value goes on as the same object.
+  const kept = (proto === Object.prototype || proto === null) && Object.keys(headers!).some(k => k.toLowerCase() === 'content-length')
+    ? Object.fromEntries(Object.entries(headers!).filter(([k]) => k.toLowerCase() !== 'content-length'))
     : headers
   return { ...e, init: { ...e.init, body, ...(kept === headers ? {} : { headers: kept }) } }
 }
 
+/** Rewrites one request at a time; undefined leaves the engine's body untouched. */
+// deny: the stored prune cannot be applied; handleFetch releases the session.
+/** The subagent id Claude Code sends on a subagent's request, when it has a plain id form. */
 export function agentHeader(headers: unknown): string | undefined {
   if (typeof headers !== 'object' || headers === null) return undefined
   for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() === 'x-claude-code-agent-id') return typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : undefined
@@ -780,7 +781,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     }
     if ((moved === undefined && ruled === undefined) || (refused !== 400 && refused !== 401 && refused !== 403 && refused !== 413 && refused !== 422)) return first
     if (ruled !== undefined) {
-      // The batch rule must not fail a request: the body goes again 1 time without it, and the subagent goes on without the rule, so its later requests keep the start that passed.
+      // The batch rule must not fail a request: the body goes again 1 time without it, and after 400, 413 or 422 the subagent goes on without the rule, so its later requests keep the start that passed; after 401 or 403 the rule stays unless the body without it passes.
       const auth = refused === 401 || refused === 403
       if (!auth) batchRuled.delete(agent!)
       logError($, `contextmon: batch rule: status ${refused}, sent again without the rule`)

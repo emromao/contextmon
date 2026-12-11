@@ -197,6 +197,15 @@ fetchTest('shareStartCache on: a rewritten request leaves without its Content-Le
   expect(sent[0]).not.toBe(given[0])
   expect(sent[0]!.init.headers).toEqual({ a: 'b' })
 }, on)
+fetchTest('shareStartCache on: a rewritten request forwards headers that are no plain record as the same object', async f => {
+  class Headers { a = 'b'; 'Content-Length' = '443' }
+  const event = eventOf(bodyOf(START))
+  const headers = new Headers()
+  event.init.headers = headers
+  await dispatch(f, event)
+  expect(sent[0]).not.toBe(given[0])
+  expect(sent[0]!.init.headers).toBe(headers)
+}, on)
 fetchTest('shareStartCache off: a request that leaves unchanged keeps its Content-Length header', async f => {
   const event = eventOf(bodyOf(START))
   Object.assign(event.init.headers, { 'Content-Length': '443' })
