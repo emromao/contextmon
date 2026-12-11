@@ -365,8 +365,6 @@ export function registerPanel(on: On): void {
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
             const bad = line.startsWith('  Fetched again')
-            // The Tokens after row shows the change from its Before row: there a minus is the saving.
-            const less = line.startsWith('Tokens after')
             if (head || line === ' ') return <Text key={`saved-${i}`} bold={head} color={head ? TABLE_HEAD_FG : undefined}>{line}</Text>
             // Each value cell is a read-only field; a row with a blank label names the columns, so it stays dim.
             const [label, ...cells] = line.split('│ ')
@@ -382,7 +380,7 @@ export function registerPanel(on: On): void {
                     <Text key={`b${k}`}>{'│ '}</Text>,
                     ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(7), FIELD_FG)]),
                     <Text key={`g${k}`}> </Text>,
-                    inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') !== less ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
+                    inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
                     inShort ? null : <Text key={`s${k}`}>{'  '}</Text>,
                   ]
                 })}

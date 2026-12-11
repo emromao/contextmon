@@ -40,7 +40,7 @@ test('the token rows count plain tokens, only on the days with a plain count', (
   const span = (days: number, span: number, plainDays: number) => ({ days, span, plainDays, split: 0, total: t, main: t, sub: t })
   const rows = savedTable([span(1, 1, 1), span(3, 7, 2), span(3, 30, 0)])
   expect(cellsOf(rows, 'Tokens before cmon')).toEqual(['5k', '5k (2d)', '—'])
-  expect(cellsOf(rows, 'Tokens after cmon')).toEqual(['4k (−20%)', '4k (−20%)', '—'])
+  expect(cellsOf(rows, 'Tokens after cmon')).toEqual(['4k (20%)', '4k (20%)', '—'])
   // The weighted share keeps its weighted base: 50 of 1050.
   expect(cellsOf(rows, 'Cost after cmon')[0]).toBe('$0.00 (4.8%)')
   expect(cellsOf(rows, 'Requests priced')[0]).toBe('12')
