@@ -352,7 +352,7 @@ export function savedTable(spans: unknown): string[] {
       // Only the first table names the spans.
       spanHead ? renderRow(title, x => `${x.span} day${x.span === 1 ? '' : 's'}${days(x) > 0 && days(x) < x.span ? ` (${days(x)})` : ''}`) : title,
       tokens('Tokens before cmon', before),
-      tokens('Tokens after cmon', t => t.plain ?? 0, t => share((t.plainOver ?? 0) - (t.plainCut ?? 0), before(t))),
+      tokens('Tokens after cmon', t => t.plain ?? 0, t => share((t.plainCut ?? 0) - (t.plainOver ?? 0), before(t))),
       cost('Cost before cmon', baseCost, () => ''),
       cost('Cost after cmon', t => t.cost ?? 0, t => share(netSaved(t), baseCost(t))),
       cost('  Text removed', t => (t.gain ?? 0) - (t.loss ?? 0) + (t.alias ?? 0) - (t.aliasLine ?? 0)),
