@@ -75,6 +75,13 @@ test('priceOf weighs a model by its input price over Claude Opus 5.5', () => {
   expect(Math.round(priceOf('gpt-6.1-terra').read * 1e5)).toBe(625)
   expect([priceOf('glm-9'), priceOf(undefined)]).toEqual([PRICE, PRICE])
 })
+test('priceOf finds the row inside a longer id, then the first row of the family', () => {
+  expect(priceOf('vendor.claude-haiku-5-5-v1:0')).toEqual(priceOf('claude-haiku-5-5'))
+  expect(priceOf('vendor/claude-opus-4-8@a')).toEqual(priceOf('claude-opus-4-8'))
+  expect(priceOf('claude-haiku')).toEqual(priceOf('claude-haiku-5-5'))
+  expect(priceOf('fable')).toEqual(priceOf('claude-fable-5-2'))
+  expect(priceOf('claude-opus-4-1')).toEqual(PRICE)
+})
 test('a share below 0.1% fits the 8 columns the panel draws', () => {
   const t = { ...parseSaved('{"v":4}'), cost: 1_000_000, gain: 50_000, rerun: 9 }
   const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
