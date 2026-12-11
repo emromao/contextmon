@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, PRICE, priceOf, readSaved, savedTable, sweepOld } from '../hooks/saved'
+import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, PRICE, priceOf, readSaved, savedTable, sweepOld, usePrices } from '../hooks/saved'
 import { fake } from './fake'
 
 const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
@@ -54,6 +54,20 @@ test('readSaved counts the days with a plain count', async () => {
   f.clock.ms = DAY + 1000
   expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain])).toEqual([[1, 1, 40], [2, 1, 40], [2, 1, 40]])
 })
+test('priceOf uses the model list read ratio', () => {
+  try {
+    usePrices('list')
+    expect(priceOf('claude-fable-5-2').read).toBe(0.05)
+    expect(priceOf('claude-opus-5-5').read).toBe(0.05)
+    expect(priceOf('claude-sonnet-5-5').read).toBe(0.025)
+    expect(Math.round(priceOf('claude-haiku-5-5').read * 1e5)).toBe(250)
+    expect(priceOf('unknown').read).toBe(0.1)
+  } finally {
+    usePrices('plan')
+  }
+  expect(priceOf('claude-fable-5-2').read).toBe(0.08)
+})
+
 test('priceOf weighs a model by its input price over Claude Opus 5.5', () => {
   expect(priceOf('claude-opus-5-5')).toEqual(PRICE)
   expect(priceOf('claude-fable-5-2')).toEqual({ in: 2 * PRICE.in, read: 2 * PRICE.read, write5m: 2 * PRICE.write5m, write1h: 2 * PRICE.write1h, out: 2 * PRICE.out })

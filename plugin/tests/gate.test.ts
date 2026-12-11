@@ -34,6 +34,22 @@ fetch.fetchTest('an agent header identifies a subagent without the request line'
   expect(requestsSeen(f.s.id)).toEqual({ all: 1, checked: 1, main: 0 })
 })
 
+for (const [model, pass] of [['claude-opus-4-8', true], ['claude-fable-5-2', false]] as const) {
+  fetch.fetchTest(`the list gate prices ${model}`, async f => {
+    f.files.set('/h/.claude/contextmon/config.json', JSON.stringify({ priceWeights: 'list', pruneThreshold: 1000, pruneKeepTurns: 0, pruneBreakEven: true }))
+    const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x'.repeat(8000) }] }
+    const text = fetch.bodyOf([fetch.u('p'), fetch.call('t1'), result, fetch.a('y'.repeat(12000)), fetch.u('next')])
+    const leave = enterMainStep(1)
+    try {
+      await fetch.dispatch(f, fetch.eventOf(JSON.stringify({ ...JSON.parse(text), model })))
+    } finally {
+      leave()
+    }
+    await settle()
+    expect(f.rows.map(row => [row.event, row.reason])).toEqual([pass ? ['prune', 'turn-end'] : ['prune-skip', 'break-even']])
+  })
+}
+
 const messages = [fetch.u('p'), fetch.sys(), fetch.call('t1'), fetch.res('t1'), fetch.sys(), fetch.a('done'), fetch.u('next')]
 
 for (const [name, makeBody, jumps] of [

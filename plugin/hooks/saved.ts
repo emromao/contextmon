@@ -20,20 +20,24 @@ const SPANS = [1, 7, 30] as const
 const plan = { in: 1, read: 0.04, write5m: 2, write1h: 2, out: 5 }
 const list = { ...plan, read: 0.1, write5m: 1.25 }
 export const PRICE = { ...plan }
+let selected: 'plan' | 'list' = 'plan'
 export function usePrices(set: 'plan' | 'list'): void {
+  selected = set
   Object.assign(PRICE, set === 'plan' ? plan : list)
 }
-// Uncached input list prices (2026-12-10) over Claude Opus 5.5's $4 per 1M tokens; the first id that starts the model's id wins.
+// Model id prefix, input price over Claude Opus 5.5's $4 per 1M tokens, and cache read as a share of input (list, 2026-12-10).
 // shortcut: Claude Haiku 5.5 counts its price for prompts up to 100,000 tokens; split it when a long Haiku prompt matters.
-const MODELS: readonly [string, number][] = [['claude-fable-5-2', 2], ['claude-mythos-5-2', 2], ['claude-opus-5-5', 1], ['claude-sonnet-5-5', 0.5], ['claude-haiku-5-5', 0.025], ['claude-opus-4-8', 1.25], ['gpt-6.2-astra', 2], ['gpt-6.1-terra', 0.125]]
+const MODELS: readonly [string, number, number][] = [['claude-fable-5-2', 2, 0.025], ['claude-mythos-5-2', 2, 0.025], ['claude-opus-5-5', 1, 0.05], ['claude-sonnet-5-5', 0.5, 0.05], ['claude-haiku-5-5', 0.025, 0.1], ['claude-opus-4-8', 1.25, 0.1], ['gpt-6.2-astra', 2, 0.05], ['gpt-6.1-terra', 0.125, 0.05]]
 // OpenAI lists a cached input at 5% of the input price and an output at 5 times; it reports no cache write, so a write counts as input.
 const openai = { in: 1, read: 0.05, write5m: 1, write1h: 1, out: 5 }
-/** The weights of 1 model: OpenAI's ratios for a GPT model, else the selected set, times the model's input price; an unknown model keeps PRICE. */
+/** The weights of 1 model: GPT uses OpenAI's ratios; Claude uses the selected weights with its own list read ratio under list. Both scale by input price; unknown models keep PRICE. */
 export function priceOf(model?: string): typeof PRICE {
-  const factor = model === undefined ? undefined : MODELS.find(([id]) => model.startsWith(id))?.[1]
-  if (factor === undefined) return PRICE
-  const set = model!.startsWith('gpt-') ? openai : PRICE
-  return { in: set.in * factor, read: set.read * factor, write5m: set.write5m * factor, write1h: set.write1h * factor, out: set.out * factor }
+  const row = model === undefined ? undefined : MODELS.find(([id]) => model.startsWith(id))
+  if (!row) return PRICE
+  const [id, factor, listRead] = row
+  const set = id.startsWith('gpt-') ? openai : PRICE
+  const read = set === PRICE && selected === 'list' ? listRead : set.read
+  return { in: set.in * factor, read: read * factor, write5m: set.write5m * factor, write1h: set.write1h * factor, out: set.out * factor }
 }
 
 /** The prune alone, used for the prune switches' shares. */
