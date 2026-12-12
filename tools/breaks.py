@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Classify cache breaks from consecutive request records.
-# Version: 2
-# Last Changed: 2026-12-08 UTC
+# Version: 3
+# Last Changed: 2026-12-12 UTC
 
 import argparse
 import json
@@ -108,10 +108,14 @@ def main():
     parser = argparse.ArgumentParser(description="Classify cache breaks from local request records.")
     parser.add_argument("--days", type=int, default=3)
     days = parser.parse_args().days
-    if days < 0:
-        parser.error("--days must not be negative")
+    if days < 1:
+        parser.error("--days must be positive")
     since = time() - days * 86400
-    root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    cfg = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    if not cfg.is_dir():
+        print(f"config directory not found: {cfg}", file=sys.stderr)
+        return 1
+    root = cfg / "projects"
     totals = {scope: defaultdict(lambda: [0, 0]) for scope in ("main", "sub")}
     samples = {scope: defaultdict(list) for scope in totals}
     for path in sorted(root.rglob("*.jsonl")):

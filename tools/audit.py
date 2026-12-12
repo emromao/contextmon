@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Audit local contextmon runs for pruning, recovery, cost and failures.
-# Version: 4
-# Last Changed: 2026-12-11 UTC
+# Version: 5
+# Last Changed: 2026-12-12 UTC
 
 from __future__ import annotations
 
@@ -53,7 +53,11 @@ BASH_READ = re.compile(r"(?:cd (\S+) && )?(?:cat|head(?: -n \d+)?|tail(?: -n \d+
 def redact(text):
     home = str(Path.home())
     text = text.replace(home, "~").replace(home.replace("/", "-"), "~")
-    return re.sub(rf"\b{re.escape(getpass.getuser())}\b", "<user>", text)
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):  # a uid with no passwd row and no name in the environment
+        return text
+    return re.sub(rf"\b{re.escape(user)}\b", "<user>", text)
 
 
 def timestamp(text):
@@ -232,6 +236,9 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
         first = ts if first is None else min(first, ts)
         role = rec.get("type")
         if role == "api-request":
+            if not isinstance(rec.get("id"), (str, int)):
+                stats["parse_errors"] += 1
+                continue
             keep = rec.get("keep", 0)
             base = api.get(rec.get("base"))
             if base and base[1] == generation and keep < base[0]:
@@ -249,7 +256,11 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
         if role == "user" and not (
             rec.get("isMeta") or rec.get("isCompactSummary") or "toolUseResult" in rec
         ):
-            texts = [b["text"] for b in blocks if b.get("type") == "text" and not b["text"].startswith(SKIP)]
+            texts = [
+                t
+                for b in blocks
+                if b.get("type") == "text" and isinstance(t := b.get("text"), str) and not t.startswith(SKIP)
+            ]
             if texts:
                 turns.append(ts)
                 text = "\n".join(texts)
@@ -766,6 +777,9 @@ def main():
     if args.top < 1:
         p.error("--top must be positive")
     cfg = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    if not cfg.is_dir():
+        print(redact(f"config directory not found: {cfg}"), file=sys.stderr)
+        return 1
     runs, events, header = load(cfg, args.since)
     header.update(
         since=iso(args.since),
