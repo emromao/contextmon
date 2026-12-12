@@ -52,6 +52,7 @@ const PENDING_MAX_AGE_MS = 60 * 60_000
 let stale: string | undefined
 // Swaps and compactions of the main conversation that landed: a compaction timer that one of them overtook lost its conversation.
 let moves = 0
+let moved: 'swap' | 'compacted' = 'swap'
 
 /** Sets the pending compaction in memory and in $.state; undefined clears both. */
 async function setPending($: EngineInterface, id: string, p: Pending | undefined): Promise<void> {
@@ -212,7 +213,7 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
   // A swap (/clear, /resume, a rewind) or another compaction landed since the turn ended: the yes was for the conversation as it was.
   if (mine.moves !== moves) {
     if (taken === mine) taken = undefined
-    return logEvent($, 'dropped', p.tokens, 'overtaken')
+    return logEvent($, 'dropped', p.tokens, moved)
   }
   // A hook's { skip } is a veto: the context stays as it was.
   const failed = await $.session.compact({ instructions: p.instructions }).then(
@@ -239,6 +240,7 @@ export function registerFlow(on: On): void {
     const r = await next(e)
     if (!('skip' in r)) {
       moves++
+      moved = 'swap'
       resetCache()
       resetEntry()
       // A yes the old conversation left (a process that ended before its turn did) is no choice for this one.
@@ -259,6 +261,7 @@ export function registerFlow(on: On): void {
     const done = await next(e)
     if (e.agentId === undefined && done.messages !== undefined) {
       moves++
+      moved = 'compacted'
       try {
         const id = await $.session.id()
         // The host or the user compacted before the turn end: the yes is spent, a second compaction would summarise the summary.

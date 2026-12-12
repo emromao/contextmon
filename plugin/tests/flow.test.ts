@@ -654,7 +654,7 @@ test('a_swap_before_the_timer_drops_the_yes', async () => {
   d.timers.shift()!()
   await settle()
   expect([d.compacts, d.continues]).toEqual([0, 0])
-  expect(f.events.at(-1)).toBe('dropped')
+  expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'swap' }))
 })
 
 test('a_swap_during_the_clear_drops_the_yes', async () => {
@@ -675,7 +675,7 @@ test('a_compaction_before_the_timer_drops_the_yes', async () => {
   d.timers.shift()!()
   await settle()
   expect([d.compacts, d.continues]).toEqual([0, 0])
-  expect(f.events.at(-1)).toBe('dropped')
+  expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'compacted' }))
 })
 
 // Direct calls on this module copy: a test's bottom hook cannot answer a landed session.load.
