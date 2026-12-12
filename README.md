@@ -362,7 +362,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | `refused` | `subagent`, `idle`, `busy` or `gate` | Normal: no action. |
 | `refused` | `off` | Run `/contextmon on` if you want suggestions. |
 | `refused` | `shape` | Follow the dialog instructions in the refusal. |
-| `dropped` | No reason: a yes whose turn ended by an abort, an error or a refusal did not compact (a toast says so), or the continue prompt after a compaction was not sent because you typed first | Ask again in the next Compact dialog, or go on. |
+| `dropped` | No reason: a yes whose turn ended by an abort, an error or a refusal did not compact (a toast says so), or the continue prompt after a compaction was not sent because you typed first. `compacted`: the host or you compacted before the yes ran, so the yes was spent. `swap`: `/clear`, `/resume` or a rewind landed between the turn end and the compaction | Ask again in the next Compact dialog, or go on. |
 | `compact-failed` | `veto` or `error` | The context stayed unchanged. Try `/compact` when you are ready. |
 
 ## Stable interface
@@ -373,7 +373,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 - `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.
 - `handoff-stop` records a stopped read-only loop; `handoff-yield` records when reads resume after 3 refused requests; `handoff-brief` records a refused incomplete scout brief. `scout-return` records the scout’s model, calls and token usage. None has a reason.
 - Shortening events: `shorten` records the estimated tokens saved; `shorten-read` records a recovery with 0 tokens. Both name the cut kind in `reason`.
-- Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped` (a yes that did not compact, or a continue prompt not sent). `other` is a typed answer, which goes to Claude and compacts nothing.
+- Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped` (no reason, `compacted` or `swap`: a yes that did not compact, or a continue prompt not sent). `other` is a typed answer, which goes to Claude and compacts nothing.
 - A `cache-alarm` row, with 1 toast, marks the third miss in a row of the main loop or of 1 subagent. A request misses when it reads less than half of the prefix that the request before it left, and that prefix held at least 20,000 tokens. A request after a gap longer than the cache lifetime (the session's for the main loop, 5 minutes for a subagent) neither counts nor ends the run. `tokens` is the cache write of the third request. The reason is `<name>: 3 misses, read <n> of <prefix>`. When the engine names causes for its latest miss, the row adds `, latest miss <causes>` and the toast carries them. That miss can come from another request.
 - Prune events and reasons (`prune-read` and `prune-rerun` cover identified subagent requests too and carry the subagent ID in `agent`):
   - `prune`: `manual`, `turn-end`, `idle`, or `inside` (manual or automatic). A subagent request gives `sub-inside`, `sub-silent` or `sub-turn-end`.

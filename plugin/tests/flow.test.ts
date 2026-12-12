@@ -8,7 +8,7 @@ import { DEFAULTS } from '../hooks/config'
 import { registerFlow, thresholdOf } from '../hooks/flow'
 import { BUSY_TEXT, CONTINUE_TEXT, END_TURN_TEXT, gateText, NOT_NOW_TEXT, OFF_CHOSEN_TEXT, OFF_TEXT, SHAPE_TEXT, SUBAGENT_TEXT } from '../hooks/rules'
 import { BASH_OK, bash, compactCall, engine, start, turnEnd, typed, workflow, WORKFLOW_OK } from './engine'
-import { fake } from './fake'
+import { fake, settle } from './fake'
 
 const OPTS = [{ label: 'Yes, compact', description: 'x' }, { label: 'Next boundary' }, { label: 'Not this session' }]
 
@@ -579,6 +579,115 @@ test('a_gate_armed_dialog_at_the_threshold_minus_the_workflow_wait_opens', async
   expect(b.open.map(d => d.header)).toEqual(['Compact'])
   b.open[0]!.answer('Next boundary')
   expect((await call).context).toEqual([NOT_NOW_TEXT])
+})
+
+test('a_host_compaction_spends_the_yes', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on)
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  // The host compacts before the turn ends: the turn end must not summarise the summary.
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
+  expect(b.marks.get('pending:ca-1')).toBeNull()
+  expect((await $.tool.call(bash('more'))).result).toEqual(BASH_OK)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.length).toBe(1)
+  expect(b.continues()).toEqual([])
+  expect(b.events.at(-1)).toBe('dropped')
+})
+
+// Direct calls on this module copy: the kit skips a test's state.set hook that throws, and a test's bottom hook cannot answer a landed session.load.
+// A stored yes waits for the turn end; `timers` holds the compaction the turn end starts.
+function direct() {
+  const f = fake()
+  const hooks: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
+  registerFlow(((event: string, ...rest: unknown[]) => { hooks[event] = rest.at(-1) as never }) as On)
+  const d = { f, timers: [] as (() => void)[], compacts: 0, continues: 0, refuses: false, during: undefined as (() => Promise<unknown>) | undefined, ref: { plugin: 'contextmon', key: 'pending', id: 'ca-1' } as const }
+  const $ = {
+    ...f.$,
+    state: {
+      get: f.$.state.get,
+      set: async (...args: unknown[]) => {
+        const during = (args[0] as { key: string }).key === 'pending' ? d.during : undefined
+        if (during) {
+          d.during = undefined
+          await during()
+        }
+        if (d.refuses && (args[0] as { key: string }).key === 'pending') throw new Error('state refused')
+        return (f.$.state.set as (...a: unknown[]) => Promise<unknown>)(...args)
+      },
+    },
+    clock: { ...f.$.clock, after: (_ms: number, fn: () => void) => { d.timers.push(fn) } },
+    session: { ...f.$.session, compact: async () => (d.compacts++, { messages: [] }), usage: async () => ({ context: { tokens: 1000, window: 400000 } }) },
+    prompt: { submit: async () => { d.continues++ } },
+  }
+  return { ...d, d, end: () => hooks['turn.complete']!($, turnEnd(), async () => ({})), swap: () => hooks['session.load']!($, { id: 'ca-1' }, async () => ({ id: 'ca-1' })), host: () => hooks['session.compact']!($, { trigger: 'manual' }, async () => ({ messages: [] })) }
+}
+
+test('a_refused_clear_of_the_yes_compacts_once', async () => {
+  const { d, f, ref, end } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  d.refuses = true
+  await end()
+  d.timers.shift()!()
+  await settle()
+  expect(d.compacts).toBe(1)
+  // The stored yes outlived its compaction: a later turn end must not run it again.
+  await end()
+  expect(d.timers.length).toBe(0)
+  d.refuses = false
+  await end()
+  expect(d.timers.length).toBe(0)
+  expect((await f.$.state.get(ref)).value).toBeNull()
+})
+
+test('a_swap_before_the_timer_drops_the_yes', async () => {
+  const { d, f, ref, end, swap } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  await end()
+  // /clear lands between the turn end and the timer: the compaction would hit the new conversation.
+  await swap()
+  d.timers.shift()!()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+  expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'swap' }))
+})
+
+test('a_swap_then_a_compaction_before_the_timer_logs_the_swap', async () => {
+  const { d, f, ref, end, swap, host } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  await end()
+  await swap()
+  await host()
+  d.timers.shift()!()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+  expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'swap' }))
+})
+
+test('a_swap_during_the_clear_drops_the_yes', async () => {
+  const { d, f, ref, end, swap } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  d.during = swap
+  await end()
+  d.timers.shift()?.()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+})
+
+test('a_compaction_before_the_timer_drops_the_yes', async () => {
+  const { d, f, ref, end, host } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  await end()
+  await host()
+  d.timers.shift()!()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+  expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'compacted' }))
 })
 
 // Direct calls on this module copy: a test's bottom hook cannot answer a landed session.load.

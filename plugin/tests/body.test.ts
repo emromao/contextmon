@@ -94,6 +94,12 @@ test('the_estimate_counts_an_image_as_image_tokens', () => {
   // The 450,000 chars count 1600, not 173,077; the key "data": goes with them.
   expect(Math.abs(estimate([call('t1'), shot], { start: 0, end: 2 }) - estimate([call('t1'), empty], { start: 0, end: 2 }) - 1600)).toBeLessThan(5)
 })
+test('a scoped system mark reaches a message without its scope', () => {
+  const scoped = { type: 'ephemeral', ttl: '1h', scope: 'global' }
+  const messages = [u('p'), u('note')]
+  setMark(messages, 1, engineMark({ system: [{ type: 'text', text: 's', cache_control: scoped }], messages }))
+  expect(blocksOf(messages[1]!)[0]!.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' })
+})
 test('marks_are_counted_and_the_engine_mark_is_the_last_one', () => {
   const mark = { type: 'ephemeral', ttl: '1h' }
   const marked: BodyMessage = { role: 'user', content: [{ type: 'text', text: 'x', cache_control: mark }] }

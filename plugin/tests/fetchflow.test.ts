@@ -366,6 +366,7 @@ fetchTest('a_late_hook_sends_nothing', async f => {
   try { await send(f, [...T1, u('p2')], { main: true, aborted: true }) } catch { thrown = true }
   expect(thrown).toBe(true)
   expect(sent.length).toBe(0)
+  expect(f.files.has(P1)).toBe(false)          // and stores no archive
   dropMemory()                                 // without state or a tag a late hook still sends nothing
   resetFetch()
   f.files.clear()

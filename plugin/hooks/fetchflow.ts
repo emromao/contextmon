@@ -763,10 +763,13 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       logError($, `contextmon: prune shape: keys=${keys} roles=${roles} riders=${riders} blocks=${blocks} marks=${marks} model=${model} tools=${tools} system=${system} main=${inFlight} gate=${bodyKind(body, agent)} step=${messageCount ?? '-'} chars=${text.length}`)
     }
   }
-  const r = await rewrite($, text, agent)
   const checkAbort = () => {
     if (next.signal?.aborted) throw new Error('contextmon: the request left without this hook')
   }
+  // A request that already left stores no archive and no state.
+  // shortcut: a request that leaves while the rewrite runs still stores both; pass the signal into the rewrite when that costs a cache write.
+  checkAbort()
+  const r = await rewrite($, text, agent)
   // A failed config read must not fail a model request.
   const late = await (async () => settings?.config ?? await readSettings($, await $.clock.now()))().catch(() => undefined)
   const share = late?.shareStartCache ? { sections: late.shareStartParts } : undefined

@@ -36,6 +36,13 @@ test('the_note_lists_each_call_with_its_line_range', () => {
   const [run] = planJump(MSGS, [{ start: 1, end: 6 }], O).runs
   expect(run).toEqual({ first: 't1', last: 't2', kept: true, note: wrapNote('[contextmon prune: 2 tool calls ran here, and the model read the output. The text left the context; read /c/contextmon/prune/s1/p1.md to get it back.]\nr1 L6-9 "Bash: ls"\nr2 L11-14 "Bash: ls"') })
 })
+test('a failed result is marked in the file and in the note', () => {
+  const failed: BodyMessage = { role: 'user', content: [{ ...blocksOf(res('t1'))[0]!, is_error: true }] }
+  const plan = planJump([u('p'), call('t1'), failed, call('t2'), res('t2'), a('A')], [{ start: 1, end: 5 }], O)
+  expect(plan.fileText).toContain('## r1 Bash: ls\ninput: {"command":"ls"}\noutput (error):\n| out t1')
+  expect(plan.fileText).toContain('## r2 Bash: ls\ninput: {"command":"ls"}\noutput:\n| out t2')
+  expect(plan.runs[0]!.note).toContain('r1 L3-6 "Bash: ls" (failed)\nr2 L8-11 "Bash: ls"\n')
+})
 test('two_runs_share_one_file_and_one_numbering', () => {
   const more = [...MSGS, call('t3'), res('t3'), a('Found.')]
   const plan = planJump(more, [{ start: 1, end: 6 }, { start: 8, end: 10 }], O)
