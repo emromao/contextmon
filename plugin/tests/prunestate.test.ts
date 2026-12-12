@@ -156,6 +156,13 @@ test('a_cut_above_the_copy_limit_leaves_the_copy_with_its_run', async () => {
   await saveState(f.$, state)
   expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: [], fails: 0, cuts: [] } }, { lasts: 'transcript' }]])
 })
+test('a_large_cut_of_the_newest_run_takes_only_that_run_from_the_copy', async () => {
+  const f = fake()
+  const runs = Array.from({ length: 10 }, (_, n) => ({ first: 'a' + n, last: 'b' + n, note: 'N' }))
+  const state = { runs, fails: 0, cuts: [{ key: 'file:a', nth: 0, kind: 'file' as const, note: 'x'.repeat(95_000), run: 'a9' }] }
+  await saveState(f.$, state)
+  expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: runs.slice(0, 9), fails: 0, cuts: [] } }, { lasts: 'transcript' }]])
+})
 test('a_failed_transcript_write_does_not_stop_the_file_write', async () => {
   const f = fake()
   f.$.state.set = async () => { throw new Error('copy failed') }

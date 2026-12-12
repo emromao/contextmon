@@ -128,14 +128,17 @@ export async function ensureDir($: EngineInterface): Promise<string> {
 function queueWrite($: EngineInterface, state: PruneState, updateMemory: boolean): Promise<void> {
   const write = tail.then(async () => {
     const id = await sessionId($)
-    // shortcut: above the limit the transcript copy holds the oldest runs, at most those that fit, so a lost file sends the newer runs whole until the next jump; a state whose other parts pass the limit keeps an older copy. Split the value when a session needs more.
+    // shortcut: above the limit the transcript copy holds the oldest runs that fit, so a lost file sends the newer runs whole until the next jump; a state whose other parts pass the limit keeps an older copy. Split the value when a session needs more.
     let over = JSON.stringify({ id, state }).length - KEPT_MAX_CHARS
     let runs = state.runs.length
-    while (over > 0 && runs > 0) over -= JSON.stringify(state.runs[--runs]).length + 1
-    // A cut goes with the run whose jump made it.
+    while (over > 0 && runs > 0) {
+      const run = state.runs[--runs]!
+      // A cut goes with the run whose jump made it.
+      over -= JSON.stringify(run).length + 1 + (state.cuts ?? []).reduce((n, c) => c.run === run.first ? n + JSON.stringify(c).length + 1 : n, 0)
+    }
     const gone = new Set(state.runs.slice(runs).map(run => run.first))
     const value = { id, state: gone.size ? { ...state, runs: state.runs.slice(0, runs), cuts: state.cuts?.filter(c => c.run === undefined || !gone.has(c.run)) } : state }
-    // The count above is a guide: it holds the cuts that left with their runs, and 1 comma too many.
+    // The count above can take 1 comma too many: the copy is measured as it is written.
     if (JSON.stringify(value).length <= KEPT_MAX_CHARS) {
       try {
         await $.state.set(KEPT, value, { lasts: 'transcript' })
