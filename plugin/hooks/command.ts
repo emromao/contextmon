@@ -16,7 +16,7 @@ import { tokenK, type Ttl } from './rules'
 export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon prune [turns to keep], /contextmon prune inside, /contextmon prune dry or /contextmon prune release.'
 
 export function parseArgs(args: string): 'panel' | 'on' | 'off' | 'help' | 'dry' | 'release' | { prune: Flag } {
-  const arg = args.trim().toLowerCase()
+  const arg = args.trim().toLowerCase().replace(/\s+/g, ' ')
   if (arg === '') return 'panel'
   if (arg === 'prune') return { prune: { keep: 0 } }
   if (arg === 'prune dry') return 'dry'
