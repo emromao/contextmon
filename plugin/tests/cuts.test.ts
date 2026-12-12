@@ -1,10 +1,10 @@
 import { readSaved } from '../hooks/saved'
 import { expect, test } from 'claude-code/testing'
-import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter } from '../hooks/cuts'
+import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter, planCuts } from '../hooks/cuts'
 import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, strip, u } from './fetchhelp'
 import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
-import { configPath } from '../hooks/config'
+import { configPath, DEFAULTS } from '../hooks/config'
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { dropMemory } from '../hooks/prunestate'
 import { hashText } from '../hooks/reads'
@@ -209,6 +209,15 @@ test('a repeat cut whose later copy is gone leaves the block', () => {
   expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'repeat' }], messages)).toEqual(messages)
 })
 
+test('an image cut stays off another image of the same length and ends', async () => {
+  const pic = (mid: string): BodyMessage => ({ role: 'user', content: [{ type: 'text', text: 'see' }, { ...image, source: { ...image.source, data: 'A'.repeat(4000) + mid.repeat(400) + 'A'.repeat(4000) } }] })
+  const first = [u('p'), a('A'), pic('B')], other = [u('p'), a('A'), pic('C')]
+  expect(candidates(other)[0]!.key).toBe(candidates(first)[0]!.key)
+  const { cuts } = await planCuts(first, { ...DEFAULTS, pruneImages: true }, [], { start: 0, end: 3 }, { file: '/d/p1.md', fileText: '', image: async () => '/d/i1-1.png', origin: first })
+  expect(cuts.length).toBe(1)
+  expect(blocksOf(applyCuts(first, cuts, first)[2]!)[1]!.type).toBe('text')
+  expect(applyCuts(other, cuts, other)).toEqual(other)
+})
 test('the image writer skips data that is not base64', async () => {
   const paths: string[] = []
   const save = imageWriter({ fs: { write: async (path: string) => { paths.push(path) } } } as never, '/d/p1.md')

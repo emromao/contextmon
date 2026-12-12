@@ -42,6 +42,15 @@ function candidate(block: Block) {
   return { kind, text, label, start, end }
 }
 
+// The key of an image holds its length and both ends; the sum adds about 4096 chars spread over all of it.
+// shortcut: 2 images of 1 length that differ in fewer chars than the step between 2 samples still match; hash the whole text when a note names the wrong image.
+function imageSum(text: string): string {
+  const step = Math.max(1, Math.ceil(text.length / 4096))
+  let sample = ''
+  for (let i = 0; i < text.length; i += step) sample += text[i]
+  return hashText(sample)
+}
+
 export function candidates(messages: readonly BodyMessage[]) {
   const counts = new Map<string, number>()
   return messages.flatMap((m, i) => m.role !== 'user' ? [] : blocksOf(m).flatMap((block, j) => {
@@ -128,7 +137,8 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[], origin: re
   const all = candidates(messages)
   for (const c of all.slice().reverse()) {
     const cut = cuts.find(x => x.key === c.key && x.nth === c.nth)
-    if (!cut) continue
+    // A cut from a version before the sum has none: its key decides alone.
+    if (!cut || (cut.sum !== undefined && cut.sum !== imageSum(c.text))) continue
     const m = out[c.i]!, blocks = blocksOf(m).slice()
     if (cut.kind === 'repeat') {
       // After a fork or a rewind the later copy can be gone: then this copy is the newest and stays.
@@ -239,7 +249,7 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
       note = kind === 'agent' ? '[contextmon prune: the result left the context; read ' + where + ' to get it back.]' : '[contextmon prune: the text of the skill in ' + c.label + ' was here. It left the context; load the skill again when you need its rules, or read ' + where + '.]'
     }
     firstChange = Math.min(firstChange, c.i)
-    cuts.push({ key, nth, kind, ...(note === undefined ? {} : { note }) })
+    cuts.push({ key, nth, kind, ...(note === undefined ? {} : { note }), ...(kind === 'image' ? { sum: imageSum(c.text) } : {}) })
     const stat = stats.get(kind) ?? { count: 0, chars: 0 }
     stat.count++; stat.chars += c.end - c.start - (note?.length ?? 0); stats.set(kind, stat)
   }
