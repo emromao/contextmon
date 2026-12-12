@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, hasResults, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { dropJump, mainStep, noteJump, noteSent, noteSubJump, ratio, streamPrice } from './cache'
+import { dropJump, mainStep, noteJump, noteModel, noteSent, noteSubJump, ratio, streamPrice } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
@@ -473,8 +473,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (taken) state = taken
       }
       const dryOnly = !state.runs.length && !state.cuts?.length && !state.flag && !config.pruneEnabled
-      if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       let body = parseBody(text)
+      const kind = body && bodyKind(body, agent)
+      if (body && typeof body.model === 'string' && (agent !== undefined || kind === 'main')) noteModel(agent, body.model)
+      if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       if (!body) {
         if (dryOnly || agent !== undefined) return undefined
         await fail($, state, 'shape')
@@ -483,7 +485,6 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
 
       counts.checked++
-      const kind = bodyKind(body, agent)
       if (dryOnly && kind !== 'main') return undefined
       if (kind === 'main') counts.main++
       if (config.pruneEnabled && config.pruneSubagents && isSubagent(body, agent)) {
@@ -740,7 +741,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
   })
 }
 
-export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: { status: number } }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R> {
+type FetchStatus = { status: number; headers?: Record<string, string> }
+const overflow = (value?: FetchStatus): boolean => value?.status === 400 && Object.entries(value.headers ?? {}).some(([k, v]) => k.toLowerCase() === 'x-gateway-error' && v === 'prompt_too_long')
+
+export async function handleFetch<E extends { url: string; init?: Record<string, unknown> }, R extends { value?: FetchStatus }>($: EngineInterface, e: E, origin: { plugin: string }, next: ((e: E) => Promise<R>) & { signal?: { aborted: boolean } }): Promise<R> {
   if (!isModelRequest(origin, e)) {
     if (isEngineMessages(origin, e)) {
       const cause = await queue(() => mayPass($, undefined, 'shape'))
@@ -776,6 +780,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const plain = outgoing === undefined ? e : withBody(e, outgoing)
     checkAbort()
     const first = await next(moved === undefined ? plain : withBody(e, moved))
+    if (overflow(first.value)) return first
     const refused = first.value?.status
     if (moved !== undefined && refused !== undefined && refused < 400) {
       start = startSizes(outgoing ?? text, moved)
@@ -814,6 +819,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   }
   const body = faulty === '1' ? fault(r.body, text) : r.body
   const res = await send(body)
+  if (overflow(res.value)) return res
   const status = res.value?.status
   if (status !== undefined && status < 400) {
     await (async () => {
@@ -888,7 +894,6 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   if (noResend === '1') logError($, `contextmon: prune status: ${status} again=-`)
   if (r.pruned) {
     void logEvent($, 'prune-status', 0, `status ${status}`)
-    // shortcut: a 400 for a too-long prompt also stops new jumps; read the error body when the engine gives it to the hook.
     if (r.first !== undefined && status !== 413 && noResend !== '1') {
       const undone = await queue(async () => {
         const state = await loadState($)

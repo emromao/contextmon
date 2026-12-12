@@ -3,7 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
 import { noteMainStep, noteSubStep } from './handoff/hook'
-import { addBy, addSaved, COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE, priceOf } from './saved'
+import { addBy, addSaved, COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, isGpt, PRICE, priceOf } from './saved'
 import { TTL_MS, type Ttl } from './rules'
 
 // The last 5 cache writes of the main loop, from the newest transcript of the session; 8 MiB of tail bounds the read.
@@ -103,11 +103,7 @@ export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, numb
 async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, kept, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
   const key = agent ?? 'main', prev = streams.get(key)
   try {
-    const model = usage && typeof usage === 'object' && 'model' in usage && typeof usage.model === 'string' ? usage.model : undefined
-    if (model !== undefined) {
-      if (!models.has(key) && models.size >= 200) models.delete(models.keys().next().value!)
-      models.set(key, model)
-    }
+    const model = models.get(key)
     const price = priceOf(model)
     const { cost, input, read, write, hour, five, out } = usageCost(usage, price)
     const w = hour > 0 ? price.write1h : five > 0 ? price.write5m : agent === undefined ? price.write1h : price.write5m
@@ -130,7 +126,7 @@ async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>
     const ceiling = sent?.ceiling ?? 0, avoided = ceiling ? ceiling * price.read + COMPACT_SUMMARY * price.out + (expired ? 0 : (COMPACT_RESTART - COMPACT_CACHED) * (w - price.read)) : 0
     let shared = 0
     // Only a first request or one after expiry would write the start again without the switch; a plugin reload forgets the stream, so a body with an answer in it is no first request.
-    if (sent?.start && (prev === undefined ? sent.start.fresh : expired)) {
+    if (sent?.start && !isGpt(model) && (prev === undefined ? sent.start.fresh : expired)) {
       const { base, block, sections } = sent.start
       const blockRead = Math.min(block * k, Math.max(0, read - base * k)), parts = Math.min(blockRead, sections * k)
       shared = blockRead * (w - price.read)
@@ -193,10 +189,16 @@ async function alarm(streams: Streams, $: EngineInterface, agentId: string | und
 const streams: Streams = new Map()
 // The real tokens over the estimated tokens of each stream's last measured request.
 const ratios = new Map<string, number>()
-// The model that answered each stream's last request.
+// The model named by each stream's last request.
 const models = new Map<string, string>()
 
-/** The weights of the model that answered the stream's last request; PRICE before any. */
+export function noteModel(agent: string | undefined, model: string): void {
+  const key = agent ?? 'main'
+  if (!models.has(key) && models.size >= 200) models.delete(models.keys().next().value!)
+  models.set(key, model)
+}
+
+/** The weights of the stream's request model; PRICE before any. */
 export function streamPrice(agent?: string): typeof PRICE { return priceOf(models.get(agent ?? 'main')) }
 
 /** The ratio of real to estimated tokens of the stream's last measured request; 1 when none. */

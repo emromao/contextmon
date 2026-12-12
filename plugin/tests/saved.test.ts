@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, PRICE, priceOf, readSaved, savedTable, sweepOld, usePrices } from '../hooks/saved'
+import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, isGpt, PRICE, priceOf, readSaved, savedTable, sweepOld, usePrices } from '../hooks/saved'
 import { fake } from './fake'
 
 const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
@@ -85,6 +85,13 @@ test('priceOf weighs a model by its input price over Claude Opus 5.5', () => {
   expect(priceOf('gpt-6.2-astra')).toEqual({ in: 2, read: 0.1, write5m: 2, write1h: 2, out: 10 })
   expect(Math.round(priceOf('gpt-6.1-terra').read * 1e5)).toBe(625)
   expect([priceOf('glm-9'), priceOf(undefined)]).toEqual([PRICE, PRICE])
+})
+test('GPT rows and unknown GPT versions use OpenAI weights', () => {
+  const known = priceOf('gpt-6.2-astra')
+  expect(['gpt-6.3-astra', 'gw/gpt-new@account'].map(id => priceOf(id))).toEqual([known, known])
+  expect(priceOf('gw/claude-opus-6-0@gpt-x')).toEqual(priceOf('claude-opus-6-0'))
+  expect(priceOf('gw/claude-opus-6-0@gpt-x')).not.toEqual(priceOf('gpt-6.3-astra'))
+  expect([isGpt('gw/gpt-6.3-astra@chatgpt1'), isGpt('gpt-6.3-astra'), isGpt('gw/claude-opus-5-5@gpt-team'), isGpt(undefined)]).toEqual([true, true, false, false])
 })
 test('priceOf finds the row inside a longer id, then the first row of the family', () => {
   expect(priceOf('vendor.claude-haiku-5-5-v1:0')).toEqual(priceOf('claude-haiku-5-5'))
