@@ -126,11 +126,28 @@ test('a_reload_without_the_prune_folder_drops_what_names_its_files', async () =>
   dropMemory()
   expect(await loadState(f.$)).toEqual(left)
 })
-test('a_large_state_goes_only_to_the_file', async () => {
+test('a_large_state_keeps_its_oldest_runs_in_the_session_copy', async () => {
+  dropMemory()
+  const f = fake()
+  const big = (n: number) => ({ first: 'a' + n, last: 'b' + n, note: 'x'.repeat(40_000) })
+  await saveState(f.$, { runs: [RUN1], fails: 0 })
+  const cut = (run: string) => ({ key: 'file:' + run, nth: 0, kind: 'file' as const, note: 'F', run })
+  const state = { runs: [big(1), big(2), big(3)], fails: 1, off: 'status 400', cuts: [cut('a3'), cut('a1')] }
+  await saveState(f.$, state)
+  expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
+  const copy = { ...state, runs: [big(1), big(2)], cuts: [cut('a1')] }
+  expect(f.kept.at(-1)).toEqual([{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: copy }, { lasts: 'transcript' }])
+  // A lost file reads the copy of the last write, never the one of an older write.
+  f.files.delete(DIR + '/state.json')
+  f.files.set(DIR + '/p1.md', 'text')
+  dropMemory()
+  expect(await loadState(f.$)).toEqual(copy)
+})
+test('a_run_above_the_copy_limit_leaves_the_copy_without_runs', async () => {
   const f = fake()
   const state = { runs: [{ ...RUN1, note: 'x'.repeat(95_000) }], fails: 0 }
   await saveState(f.$, state)
-  expect(f.kept).toEqual([])
+  expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: [], fails: 0 } }, { lasts: 'transcript' }]])
   expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
 })
 test('a_failed_transcript_write_does_not_stop_the_file_write', async () => {
