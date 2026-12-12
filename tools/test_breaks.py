@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Check cache break classes against a temporary transcript.
-# Version: 2
-# Last Changed: 2026-12-08 UTC
+# Version: 3
+# Last Changed: 2026-12-12 UTC
 
 import json
 import os
@@ -25,6 +25,19 @@ class BreaksTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("4 malformed rows", result.stderr)
             self.assertEqual(json.loads(result.stdout)["main"], {})
+
+    def test_no_config_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cli(Path(tmp) / "absent")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("config directory not found", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_days_must_be_positive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = cli(tmp, "--days", "0")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--days must be positive", result.stderr)
 
     def test_python_requirement(self):
         for tool in ("audit.py", "breaks.py"):
@@ -61,6 +74,11 @@ class BreaksTest(unittest.TestCase):
                 for i, u in enumerate([dict(cache_read_input_tokens=20000, input_tokens=100),
                                        dict(input_tokens=20100)])]
         self.assertEqual(run(rows)["main"], {"no request record": [1, 19296]})
+
+
+def cli(cfg, *args):
+    return subprocess.run([sys.executable, Path(__file__).with_name("breaks.py"), *args], timeout=10,
+                          env=dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg)), capture_output=True, text=True)
 
 
 def run(rows):

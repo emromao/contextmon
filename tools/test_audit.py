@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Check the local run audit against temporary transcripts.
-# Version: 4
-# Last Changed: 2026-12-11 UTC
+# Version: 5
+# Last Changed: 2026-12-12 UTC
 
 import getpass
 import json
@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 import audit
 
@@ -234,6 +235,25 @@ class AuditTest(unittest.TestCase):
         home = str(Path.home())
         self.assertEqual(audit.redact(home + " " + home.replace("/", "-")), "~ ~")
         self.assertEqual(audit.redact(f"-rw------- 1 {getpass.getuser()} x p1.md"), "-rw------- 1 <user> x p1.md")
+
+    def test_no_login_name(self):
+        for error in (KeyError, OSError):
+            with mock.patch("getpass.getuser", side_effect=error):
+                self.assertEqual(audit.redact("a b"), "a b")
+
+    def test_malformed_rows(self):
+        self.add("api-request", keep=0, tail=["a"])
+        self.msg("user", [{"type": "text"}, {"type": "text", "text": "start"}])
+        run = self.load()
+        self.assertEqual(len(run["turns"]), 1)
+        self.assertEqual(self.info["parse_errors"], 1)
+
+    def test_no_config_dir(self):
+        self.cfg = self.cfg / "absent"
+        result = self.cli()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("config directory not found", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_constant(self):
         self.assertIn(
