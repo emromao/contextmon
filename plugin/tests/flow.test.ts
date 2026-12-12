@@ -657,6 +657,18 @@ test('a_swap_before_the_timer_drops_the_yes', async () => {
   expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'swap' }))
 })
 
+test('a_swap_then_a_compaction_before_the_timer_logs_the_swap', async () => {
+  const { d, f, ref, end, swap, host } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  await end()
+  await swap()
+  await host()
+  d.timers.shift()!()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+  expect(f.rows.at(-1)).toEqual(expect.objectContaining({ event: 'dropped', reason: 'swap' }))
+})
+
 test('a_swap_during_the_clear_drops_the_yes', async () => {
   const { d, f, ref, end, swap } = direct()
   await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
