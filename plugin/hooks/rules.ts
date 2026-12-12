@@ -50,9 +50,11 @@ export function tokenK(tokens: number): string {
   return `${Math.round(tokens / 1000)}k`
 }
 
-export function reminderLine(tokens: number, cpcThresholdTokens: number, cpcUrgencyTokens: number): string {
+/** `repeat`: the short line for a user prompt after an ended turn. The full line, with the dialog's shape, comes back after cpcRemindTokens of growth. */
+export function reminderLine(tokens: number, cpcThresholdTokens: number, cpcUrgencyTokens: number, repeat = false): string {
   const p = tokenK(tokens)
   const r = tokenK(cpcThresholdTokens)
+  if (repeat) return `contextmon: context at ${p} tokens, past your compact threshold of ${r}. The Compact dialog rule of the last full contextmon reminder still holds: open the dialog only where the user's whole task is done and a next step remains, or right before a Workflow.`
   const d = tokens - cpcThresholdTokens
   if (d <= cpcUrgencyTokens) return `contextmon: context at ${p} tokens, past your compact threshold of ${r}. Open the Compact dialog ${WHEN}. To open it, ${SHAPE_TAIL}`
   if (d <= 2 * cpcUrgencyTokens) return `contextmon: context at ${p} tokens, ${tokenK(d)} tokens past your compact threshold of ${r}. Open the Compact dialog ${WHEN}: an approval or an open window is no reason to skip it there. To open it, ${SHAPE_TAIL}`

@@ -128,8 +128,21 @@ export async function ensureDir($: EngineInterface): Promise<string> {
 function queueWrite($: EngineInterface, state: PruneState, updateMemory: boolean): Promise<void> {
   const write = tail.then(async () => {
     const id = await sessionId($)
-    const value = { id, state }
-    // shortcut: above the limit the transcript keeps an older copy, split the value when a session reaches it
+    // shortcut: above the limit the transcript copy holds the oldest runs that fit, so a lost file sends the newer runs whole until the next jump; a state whose other parts pass the limit keeps an older copy. Split the value when a session needs more.
+    let over = JSON.stringify({ id, state }).length - KEPT_MAX_CHARS
+    let runs = state.runs.length
+    let cuts = state.cuts?.length ?? 0
+    // An item leaves with its comma, the last of its list with none.
+    const chars = (item: unknown, left: number) => JSON.stringify(item).length + (left > 1 ? 1 : 0)
+    while (over > 0 && runs > 0) {
+      const run = state.runs[runs - 1]!
+      over -= chars(run, runs--)
+      // A cut goes with the run whose jump made it.
+      for (const c of state.cuts ?? []) if (c.run === run.first) over -= chars(c, cuts--)
+    }
+    const gone = new Set(state.runs.slice(runs).map(run => run.first))
+    const value = { id, state: gone.size ? { ...state, runs: state.runs.slice(0, runs), cuts: state.cuts?.filter(c => c.run === undefined || !gone.has(c.run)) } : state }
+    // The parts that no run takes with it can pass the limit alone.
     if (JSON.stringify(value).length <= KEPT_MAX_CHARS) {
       try {
         await $.state.set(KEPT, value, { lasts: 'transcript' })

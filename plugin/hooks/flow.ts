@@ -119,10 +119,13 @@ async function armLine($: EngineInterface, userPrompt: boolean): Promise<string 
     return undefined
   }
   if (!lineDue(state, threshold, tokens, cfg.cpcRemindTokens, userPrompt)) return undefined
+  // A user prompt with no growth since the last full line gets the short line, and the growth goes on from that full line.
+  // shortcut: a state that the Workflow gate armed has no full line before its first short one; the short line carries the rule and the gate text the shape. Store which line went out when a session shows a wrong dialog there.
+  const repeat = isArmed(state) && tokens < state.armed + cfg.cpcRemindTokens
   // The one write that arms sends the line: a reload or a racing prompt never sends it twice.
-  if (!(await $.state.set({ ...STATE, id }, { armed: Math.round(tokens) }, { ifVersion: held.version })).isSet) return undefined
+  if (!(await $.state.set({ ...STATE, id }, { armed: repeat ? state.armed : Math.round(tokens) }, { ifVersion: held.version })).isSet) return undefined
   void logEvent($, 'arm', tokens)
-  return reminderLine(tokens, threshold, cfg.cpcUrgencyTokens)
+  return reminderLine(tokens, threshold, cfg.cpcUrgencyTokens, repeat)
 }
 
 /** Waits on the open dialog until its deadline: `late` past it. Fails open: no deadline on a clock or file error. */

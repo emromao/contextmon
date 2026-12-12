@@ -194,9 +194,17 @@ test('a_postponed_ask_comes_back_at_the_first_user_prompt_after_the_turn_ended',
   b.s.tokens = 245000
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(2)
-  expect(b.marks.get('ca-1')).toEqual({ armed: 245000 })
+  // The repeat is the short line, and the growth still counts from the last full line.
+  const repeat = b.prompts.at(-1)!.context!.at(-1)!
+  expect(repeat).toContain('context at 245k tokens, past your compact threshold of 200k. The Compact dialog rule of the last full contextmon reminder still holds')
+  expect(repeat).not.toContain('header "Compact"')
+  expect(b.marks.get('ca-1')).toEqual({ armed: 230000 })
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(2)
+  b.s.tokens = 280000
+  await $.prompt.submit(typed())
+  expect(b.prompts.at(-1)!.context!.at(-1)).toContain('header "Compact"')
+  expect(b.marks.get('ca-1')).toEqual({ armed: 280000 })
 })
 
 test('a_dialog_refused_for_background_work_comes_back_at_the_next_user_prompt', async ($, on) => {

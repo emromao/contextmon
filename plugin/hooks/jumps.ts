@@ -1,11 +1,14 @@
-import { estimate, isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
+import { blocksOf, estimate, isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
 import type { Flag } from './prunestate'
+import { isPruneRead } from './reads'
 import { PRICE } from './saved'
 
 export const SUB_MIN_REQUESTS = 20
 export const SUB_FLOOR_TOKENS = 92_000
 export const CHECK_MIN_CHARS = 200
 export const CHECK_WAIT = 3
+// Tool messages: 3 times the tail an inside-turn jump keeps anyway. Not measured.
+export const READ_HOLD = 12
 
 export type Turn = Span & { finished: boolean; runs: Span[] }
 
@@ -58,6 +61,13 @@ export function paysBack(removed: number, rewritten: number, price: typeof PRICE
   return price.read * removed * (1 + BREAK_EVEN_REQUESTS) >= (price.write1h - price.read) * rewritten * (1 - 1e-9)
 }
 
+/** The oldest call among the newest READ_HOLD tool messages of the turn that reads removed text back, or Infinity: the step that asked for the text still uses it. */
+function heldRead(messages: readonly BodyMessage[], last: Span): number {
+  const tools: number[] = []
+  for (let i = last.start; i < last.end; i++) if (isToolMessage(messages[i]!)) tools.push(i)
+  return tools.slice(-READ_HOLD).find(i => messages[i]!.role === 'assistant' && blocksOf(messages[i]!).some(b => b?.type === 'tool_use' && isPruneRead(b.input))) ?? Infinity
+}
+
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
 export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' | 'silent' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
 
@@ -76,7 +86,7 @@ export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[
   }
 
   if (!rules.insideTurn) return 'turn'
-  const kept = keptStart(messages, last)
+  const kept = keptStart(messages, last, heldRead(messages, last))
   if (typeof kept !== 'number') return kept
   const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes, excluded)]
   if (!runs.length) return 'norun'
