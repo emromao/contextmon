@@ -81,6 +81,30 @@ test('logEvent: a stalled write holds the next line back, so the lines keep the 
   expect(runs.map(run => (JSON.parse(run.argv[5]!) as { event: string }).event)).toEqual(['ask', 'yes'])
 })
 
+test('logEvent: a line that waits keeps the time and the session of its call', async () => {
+  const { $, runs } = eventEngine()
+  let now = 1000
+  let id = 'abc-1'
+  ;($.clock as { now: unknown }).now = async () => now
+  ;($.session as { id: unknown }).id = async () => id
+  const inner = $.process.run.bind($.process)
+  let release = (): void => undefined
+  const stalled = new Promise<void>(resolve => (release = resolve))
+  let started = 0
+  ;($.process as { run: unknown }).run = async (...args: Parameters<typeof inner>) => {
+    if (started++ === 0) await stalled
+    return inner(...args)
+  }
+  const first = logEvent($, 'ask', 1)
+  const second = logEvent($, 'yes', 1)
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  now = 9000
+  id = 'abc-2'
+  release()
+  await Promise.all([first, second])
+  expect(JSON.parse(runs[1]!.argv[5]!)).toEqual({ ts: '1970-01-01T00:00:01.000Z', session: 'abc-1', event: 'yes', tokens: 1 })
+})
+
 test('logEvent: a subagent event carries its agent id', async () => {
   const { $, runs } = eventEngine()
   await logEvent($, 'prune', 10, 'sub-size', 'a1')
