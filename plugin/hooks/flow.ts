@@ -50,8 +50,8 @@ const PENDING_MAX_AGE_MS = 60 * 60_000
 // The session whose clear $.state refused: its stored copy is a spent choice, and the next read clears it again.
 // shortcut: a reload forgets this, so a refused clear plus a reload can compact a second time; store the spent time when that happens.
 let stale: string | undefined
-// Landed swaps: a compaction timer that a swap overtook belongs to the old conversation.
-let swaps = 0
+// Swaps and compactions of the main conversation that landed: a compaction timer that one of them overtook lost its conversation.
+let moves = 0
 
 /** Sets the pending compaction in memory and in $.state; undefined clears both. */
 async function setPending($: EngineInterface, id: string, p: Pending | undefined): Promise<void> {
@@ -208,11 +208,11 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
 }
 
 /** Runs after the turn.complete hook returned: compacts, then 1 continue prompt unless the user typed meanwhile. */
-async function compactThen($: EngineInterface, id: string, p: { instructions?: string; tokens: number }, mine: { typed: boolean; swaps: number }): Promise<void> {
-  // A swap (/clear, /resume, a rewind) landed between the turn end and this timer: the yes was for the old conversation.
-  if (mine.swaps !== swaps) {
+async function compactThen($: EngineInterface, id: string, p: { instructions?: string; tokens: number }, mine: { typed: boolean; moves: number }): Promise<void> {
+  // A swap (/clear, /resume, a rewind) or another compaction landed since the turn ended: the yes was for the conversation as it was.
+  if (mine.moves !== moves) {
     if (taken === mine) taken = undefined
-    return logEvent($, 'dropped', p.tokens, 'swap')
+    return logEvent($, 'dropped', p.tokens, 'overtaken')
   }
   // A hook's { skip } is a veto: the context stays as it was.
   const failed = await $.session.compact({ instructions: p.instructions }).then(
@@ -238,7 +238,7 @@ export function registerFlow(on: On): void {
   on('session.load', async ($, e, next) => {
     const r = await next(e)
     if (!('skip' in r)) {
-      swaps++
+      moves++
       resetCache()
       resetEntry()
       // A yes the old conversation left (a process that ended before its turn did) is no choice for this one.
@@ -258,6 +258,7 @@ export function registerFlow(on: On): void {
   on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined && done.messages !== undefined) {
+      moves++
       try {
         const id = await $.session.id()
         // The host or the user compacted before the turn end: the yes is spent, a second compaction would summarise the summary.
@@ -286,6 +287,8 @@ export function registerFlow(on: On): void {
   // The main turn ended: a pending compaction runs from a timer once this hook returned; an aborted turn drops it.
   // The pending read runs after `next`: an await before it would delay every other turn.complete hook.
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
+    // Read before the first await: a swap that lands while this hook waits must count.
+    const at = moves
     const r = await next(e)
     if (e.agentId !== undefined) return r
     try {
@@ -299,7 +302,7 @@ export function registerFlow(on: On): void {
       if (p !== undefined) {
         await setPending($, id, undefined)
         if (e.reason === 'answer') {
-          const mine = { typed: false, swaps }
+          const mine = { typed: false, moves: at }
           taken = mine
           $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
         } else {

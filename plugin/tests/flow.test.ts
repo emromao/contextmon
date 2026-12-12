@@ -606,12 +606,17 @@ function direct() {
   const f = fake()
   const hooks: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
   registerFlow(((event: string, ...rest: unknown[]) => { hooks[event] = rest.at(-1) as never }) as On)
-  const d = { f, timers: [] as (() => void)[], compacts: 0, continues: 0, refuses: false, ref: { plugin: 'contextmon', key: 'pending', id: 'ca-1' } as const }
+  const d = { f, timers: [] as (() => void)[], compacts: 0, continues: 0, refuses: false, during: undefined as (() => Promise<unknown>) | undefined, ref: { plugin: 'contextmon', key: 'pending', id: 'ca-1' } as const }
   const $ = {
     ...f.$,
     state: {
       get: f.$.state.get,
       set: async (...args: unknown[]) => {
+        const during = (args[0] as { key: string }).key === 'pending' ? d.during : undefined
+        if (during) {
+          d.during = undefined
+          await during()
+        }
         if (d.refuses && (args[0] as { key: string }).key === 'pending') throw new Error('state refused')
         return (f.$.state.set as (...a: unknown[]) => Promise<unknown>)(...args)
       },
@@ -620,7 +625,7 @@ function direct() {
     session: { ...f.$.session, compact: async () => (d.compacts++, { messages: [] }), usage: async () => ({ context: { tokens: 1000, window: 400000 } }) },
     prompt: { submit: async () => { d.continues++ } },
   }
-  return { ...d, d, end: () => hooks['turn.complete']!($, turnEnd(), async () => ({})), swap: () => hooks['session.load']!($, { id: 'ca-1' }, async () => ({ id: 'ca-1' })) }
+  return { ...d, d, end: () => hooks['turn.complete']!($, turnEnd(), async () => ({})), swap: () => hooks['session.load']!($, { id: 'ca-1' }, async () => ({ id: 'ca-1' })), host: () => hooks['session.compact']!($, { trigger: 'manual' }, async () => ({ messages: [] })) }
 }
 
 test('a_refused_clear_of_the_yes_compacts_once', async () => {
@@ -646,6 +651,27 @@ test('a_swap_before_the_timer_drops_the_yes', async () => {
   await end()
   // /clear lands between the turn end and the timer: the compaction would hit the new conversation.
   await swap()
+  d.timers.shift()!()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+  expect(f.events.at(-1)).toBe('dropped')
+})
+
+test('a_swap_during_the_clear_drops_the_yes', async () => {
+  const { d, f, ref, end, swap } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  d.during = swap
+  await end()
+  d.timers.shift()?.()
+  await settle()
+  expect([d.compacts, d.continues]).toEqual([0, 0])
+})
+
+test('a_compaction_before_the_timer_drops_the_yes', async () => {
+  const { d, f, ref, end, host } = direct()
+  await f.$.state.set(ref, { instructions: 'keep the plan', tokens: 5 })
+  await end()
+  await host()
   d.timers.shift()!()
   await settle()
   expect([d.compacts, d.continues]).toEqual([0, 0])
