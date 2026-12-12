@@ -95,6 +95,12 @@ test('reminderLine: the wording steps up at 1x and 2x cpcUrgencyTokens', () => {
   expect(reminderLine(35000, 20000, 10000)).toContain('no reason to skip')
   expect(reminderLine(45000, 20000, 10000)).toContain('wait only for background work')
 })
+test('reminderLine: the repeat on a user prompt is 1 short line with the rule and no dialog shape', () => {
+  const short = reminderLine(275000, 200000, 100000, true)
+  expect(short).toBe("contextmon: context at 275k tokens, past your compact threshold of 200k. The Compact dialog rule of the last full contextmon reminder still holds: open the dialog only where the user's whole task is done and a next step remains, or right before a Workflow.")
+  expect(reminderLine(275000, 200000, 100000).length > 2.5 * short.length).toBe(true)
+  expect(reminderLine(500000, 200000, 100000, true).length).toBe(short.length)
+})
 test('gateDue: the margin is cpcWorkflowTokens, 0 never gates', () => {
   expect(gateDue('idle', 20, 15, undefined, 5, 10)).toBe(true)
   expect(gateDue('idle', 20, 14, undefined, 5, 10)).toBe(false)

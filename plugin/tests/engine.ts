@@ -61,7 +61,7 @@ export function engine(
   const marks = o.marks ?? new Map<string, unknown>()
   const versions = new Map<string, number>()
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
-  const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('header "Compact"'))).length
+  const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('past your compact threshold'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
   const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, onSet: undefined as ((mark: string) => void) | undefined }
   // Transcript lines only: a debug line is not what the user reads.
