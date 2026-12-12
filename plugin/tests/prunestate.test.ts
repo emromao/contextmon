@@ -150,6 +150,12 @@ test('a_run_above_the_copy_limit_leaves_the_copy_without_runs', async () => {
   expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: [], fails: 0 } }, { lasts: 'transcript' }]])
   expect(JSON.parse(f.files.get(DIR + '/state.json')!)).toEqual(state)
 })
+test('a_cut_above_the_copy_limit_leaves_the_copy_with_its_run', async () => {
+  const f = fake()
+  const state = { runs: [RUN1], fails: 0, cuts: [{ key: 'file:a', nth: 0, kind: 'file' as const, note: 'x'.repeat(95_000), run: 't1' }] }
+  await saveState(f.$, state)
+  expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: [], fails: 0, cuts: [] } }, { lasts: 'transcript' }]])
+})
 test('a_failed_transcript_write_does_not_stop_the_file_write', async () => {
   const f = fake()
   f.$.state.set = async () => { throw new Error('copy failed') }
