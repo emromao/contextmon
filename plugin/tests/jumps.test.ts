@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, estimate, isFinished, runsIn, turnsOf, type BodyMessage } from '../hooks/body'
-import { autoPick, paysBack, type JumpRules } from '../hooks/jumps'
+import { autoPick, paysBack, READ_HOLD, type JumpRules } from '../hooks/jumps'
 import { a, call, res, sys, tcall, u } from './fetchhelp'
 
 import { PRICE, priceOf, usePrices } from '../hooks/saved'
@@ -107,6 +107,18 @@ test('J3 keeps a thinking start', () => {
   const kept = [tcall('b'), res('b'), ...pair('c')]
   expect(pick([u('prompt'), ...sizedPair('a', 3000), ...kept])).toEqual({ runs: [{ start: 1, end: 3 }], reason: 'inside' })
   expect(pick([u('prompt'), ...sizedPair('a', 3000), ...pair('b'), tcall('c'), res('c')])).toBe('thinking')
+})
+
+test('J3 keeps a read-back whole while it is among the newest READ_HOLD tool messages', () => {
+  const back: BodyMessage[] = [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: '/h/.claude/contextmon/prune/ca-1/p1.md' } }] },
+    res('r'),
+  ]
+  const later = (calls: number) => Array.from({ length: calls }, (_, i) => pair('k' + i)).flat()
+  const head = [u('prompt'), ...sizedPair('a', 30000)]
+  expect(pick([...head, ...back, ...later(READ_HOLD / 2 - 1)])).toEqual({ runs: [{ start: 1, end: 3 }], reason: 'inside' })
+  const free = [...head, ...back, ...later(READ_HOLD / 2)]
+  expect(pick(free)).toEqual({ runs: [{ start: 1, end: free.length - 4 }], reason: 'inside' })
 })
 
 test('insideTurn off gives turn inside a running turn', () => {
