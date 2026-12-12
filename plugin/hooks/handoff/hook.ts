@@ -40,6 +40,10 @@ let nudged = false
 // The size and model of main's last request: a loop run in main would carry that context on each request.
 let main: { size: number; model?: string } = { size: 0 }
 
+// The scout role's thinking and tool-input lines cut a Haiku scout's output 12,980 to 11,230 tokens a run
+// (13 runs each, 2026-12-11); main runs without them, so it would write this much more output.
+export const TERSE_OUTPUT = 12_980 / 11_230
+
 /** The weighted cost of a scout's run had main run it, less the scout's own cost: each request carries main's context
  * in place of the scout's context at `from`, and the tokens the run added are written once, at main's model.
  * Left out: main would carry those tokens on its later requests too, and it reads the scout's report, so it reads low and high. */
@@ -47,7 +51,7 @@ export function handoffCredit(run: Omit<StepTotals, 'start'>, from: number, main
   const pm = priceOf(mainModel), ps = priceOf(run.model)
   const added = Math.max(0, run.last - from)
   const carried = Math.max(0, run.read + run.write + run.input - run.calls * from - added)
-  const inMain = run.calls * mainSize * pm.read + carried * pm.read + added * pm.write1h + run.output * pm.out
+  const inMain = run.calls * mainSize * pm.read + carried * pm.read + added * pm.write1h + run.output * TERSE_OUTPUT * pm.out
   return inMain - (run.input * ps.in + run.read * ps.read + run.write * ps.write5m + run.output * ps.out)
 }
 
