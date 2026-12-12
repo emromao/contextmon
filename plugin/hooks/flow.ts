@@ -47,15 +47,31 @@ const PENDING = { plugin: 'contextmon', key: 'pending' } as const
 // A mark older than this was left by a process that ended before its turn did.
 const PENDING_MAX_AGE_MS = 60 * 60_000
 
+// The session whose clear $.state refused: its stored copy is a spent choice, and the next read clears it again.
+// shortcut: a reload forgets this, so a refused clear plus a reload can compact a second time; store the spent time when that happens.
+let stale: string | undefined
+// Landed swaps: a compaction timer that a swap overtook belongs to the old conversation.
+let swaps = 0
+
 /** Sets the pending compaction in memory and in $.state; undefined clears both. */
 async function setPending($: EngineInterface, id: string, p: Pending | undefined): Promise<void> {
   pending = p
-  await $.state.set({ ...PENDING, id }, p ?? null).catch((err: unknown) => logError($, `contextmon: the compact suggestion's pending mark: ${err}`))
+  await $.state.set({ ...PENDING, id }, p ?? null).then(
+    () => { if (stale === id) stale = undefined },
+    (err: unknown) => {
+      if (p === undefined) stale = id
+      logError($, `contextmon: the compact suggestion's pending mark: ${err}`)
+    },
+  )
 }
 
 /** The pending compaction: this instance's, else the one an earlier instance left in $.state. */
 async function pendingOf($: EngineInterface, id: string): Promise<Pending | undefined> {
   if (pending !== undefined) return pending
+  if (stale === id) {
+    await setPending($, id, undefined)
+    return undefined
+  }
   const raw = (await $.state.get({ ...PENDING, id })).value
   if (raw === null || typeof raw !== 'object' || typeof (raw as Pending).tokens !== 'number') return undefined
   const v = raw as Pending
@@ -192,7 +208,12 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
 }
 
 /** Runs after the turn.complete hook returned: compacts, then 1 continue prompt unless the user typed meanwhile. */
-async function compactThen($: EngineInterface, id: string, p: { instructions?: string; tokens: number }, mine: { typed: boolean }): Promise<void> {
+async function compactThen($: EngineInterface, id: string, p: { instructions?: string; tokens: number }, mine: { typed: boolean; swaps: number }): Promise<void> {
+  // A swap (/clear, /resume, a rewind) landed between the turn end and this timer: the yes was for the old conversation.
+  if (mine.swaps !== swaps) {
+    if (taken === mine) taken = undefined
+    return logEvent($, 'dropped', p.tokens, 'swap')
+  }
   // A hook's { skip } is a veto: the context stays as it was.
   const failed = await $.session.compact({ instructions: p.instructions }).then(
     r => ('skip' in r ? 'veto' : undefined),
@@ -217,6 +238,7 @@ export function registerFlow(on: On): void {
   on('session.load', async ($, e, next) => {
     const r = await next(e)
     if (!('skip' in r)) {
+      swaps++
       resetCache()
       resetEntry()
       // A yes the old conversation left (a process that ended before its turn did) is no choice for this one.
@@ -238,6 +260,12 @@ export function registerFlow(on: On): void {
     if (e.agentId === undefined && done.messages !== undefined) {
       try {
         const id = await $.session.id()
+        // The host or the user compacted before the turn end: the yes is spent, a second compaction would summarise the summary.
+        const p = await pendingOf($, id)
+        if (p !== undefined) {
+          await setPending($, id, undefined)
+          void logEvent($, 'dropped', p.tokens, 'compacted')
+        }
         const held = await $.state.get({ ...STATE, id })
         if (held.value !== 'off') await $.state.set({ ...STATE, id }, 'idle', { ifVersion: held.version })
         await $.state.set({ ...GATE, id }, 'compacted')
@@ -271,7 +299,7 @@ export function registerFlow(on: On): void {
       if (p !== undefined) {
         await setPending($, id, undefined)
         if (e.reason === 'answer') {
-          const mine = { typed: false }
+          const mine = { typed: false, swaps }
           taken = mine
           $.clock.after(0, () => void compactThen($, id, p, mine).catch((err: unknown) => logError($, `contextmon: the compact suggestion: ${err}`)))
         } else {
