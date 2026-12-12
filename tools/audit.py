@@ -236,14 +236,14 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
         first = ts if first is None else min(first, ts)
         role = rec.get("type")
         if role == "api-request":
+            if not isinstance(rec.get("id"), (str, int)):
+                stats["parse_errors"] += 1
+                continue
             keep = rec.get("keep", 0)
             base = api.get(rec.get("base"))
             if base and base[1] == generation and keep < base[0]:
                 api_jumps.append(ts)
-            if isinstance(rec.get("id"), (str, int)):
-                api[rec["id"]] = (keep + len(rec.get("tail", [])), generation)
-            else:
-                stats["parse_errors"] += 1
+            api[rec["id"]] = (keep + len(rec.get("tail", [])), generation)
         if role == "system" and rec.get("subtype") == "compact_boundary":
             generation += 1
             compacts.append(ts)

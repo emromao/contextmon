@@ -242,10 +242,11 @@ class AuditTest(unittest.TestCase):
                 self.assertEqual(audit.redact("a b"), "a b")
 
     def test_malformed_rows(self):
-        self.add("api-request", keep=0, tail=["a"])
+        self.api("a")
+        self.add("api-request", base="a", keep=0, tail=["a"])
         self.msg("user", [{"type": "text"}, {"type": "text", "text": "start"}])
         run = self.load()
-        self.assertEqual(len(run["turns"]), 1)
+        self.assertEqual((len(run["turns"]), run["jumps"]), (1, []))
         self.assertEqual(self.info["parse_errors"], 1)
 
     def test_no_config_dir(self):
