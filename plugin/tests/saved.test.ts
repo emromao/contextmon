@@ -89,7 +89,8 @@ test('priceOf weighs a model by its input price over Claude Opus 5.5', () => {
 test('GPT rows and unknown GPT versions use OpenAI weights', () => {
   const known = priceOf('gpt-6.2-astra')
   expect(['gpt-6.3-astra', 'gw/gpt-new@account'].map(id => priceOf(id))).toEqual([known, known])
-  expect(priceOf('gw/claude-opus-5-5@gpt-team')).toEqual(priceOf('claude-opus-5-5'))
+  expect(priceOf('gw/claude-opus-6-0@gpt-x')).toEqual(priceOf('claude-opus-6-0'))
+  expect(priceOf('gw/claude-opus-6-0@gpt-x')).not.toEqual(priceOf('gpt-6.3-astra'))
   expect([isGpt('gw/gpt-6.3-astra@chatgpt1'), isGpt('gpt-6.3-astra'), isGpt('gw/claude-opus-5-5@gpt-team'), isGpt(undefined)]).toEqual([true, true, false, false])
 })
 test('priceOf finds the row inside a longer id, then the first row of the family', () => {
