@@ -47,7 +47,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `cpcThresholdTokens` | int | 200000 | 10000-2000000: context tokens where reminders start |
 | `cpcTimeoutMin` | int | 5 | 0–50; 0: only the cache deadline applies. The dialog closes at the earlier of `cpcTimeoutMin` after opening (unless 0) and the cache deadline (last request start + cache lifetime − lead). On a 5-minute cache, the default for API key, cloud provider and gateway sessions, this is under 5 minutes from the start of the request that opened the dialog. |
 | `cpcOnTimeout` | string | `compact` | `nothing` or `compact` |
-| `cpcRemindTokens` | int | 50000 | 5000-500000: growth in tokens that sends the next reminder; the first user prompt after an ended turn sends one with no growth |
+| `cpcRemindTokens` | int | 50000 | 5000-500000: growth in tokens that sends the next reminder; the first user prompt after an ended turn sends a short one with no growth, and the growth still counts from the last full reminder |
 | `cpcUrgencyTokens` | int | 100000 | 5000-500000: the wording steps up at 1x and 2x |
 | `cpcWorkflowTokens` | int | 25000 | 0-200000 tokens; 0: a new Workflow never waits |
 | `pruneEnabled` | bool | true | on: the prune runs; independent of `cpcEnabled` |
@@ -131,7 +131,7 @@ With `pruneEnabled` on:
 
 - A **turn-end jump** runs when a new turn opens and the estimated tokens of tool messages eligible for pruning reach `pruneThreshold`.
 - An **idle jump** runs when a new turn opens after more than the cache lifetime plus 60 seconds, with at least 1,000 estimated tokens eligible for pruning.
-- An **inside-turn jump** keeps the newest 4 tool messages whole in a running turn with at least 6 tool messages, when the eligible messages are at least 2,000 estimated tokens and at least 8 times the size of the part of the turn that stays.
+- An **inside-turn jump** keeps the newest 4 tool messages whole in a running turn with at least 6 tool messages, when the eligible messages are at least 2,000 estimated tokens and at least 8 times the size of the part of the turn that stays. A call that reads removed text back stays whole, with the messages after it, while it is among the newest 12 tool messages of the turn.
 
 A request makes 1 jump at most. The order is: `/contextmon prune`, idle, turn end, inside turn. A request that already holds 4 cache marks makes no jump.
 
@@ -186,7 +186,7 @@ A route that answers 401 or 403 to a pruned request (or 400 or 422 to a stored p
 
 ### Guard
 
-When the state file is missing or unreadable, contextmon tries the session’s transcript copy. When the session's prune folder is gone too, the copy's runs and the cuts that name its files are dropped, and the full text is sent. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
+When the state file is missing or unreadable, contextmon tries the session’s transcript copy. A state above the engine's size limit for that copy keeps only its oldest runs there: after a lost file, the newer runs are sent whole until the next jump. When the session's prune folder is gone too, the copy's runs and the cuts that name its files are dropped, and the full text is sent. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
 
 A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
 
