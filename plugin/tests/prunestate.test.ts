@@ -163,6 +163,16 @@ test('a_large_cut_of_the_newest_run_takes_only_that_run_from_the_copy', async ()
   await saveState(f.$, state)
   expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: runs.slice(0, 9), fails: 0, cuts: [] } }, { lasts: 'transcript' }]])
 })
+test('a_copy_1_char_above_the_limit_loses_1_run_more_and_is_still_written', async () => {
+  const f = fake()
+  const cut = { key: 'file:a', nth: 0, kind: 'file' as const, note: 'F', run: 't3' }
+  const size = (note: string) => JSON.stringify({ id: f.s.id, state: { runs: [{ ...RUN1, note }], fails: 0, cuts: [] } }).length
+  // Without the newer run and its cut the copy is 95,001 chars: the last cut left no comma behind.
+  const old = { ...RUN1, note: 'x'.repeat(95_001 - size('')) }
+  expect(size(old.note)).toBe(95_001)
+  await saveState(f.$, { runs: [old, { first: 't3', last: 't4', note: 'N2' }], fails: 0, cuts: [cut] })
+  expect(f.kept).toEqual([[{ plugin: 'contextmon', key: 'prune' }, { id: f.s.id, state: { runs: [], fails: 0, cuts: [] } }, { lasts: 'transcript' }]])
+})
 test('a_failed_transcript_write_does_not_stop_the_file_write', async () => {
   const f = fake()
   f.$.state.set = async () => { throw new Error('copy failed') }
