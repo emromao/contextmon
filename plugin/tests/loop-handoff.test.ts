@@ -6,7 +6,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import { fake, settle } from './fake'
 import { handoffText, nudgeText, repeatHandoffText } from '../hooks/handoff/count'
-import { TERSE_OUTPUT, handoffCredit, noteMainStep, registerLoopHandoff } from '../hooks/handoff/hook'
+import { handoffCredit, terseOutput, noteMainStep, registerLoopHandoff } from '../hooks/handoff/hook'
 import { priceOf } from '../hooks/saved'
 import { registerCache } from '../hooks/cache'
 
@@ -289,11 +289,20 @@ test('loop_handoff_throw: a throw inside the check lets the call run, and logs t
   expect(k.uiLogs.some(line => line.includes('loop handoff') && line.includes('model boom'))).toBe(true)
 })
 
+test('terseOutput: a measured model family counts its output cut, any other model counts 1', () => {
+  expect(terseOutput('claude-haiku-5-5')).toBe(12_980 / 11_230)
+  expect(terseOutput('gw/claude-fable-5-2@x')).toBe(8_822 / 7_207)
+  expect(terseOutput(OPUS)).toBe(7_178 / 6_077)
+  expect(terseOutput('gpt-6.1-terra')).toBe(1)
+  expect(terseOutput('claude-sonnet-5-5')).toBe(1)
+  expect(terseOutput(undefined)).toBe(1)
+})
+
 test('handoffCredit: main would carry its context on each request and write the run once, at its own model', () => {
   const run = { model: 'gpt-6.1-terra', calls: 3, read: 30_000, write: 0, input: 6_000, output: 900, last: 14_000 }
   const pm = priceOf(OPUS), ps = priceOf('gpt-6.1-terra')
   // Sizes 36,000 over 3 requests from 10,000: 4,000 added once, 2,000 carried.
-  const inMain = 3 * 100_000 * pm.read + 2_000 * pm.read + 4_000 * pm.write1h + 900 * TERSE_OUTPUT * pm.out
+  const inMain = 3 * 100_000 * pm.read + 2_000 * pm.read + 4_000 * pm.write1h + 900 * pm.out
   const own = 6_000 * ps.in + 30_000 * ps.read + 900 * ps.out
   expect(handoffCredit(run, 10_000, 100_000, OPUS)).toBe(inMain - own)
   // A scout on main's model with a context larger than main's own costs more than main would: a loss.
