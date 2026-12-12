@@ -247,6 +247,8 @@ export function setMark(messages: BodyMessage[], index: number, mark: unknown, b
   const m = messages[i]!
   const content = blocksOf(m).slice()
   const j = content.findLastIndex(isMarkable)
+  // A scope shares a system block between accounts: a message takes the mark without it.
+  if (isObject(mark) && 'scope' in mark) mark = Object.fromEntries(Object.entries(mark).filter(([key]) => key !== 'scope'))
   if (isObject(mark) && mark.ttl === '1h') {
     const short = (b: unknown) => isObject(b) && isObject(b.cache_control) && b.cache_control.ttl !== '1h'
     if ([body?.tools, body?.system].some(bs => Array.isArray(bs) && bs.some(short)) ||
