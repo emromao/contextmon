@@ -93,6 +93,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     const toolMessages = core.filter(isToolMessage)
     tokens += estimate(toolMessages, { start: 0, end: toolMessages.length })
     const results = new Map<string, string>()
+    const failed = new Set<string>()
     let last = ''
     for (const m of core) {
       if (m.role !== 'user') continue
@@ -100,6 +101,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
         if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
         last = b.tool_use_id
         results.set(last, resultText(b, images))
+        if (b.is_error === true) failed.add(last)
       }
     }
 
@@ -127,9 +129,9 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
           const label = short ? `${name}: ${short}` : name
           const section = `r${++calls}`
           const start = lines.length + 1
-          lines.push(`## ${section} ${label}`, `input: ${JSON.stringify(b.input ?? {})}`, 'output:')
+          lines.push(`## ${section} ${label}`, `input: ${JSON.stringify(b.input ?? {})}`, failed.has(b.id) ? 'output (error):' : 'output:')
           for (const line of archiveLines(result)) lines.push(line)
-          notes.push(`${section} L${start}-${lines.length} ${JSON.stringify(label).replaceAll('<', '&lt;')}`)
+          notes.push(`${section} L${start}-${lines.length} ${JSON.stringify(label).replaceAll('<', '&lt;')}${failed.has(b.id) ? ' (failed)' : ''}`)
           lines.push('')
         }
       }
