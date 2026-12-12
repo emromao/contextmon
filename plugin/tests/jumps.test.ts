@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, estimate, isFinished, runsIn, turnsOf, type BodyMessage } from '../hooks/body'
 import { autoPick, paysBack, READ_HOLD, type JumpRules } from '../hooks/jumps'
-import { a, call, res, sys, tcall, u } from './fetchhelp'
+import { a, call, P1, res, sys, tcall, u } from './fetchhelp'
 
 import { PRICE, priceOf, usePrices } from '../hooks/saved'
 
@@ -111,7 +111,7 @@ test('J3 keeps a thinking start', () => {
 
 test('J3 keeps a read-back whole while it is among the newest READ_HOLD tool messages', () => {
   const back: BodyMessage[] = [
-    { role: 'assistant', content: [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: '/h/.claude/contextmon/prune/ca-1/p1.md' } }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: P1 } }] },
     res('r'),
   ]
   const later = (calls: number) => Array.from({ length: calls }, (_, i) => pair('k' + i)).flat()
