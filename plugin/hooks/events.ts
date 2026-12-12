@@ -14,13 +14,14 @@ let tail: Promise<void> = Promise.resolve()
 /** Appends 1 line to the events log, after the lines of the calls before it; never rejects. `agent`: the subagent id, absent for the main loop. `extra`: event-specific string fields. */
 export function logEvent($: EngineInterface, event: EventName, tokens: number, reason?: string, agent?: string, extra?: Record<string, string>): Promise<void> {
   // Read at the call: a line that waits in the queue keeps its own time and session, also across a conversation swap.
-  const stamp = (async () => Promise.all([$.clock.now(), $.session.id()]))().catch(() => undefined)
+  // Each read holds its own failure, a thrown one too, so none stays loose while the line waits.
+  const now = (async () => $.clock.now())().catch(() => undefined)
+  const id = (async () => $.session.id())().catch(() => undefined)
   tail = tail.then(async () => {
     try {
-      const read = await stamp
-      if (read === undefined) return
-      const ts = new Date(read[0]).toISOString()
-      const session = read[1]
+      const [ms, session] = [await now, await id]
+      if (ms === undefined || session === undefined) return
+      const ts = new Date(ms).toISOString()
       const line = JSON.stringify({ ts, session, event, tokens, ...(reason === undefined ? {} : { reason }), ...(agent === undefined ? {} : { agent }), ...extra })
       await $.process.run(['sh', '-c', SCRIPT, 'sh', `${await claudeDir($)}/contextmon`, line], RUN)
     } catch {

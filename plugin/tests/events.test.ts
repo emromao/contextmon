@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
 import { logEvent } from '../hooks/events'
+import { settle } from './fake'
 
 function eventEngine(fail?: 'run' | 'session') {
   const runs: { argv: readonly string[]; timeoutMs?: number }[] = []
@@ -103,6 +104,15 @@ test('logEvent: a line that waits keeps the time and the session of its call', a
   release()
   await Promise.all([first, second])
   expect(JSON.parse(runs[1]!.argv[5]!)).toEqual({ ts: '1970-01-01T00:00:01.000Z', session: 'abc-1', event: 'yes', tokens: 1 })
+})
+
+test('logEvent: a clock that rejects beside a session id that throws leaves no loose rejection', async () => {
+  const { $, runs } = eventEngine()
+  ;($.clock as { now: unknown }).now = () => Promise.reject(new Error('clock failed'))
+  ;($.session as { id: unknown }).id = () => { throw new Error('session failed') }
+  await logEvent($, 'ask', 1)
+  await settle()
+  expect(runs).toHaveLength(0)
 })
 
 test('logEvent: a subagent event carries its agent id', async () => {

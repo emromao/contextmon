@@ -327,6 +327,7 @@ fetchTest('an idle jump on an expired cache cuts below the mark', async f => {
   await send(f, turn)
   f.clock.ms += 3_600_000 + 61_000
   await send(f, [...turn, u('next')])
+  await settle()
   expect(f.rows.some(row => row.event === 'prune' && row.reason === 'idle')).toBe(true)
   expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind)).toEqual(['agent'])
   expect(out().messages[2]).not.toEqual(notified)
