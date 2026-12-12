@@ -88,6 +88,24 @@ fetchTest('a_failed_whole_retry_preserves_a_stored_prune', async f => {
   }
 })
 
+fetchTest('a marked overflow keeps the first jump until an ordinary 400 refuses it', async f => {
+  await requestPrune(f.$, { keep: 0 })
+  const leave = enterMainStep(messages.length)
+  const overflow = { value: { status: 400, headers: { 'X-Gateway-Error': 'prompt_too_long' }, text: '' } }
+  try {
+    let calls = 0
+    expect(await handleFetch(f.$, model(), ORIGIN, async () => { calls++; return overflow })).toBe(overflow)
+    expect(calls).toBe(1)
+    expect((await loadState(f.$)).runs).toHaveLength(1)
+    expect((await loadState(f.$)).stopped).toBeUndefined()
+    let retries = 0
+    const ordinary = await handleFetch(f.$, model(), ORIGIN, async () => ({ value: { status: retries++ ? 200 : 400, headers: {}, text: '' } }))
+    expect(ordinary.value.status).toBe(200)
+    expect(retries).toBe(2)
+    expect((await loadState(f.$)).stopped).toBe('status 400')
+  } finally { leave() }
+})
+
 fetchTest('a_refused_first_jump_removes_its_tag_and_resends', async f => {
   f.files.set(CONFIG, JSON.stringify({ pruneEnabled: false }))
   answers.push(400)

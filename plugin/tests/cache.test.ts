@@ -1,6 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, HookFor, On } from 'claude-code'
 
+import { bodyOf, eventOf, ORIGIN, u } from './fetchhelp'
+import { handleFetch, resetFetch } from '../hooks/fetchflow'
 import { registerEntry } from '../hooks/entry'
 import { COMPACT_CACHED, COMPACT_RESTART, COMPACT_SUMMARY, PRICE, priceOf } from '../hooks/saved'
 import { fake, settle } from './fake'
@@ -294,12 +296,33 @@ test('a request after a plugin reload credits no shared start: its body already 
   expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-reload.json')!)).toMatchObject({ shared: 0, steps: 1 })
 })
 
-test('a request prices at the model that answered and counts its plain tokens', async () => {
+async function gptRequest(f: ReturnType<typeof fake>) {
+  resetFetch()
+  const body = { ...JSON.parse(bodyOf([u('go')])), model: 'gw/gpt-6.2-astra@account' }
+  await handleFetch(f.$, eventOf(JSON.stringify(body)), ORIGIN, async () => ({ value: { status: 200 } }))
+}
+
+test('GPT cache reads earn no shared start credit', async () => {
+  resetCache()
+  const f = fake({ id: 'gpt' })
+  await gptRequest(f)
+  let hook!: HookFor<'turn.step'>
+  registerCache(((_event: string, fn: never) => { hook = fn }) as On)
+  await hook(f.$, { turnId: 't', index: 0, model: 'm', messageCount: 1 }, (() => {
+    noteSent(undefined, { left: 50, removed: 0, over: 0, ceiling: 0, readback: false, start: { base: 30, block: 25, sections: 5, fresh: true } })
+    return (async function* () { return { usage: { cache_read_input_tokens: 50 } } })()
+  }) as never).next()
+  await settle()
+  expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-01-gpt.json')!)).toMatchObject({ shared: 0, steps: 1 })
+})
+
+test('a request prices at its stream request model and counts its plain tokens', async () => {
   resetCache()
   const f = fake({ id: 'model' })
   let hook!: HookFor<'turn.step'>
   registerCache(((_event: string, fn: never) => { hook = fn }) as On)
-  const usage = { model: 'gpt-6.2-astra', input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 5 }
+  await gptRequest(f)
+  const usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 20, cache_creation_input_tokens: 5 }
   await hook(f.$, { turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1 }, (() => (async function* () { return { usage } })()) as never).next()
   await settle()
   const p = priceOf('gpt-6.2-astra')
