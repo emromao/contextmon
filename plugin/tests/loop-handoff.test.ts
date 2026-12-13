@@ -4,6 +4,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, On } from 'claude-code'
 
+import { dropConfig } from '../hooks/config'
 import { fake, settle } from './fake'
 import { handoffText, nudgeText, repeatHandoffText } from '../hooks/handoff/count'
 import { handoffCredit, terseOutput, noteMainStep, registerLoopHandoff } from '../hooks/handoff/hook'
@@ -262,6 +263,8 @@ test('loop_handoff_off: the switch turned Off between 2 calls: no refusal', asyn
   await k.read()
   noteMainStep()
   k.box.values = { ...k.box.values, loopHandoff: false }
+  // Stands for the 1 s after which a change from outside this process reads.
+  dropConfig()
   expect(await k.read()).toEqual(RAN)
   expect(await k.read()).toEqual(RAN)
   expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)

@@ -63,7 +63,8 @@ export function dropSettings(): void {
 
 async function readSettings($: EngineInterface, at: number): Promise<Config> {
   const read = ++settingsRead
-  const config = await readConfig($)
+  // Fresh: a jump must see a setting turned off in the file at once.
+  const config = await readConfig($, true)
   // An older background read must not undo a recheck or an explicit drop.
   if (read === settingsRead) settings = { config, at }
   return config

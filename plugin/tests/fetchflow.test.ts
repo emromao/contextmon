@@ -211,6 +211,7 @@ fetchTest('later_requests_get_the_same_bytes_for_a_stored_run', async f => {
   resetFetch()
   await send(f, [...T1, u('p2'), call('t3'), res('t3')])
   expect(JSON.stringify(out().messages.slice(0, 5).map(strip))).toBe(first)
+  await settle()                               // the day file's write runs beside the request
   expect([...f.files.keys()].sort()).toEqual([P1, STATE, '/h/.claude/contextmon/saved-1970-01-01-ca-1.json', '/h/.claude/contextmon/tags/ca-1.-'])
 })
 fetchTest('the_mark_sits_before_the_first_waiting_run', async f => {
