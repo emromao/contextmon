@@ -177,6 +177,19 @@ test('session start warns once on an unknown platform', async ($, on) => {
   expect(b.toasts).toEqual(['contextmon supports Linux and macOS only.'])
 })
 
+test('on Windows session start shows 1 toast and registers no command', async ($, on) => {
+  const b = engine(on, { configText: '{' })
+  let platform = 'linux'
+  on('session.info', () => ({ value: { platform } }) as never)
+  await bind($)
+  expect(b.registered).toBe(1)
+  expect(b.toasts.length).toBe(1)             // the broken config toast
+  platform = 'windows'
+  await bind($)
+  expect(b.registered).toBe(1)
+  expect(b.toasts.slice(1)).toEqual(['contextmon is off: Windows is not supported.'])
+})
+
 test('session start warns once about ineffective settings', async ($, on) => {
   const b = engine(on, { env: { DISABLE_PROMPT_CACHING: '1' }, config: { shareStartCache: true } })
   await bind($)

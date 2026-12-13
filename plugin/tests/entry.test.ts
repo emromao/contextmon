@@ -44,7 +44,7 @@ test('entry: at the defaults every row passes', async ($, on) => {
   expect(b.events).toEqual([])
 })
 
-test('on Windows every hook passes: 1 toast at session start, no entry rule', async ($, on) => {
+test('on Windows the settings read as off: an entry rule that is on does nothing', async ($, on) => {
   const b = setup(on, { entryRepeats: true })
   on('session.info', () => ({ value: { platform: 'windows' } }) as never)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
