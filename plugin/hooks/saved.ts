@@ -194,8 +194,7 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
       // A day after today is a wrong clock or a foreign file: it would count in every span.
       return day === undefined || day < firsts[firsts.length - 1]! || day > today ? [] : [{ day, path: `${dir}/${name}` }]
     })
-    // All files at once: read one after the other, the first open of the pane waited on every file of 30 days.
-    const loaded = await Promise.all(files.map(async ({ day, path }) => {
+    const load = async ({ day, path }: { day: string; path: string }) => {
       const cached = day < settled ? past.get(path) : undefined
       if (cached) return cached
       const text = await $.fs.read(path).catch(() => undefined)
@@ -205,7 +204,10 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
         past.set(path, one)
       }
       return one
-    }))
+    }
+    // 16 at a time: one after the other, the first open of the pane waited on every file of 30 days; all at once can run out of file handles.
+    const loaded: Awaited<ReturnType<typeof load>>[] = []
+    for (let i = 0; i < files.length; i += 16) loaded.push(...await Promise.all(files.slice(i, i + 16).map(load)))
     for (const [i, { day }] of files.entries()) {
       const one = loaded[i]!
       if (one.v !== 4) continue

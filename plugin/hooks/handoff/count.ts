@@ -104,13 +104,19 @@ function shellOf(text: string): string {
   // A test of the whole kept text at each quote is quadratic (a 1 MB heredoc took 32 s).
   let tail = ''
   let blank = false
+  const isBlank = (c: string | undefined): boolean => c === ' ' || c === '\t'
   const push = (s: string): void => {
     parts.push(s)
-    for (let k = Math.max(0, s.length - 5); k < s.length; k++) {
-      const c = s[k]!
-      if (c === ' ' || c === '\t') blank = true
-      else { tail = blank ? c : (tail + c).slice(-4); blank = false }
-    }
+    let end = s.length
+    while (end > 0 && isBlank(s[end - 1])) end--
+    // Only blanks: the run before them stays the last run.
+    if (end === 0) { blank ||= s.length > 0; return }
+    let start = end
+    while (start > 0 && end - start < 4 && !isBlank(s[start - 1])) start--
+    const run = s.slice(start, end)
+    // A run that reaches the start of s goes on from the run before it, unless a blank parts them.
+    tail = start === 0 && !blank ? (tail + run).slice(-4) : run
+    blank = end < s.length
   }
   const special = /[\\"']/g
   let i = 0

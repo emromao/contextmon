@@ -54,9 +54,9 @@ test('readSaved counts the days with a plain count', async () => {
   f.clock.ms = DAY + 1000
   expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain])).toEqual([[1, 1, 40], [2, 1, 40], [2, 1, 40]])
 })
-test('readSaved reads its files at once, not one after the other', async () => {
+test('readSaved reads 16 files at a time, not one after the other', async () => {
   const dir = '/h/.claude/contextmon/'
-  const f = fake({ id: 'atonce', files: Object.fromEntries(['x', 'y', 'z'].map(s => [dir + 'saved-1970-01-02-' + s + '.json', '{"v":4,"steps":1}'])) })
+  const f = fake({ id: 'atonce', files: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [dir + 'saved-1970-01-02-f' + i + '.json', '{"v":4,"steps":1}'])) })
   f.clock.ms = DAY + 1000
   const read = f.$.fs.read
   let open = 0, most = 0
@@ -69,8 +69,8 @@ test('readSaved reads its files at once, not one after the other', async () => {
       open--
     }
   }) as typeof read
-  expect((await readSaved(f.$))?.[0]?.total.steps).toBe(3)
-  expect(most).toBe(3)
+  expect((await readSaved(f.$))?.[0]?.total.steps).toBe(20)
+  expect(most).toBe(16)
 })
 test('readSaved counts no file dated after today', async () => {
   const dir = '/h/.claude/contextmon/'

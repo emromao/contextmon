@@ -15,15 +15,21 @@ test('blanks between a redirect or heredoc operator and its quoted word keep the
   expect(isWrite("echo a >  'out.txt'")).toBe(true)
   expect(isWrite("echo a >\t\"out.txt\"")).toBe(true)
   expect(isWrite("cat <<  'EOF'\nx > y\nEOF")).toBe(false)
+  expect(isWrite("cat <<     'EOF'\nx > y\nEOF")).toBe(false)
+  expect(isWrite("cat <<-\t \t  \t 'EOF'\nx > y\nEOF")).toBe(false)
+  expect(isWrite("echo a >        'out.txt'")).toBe(true)
+  expect(isWrite("echo a 2>>      'out.txt'")).toBe(true)
+  expect(isWrite("echo a >''      'x > y'")).toBe(true)
+  expect(isWrite("echo a\\>     'x > y'")).toBe(true)
   expect(isWrite("echo 'a > b'")).toBe(false)
   expect(isWrite("cat < < 'x > y'")).toBe(false)
   expect(isWrite("echo x\\ 'a > b'")).toBe(false)
 })
 
 test('a script nested past 16 levels stays unread', () => {
-  expect(commands('eval '.repeat(10) + 'ls')?.at(-1)?.name).toBe('ls')
-  expect(commands('eval '.repeat(40) + 'ls')).toBeUndefined()
-  expect(provableRead('eval '.repeat(40) + 'ls')).toBe(false)
+  expect(commands('eval '.repeat(16) + 'ls')?.at(-1)?.name).toBe('ls')
+  expect(commands('eval '.repeat(17) + 'ls')).toBeUndefined()
+  expect(provableRead('eval '.repeat(17) + 'ls')).toBe(false)
 })
 
 test('reads count, writes do not', () => {

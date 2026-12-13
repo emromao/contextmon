@@ -199,10 +199,10 @@ export function commands(source: string, withText = false): Cmd[] | undefined {
   // A pipeline stage's input when the stage before it is a literal echo or printf.
   const piped = new Map<CommandNode, string>()
 
-  // A script in a script (eval, bash -c, ssh) past SCRIPT_DEPTH stays unread: each level parses the rest again.
+  // A script in a script (eval, bash -c, ssh) past SCRIPT_DEPTH levels stays unread: each level parses the rest again.
   let depth = 0
   const script = (text: string): void => {
-    if (depth >= SCRIPT_DEPTH) { unread = true; return }
+    if (depth > SCRIPT_DEPTH) { unread = true; return }
     depth += 1
     try {
       visit(parse(text), text)
