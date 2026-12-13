@@ -1,4 +1,4 @@
-import { blocksOf, estimateChars, findRun, isToolMessage, type BodyMessage, type Span } from './body'
+import { blocksOf, estimateChars, findRun, isToolMessage, runIndex, type BodyMessage, type Span } from './body'
 import type { StoredRun } from './prunestate'
 
 const LINE_PREFIX = /^\s*(?:\S*\.md[:-])?\d+[\t→:-]/
@@ -19,8 +19,9 @@ function* resultLines(messages: readonly BodyMessage[], { start, end }: Span) {
 
 export function copyTokens(original: readonly BodyMessage[], earlier: readonly StoredRun[], messages: readonly BodyMessage[], runs: readonly Span[]): number[] {
   const keys = new Set<string>()
+  const index = earlier.length > 1 ? runIndex(original) : undefined
   for (const { first, last } of earlier) {
-    const span = findRun(original, first, last)
+    const span = findRun(original, first, last, index)
     if (span) for (const line of resultLines(original, span)) { const key = keyOf(line); if (key) keys.add(key) }
   }
   return runs.map(span => {

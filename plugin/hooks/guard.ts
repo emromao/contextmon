@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import { bodyKind, findRun, parseBody, toolIds, type BodyMessage, type Span } from './body'
+import { bodyKind, findRun, parseBody, runIndex, toolIds, type BodyMessage, type Span } from './body'
 import { RUN } from './config'
 import { logEvent } from './events'
 import { loadState, saveState, sessionId, stateOf, tagsDir, type PruneState, type StoredRun } from './prunestate'
@@ -64,11 +64,12 @@ export function relatives(names: readonly string[], ids: ReadonlySet<string>, se
 export function adoptable(states: readonly PruneState[], messages: BodyMessage[]): StoredRun[] {
   const found = new Map<string, { span: Span; run: StoredRun }>()
   const lastAssistant = messages.findLastIndex(m => m.role === 'assistant')
+  let index: ReturnType<typeof runIndex> | undefined
   for (const state of states) {
     if (state.off !== undefined) continue
     for (const run of state.runs) {
       if (found.has(run.first)) continue
-      const span = findRun(messages, run.first, run.last)
+      const span = findRun(messages, run.first, run.last, index ??= runIndex(messages))
       if (span && span.end <= lastAssistant) found.set(run.first, { span, run })
     }
   }
