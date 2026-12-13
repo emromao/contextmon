@@ -199,3 +199,8 @@ test('a control character in a cell falls back to minify', () => {
     expect(cut('json', text, BARS, { ...OPTS, jsonTable: true })?.cut).toBe('json-min')
   }
 })
+
+test('a JSON over 32 times the chars bar passes whole unread, one under it is still minified', () => {
+  expect(cut('json', '[' + ' '.repeat(32 * TIGHT.chars) + '1]')).toBeUndefined()
+  expect(cut('json', '[' + ' '.repeat(31 * TIGHT.chars) + '1]')?.cut).toBe('json-min')
+})
