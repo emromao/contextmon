@@ -136,8 +136,8 @@ fetchTest('a_refused_retry_after_the_undo_sends_the_full_conversation', async f 
 
 fetchTest('a_retry_after_the_undo_that_stays_refused_changes_nothing_more', async f => {
   await jump(f)
-  answers.push(400, 400, 400)
-  expect(await jump(f, [...finished('t1'), ...finished('t2'), u('next')])).toEqual({ value: { status: 400 } })
+  answers.push(400, 422, 503)
+  expect(await jump(f, [...finished('t1'), ...finished('t2'), u('next')])).toEqual({ value: { status: 503 } })
   expect(sent).toHaveLength(4)
   await settle()
   expect(await loadState(f.$)).toMatchObject({ runs: [{ first: 't1' }], stopped: 'status 400' })
