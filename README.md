@@ -13,7 +13,7 @@ claude plugin marketplace add <this repo>#release
 claude plugin install contextmon@contextmon
 ```
 
-Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy).
+Requirements: Claude Code 2.1.337 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.337, the version the checks run on. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy).
 
 ## Commands
 
