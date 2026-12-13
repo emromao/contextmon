@@ -1,4 +1,4 @@
-// The config file's settings on the whole of contextmon: read at most once a second, with passive settings for a broken file.
+// The config file's settings on the whole of contextmon: a read kept for 1 second, with passive settings for a broken file.
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Config } from '../hooks/config'

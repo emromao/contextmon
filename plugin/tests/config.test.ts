@@ -59,8 +59,16 @@ test('readConfig: a key saved here reads at once, a change from outside after 1 
   expect((await readConfig(f.$)).pruneThreshold).toBe(9000)
   // With no clock, each use reads the file.
   f.files.set(CONFIG, '{"pruneThreshold":9500}')
+  const { now } = f.$.clock
   f.$.clock.now = () => { throw new Error('no clock') }
   expect((await readConfig(f.$)).pruneThreshold).toBe(9500)
+  // The clock is back: the older read is gone.
+  f.$.clock.now = now
+  expect((await readConfig(f.$)).pruneThreshold).toBe(9500)
+  // A save that finds the file broken drops the kept read: the settings are off at once.
+  f.files.set(CONFIG, '{"pruneThreshold":9500,}')
+  await expect(writeKey(f.$, 'showAdvanced', true)).rejects.toThrow('no JSON object')
+  expect((await readConfig(f.$)).pruneEnabled).toBe(false)
 })
 
 test('claudeDir and onWindows: a failed read is not kept, a good read serves every later use', async () => {

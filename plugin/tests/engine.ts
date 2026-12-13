@@ -27,7 +27,7 @@ export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 10
 /**
  * Core beneath contextmon at `tokens` of context: records dialogs, compactions, prompts and the events log's
  * event names. `dirs`: directories that exist. `s.idFails`: session.id rejects. `marks` stands for contextmon's $.state, which a reload keeps. `config` is the config file's
- * content, read at most once a second: a test that changes it later moves the clock 1 s on; `configText` wins over it.
+ * content, a read kept for 1 second: a test that changes it later moves the clock 1 s on; `configText` wins over it.
  */
 export function engine(
   on: On,

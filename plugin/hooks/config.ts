@@ -1,4 +1,4 @@
-// contextmon's settings: one JSON file under the Claude config dir, read at most once a second.
+// contextmon's settings: one JSON file under the Claude config dir; a read is kept for 1 second.
 import type { EngineInterface } from 'claude-code'
 
 import { usePrices } from './saved'
@@ -221,12 +221,12 @@ export async function onWindows($: EngineInterface): Promise<boolean> {
 
 /** Never rejects: missing settings use defaults; a broken file or Windows turns contextmon off. Each caller gets its own copy. `fresh`: read the file now. */
 export async function readConfig($: EngineInterface, fresh = false): Promise<Config> {
-  // With no clock, nothing is kept.
+  // With no clock, nothing is kept: an older read must not outlive the read of this call.
   const now = await (async () => $.clock.now())().catch(() => undefined)
   // now < atMs: a clock set back must not hold an old read.
   const held = fresh || now === undefined || configRead === undefined || now < configRead.atMs || now - configRead.atMs >= CONFIG_KEEP_MS ? undefined : configRead
   const read = held ?? { atMs: now ?? 0, config: fileConfig($) }
-  if (now !== undefined) configRead = read
+  configRead = now === undefined ? undefined : read
   const config = { ...await read.config }
   usePrices(config.priceWeights)
   return config
@@ -246,7 +246,8 @@ let saving: Promise<void> = Promise.resolve()
 
 /** One save at a time: 2 saves from the same old text would lose the first key. */
 export function writeKeys($: EngineInterface, values: Partial<Config>): Promise<void> {
-  return (saving = saving.catch(() => undefined).then(() => writeNow($, values)))
+  // The next read sees the saved key at once; a refused save drops the kept read too, because it can show a broken file.
+  return (saving = saving.catch(() => undefined).then(() => writeNow($, values)).finally(() => { configRead = undefined }))
 }
 
 /** Whether the settings file is broken rather than absent. */
@@ -269,8 +270,5 @@ async function writeNow($: EngineInterface, values: Partial<Config>): Promise<vo
   } catch (err) {
     await $.fs.remove(temp).catch(() => undefined)
     throw err
-  } finally {
-    // The next read sees the saved key at once.
-    configRead = undefined
   }
 }
