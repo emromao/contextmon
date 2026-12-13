@@ -190,9 +190,21 @@ async function configObject($: EngineInterface): Promise<Record<string, unknown>
   }
 }
 
-/** Never rejects: missing settings use defaults; a broken file turns contextmon off. */
+export const WINDOWS_TEXT = 'contextmon is off: Windows is not supported.'
+
+/** Windows is not supported: the settings read as off there, like a broken file. */
+// shortcut: 1 session.info call per settings read, because `$` does not exist at registration; read the platform once when the engine gives it there.
+export async function onWindows($: EngineInterface): Promise<boolean> {
+  try {
+    return (await $.session.info()).platform === 'windows'
+  } catch {
+    return false
+  }
+}
+
+/** Never rejects: missing settings use defaults; a broken file or Windows turns contextmon off. */
 export async function readConfig($: EngineInterface): Promise<Config> {
-  const raw = await configObject($)
+  const raw = (await onWindows($)) ? undefined : await configObject($)
   const config = raw === undefined ? { ...PASSIVE } : settingsOf(raw)
   usePrices(config.priceWeights)
   return config

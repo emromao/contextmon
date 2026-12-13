@@ -170,11 +170,24 @@ test('prune_stores_the_flag_and_starts_no_compaction', async ($, on) => {
   expect(b.compacts).toEqual([])
 })
 
-test('session start warns once on an unsupported platform', async ($, on) => {
+test('session start warns once on an unknown platform', async ($, on) => {
   const b = engine(on)
-  on('session.info', () => ({ value: { platform: 'windows' } }) as never)
+  on('session.info', () => ({ value: { platform: 'unknown' } }) as never)
   await bind($)
   expect(b.toasts).toEqual(['contextmon supports Linux and macOS only.'])
+})
+
+test('on Windows session start shows 1 toast and registers no command', async ($, on) => {
+  const b = engine(on, { configText: '{' })
+  let platform = 'linux'
+  on('session.info', () => ({ value: { platform } }) as never)
+  await bind($)
+  expect(b.registered).toBe(1)
+  expect(b.toasts.length).toBe(1)             // the broken config toast
+  platform = 'windows'
+  await bind($)
+  expect(b.registered).toBe(1)
+  expect(b.toasts.slice(1)).toEqual(['contextmon is off: Windows is not supported.'])
 })
 
 test('session start warns once about ineffective settings', async ($, on) => {

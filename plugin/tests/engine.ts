@@ -64,7 +64,7 @@ export function engine(
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('past your compact threshold'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, onSet: undefined as ((mark: string) => void) | undefined }
+  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, registered: 0, onSet: undefined as ((mark: string) => void) | undefined }
   // Transcript lines only: a debug line is not what the user reads.
   on('ui.log', (_, e) => {
     if ((e as { to?: string }).to !== 'debug') logs.push((e as { text: string }).text)
@@ -89,7 +89,7 @@ export function engine(
   on('session.messages', () => ({ value: [] }))
   on('session.start', (_, e) => ({ cwd: (e as { cwd?: string }).cwd }) as never)
   on('settings.read', () => ({ value: {} }) as never)
-  on('command.register', (_, e) => ({ value: { command: (e as { name?: string }).name } }) as never)
+  on('command.register', (_, e) => (api.registered++, { value: { command: (e as { name?: string }).name } }) as never)
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
   on('fs.exists', (_, e) => ({ value: o.dirs?.includes(e.path) || (e.path.endsWith('/state.json') ? files.has(e.path) : e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined)) }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.get(e.path) : e.path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
