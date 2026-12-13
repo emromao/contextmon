@@ -13,7 +13,7 @@ claude plugin marketplace add <this repo>#release
 claude plugin install contextmon@contextmon
 ```
 
-Requirements: Claude Code 2.1.334 or newer on Linux or macOS. Builds that enforce the engine range leave this version off below 2.1.334. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy).
+Requirements: Claude Code 2.1.337 or newer on Linux. macOS is untested, with 2 known gaps: its `ln` has no `-T`, so `scratchpadAlias` makes no alias, and its `/tmp` is a link, so the loop handoff count takes a redirect to the real temp path, such as `/private/tmp/`, for a write. Builds that enforce the engine range leave this version off below 2.1.337, the version the checks run on. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy).
 
 ## Commands
 
@@ -212,6 +212,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A yes whose turn ends by an abort, an error or a refusal does not compact: a toast says so, and the next user prompt carries the reminder again. A conversation swap (`/resume`, `/clear`, `/branch`, a rewind) drops a yes that is still waiting. A process that ends before the turn does (a kill, a crash) drops it too: the yes lives in the process, and a resumed session does not compact from it.
 - A note sends the model to a prune file, and a shortened result to its full text, both under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add Read allow rules for `<claude config dir>/contextmon/prune/` and `<claude config dir>/contextmon/shorten/`.
 - The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
+- The API's context editing (`clear_tool_uses`) removes old tool results too. Where a request uses it, the prune and the edit remove the same text, so their savings do not add, and the Saved table does not account for the edit.
 - 2 processes that run the same session ID share 1 state file: the last writer wins.
 - shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. After a rewind, a pasted identical image may be replaced by its note.
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
@@ -235,6 +236,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A note for an agent call omits the agent ID; the ID is in the call's output in the prune file.
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
+- A note holds the absolute path of its prune file. A session resumed where the Claude config directory has another path, such as another mount or a container, cannot read the file and runs the tool again.
 - A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
 - With `pruneSubagents` on, a subagent can jump at turn end but never on an idle gap. Inside a turn, it first gets a checkpoint request beside its last tool result, once its last turn has at least 20 assistant messages, the body without the earlier turns has 92,000 estimated tokens, with each image counted as 1,600, and 2,000 tokens are removable. The next 3 assistant messages have a chance to supply at least 200 characters of plain text. A jump keeps that checkpoint and the warned result; without a checkpoint, the turn stays whole and logs `sub-nocheck` once. With `pruneSubSilent` on, a jump can run from then on, as `sub-silent`, when 2,000 tokens are removable: it keeps the warned result and all after it. This serves an agent that keeps its state in the files it writes.
 - At most 1 inside jump runs per subagent turn; a later request logs `sub-limit` once. Its runs stay in memory: a new process sends a pruned subagent's full conversation as a cold request, and the rules then apply to it again. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests get no new jump for the rest of the session. Release covers subagent requests too.
