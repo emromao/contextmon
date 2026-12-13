@@ -120,6 +120,30 @@ fetchTest('a_refused_first_jump_removes_its_tag_and_resends', async f => {
   expect(await send(f, messages)).toEqual({ value: { status: 200 } })
 })
 
+fetchTest('a_refused_retry_after_the_undo_sends_the_full_conversation', async f => {
+  await jump(f)
+  answers.push(400, 400)
+  expect(await jump(f, [...finished('t1'), ...finished('t2'), u('next')])).toEqual({ value: { status: 200 } })
+  expect(sent).toHaveLength(4)
+  expect(sent[2]!.init.body).toContain('1 tool call ran here')
+  expect(sent[3]).toBe(given[1])
+  await settle()
+  expect(JSON.parse(f.files.get(STATE)!)).toMatchObject({ runs: [], off: 'released' })
+  expect(f.events.filter(event => event !== 'prune-rerun')).toEqual(['prune', 'prune', 'prune-status', 'prune-off', 'prune-release'])
+  expect(f.toasts.at(-1)).toContain('This session sends the full conversation from now on')
+  expect(tags(f)).toEqual([])
+})
+
+fetchTest('a_retry_after_the_undo_that_stays_refused_changes_nothing_more', async f => {
+  await jump(f)
+  answers.push(400, 400, 400)
+  expect(await jump(f, [...finished('t1'), ...finished('t2'), u('next')])).toEqual({ value: { status: 400 } })
+  expect(sent).toHaveLength(4)
+  await settle()
+  expect(await loadState(f.$)).toMatchObject({ runs: [{ first: 't1' }], stopped: 'status 400' })
+  expect(f.events).not.toContain('prune-release')
+})
+
 fetchTest('a_failed_undo_write_drops_the_refused_run_from_disk_and_memory', async f => {
   const rename = f.$.fs.rename
   f.$.fs.rename = async (from, to) => {
