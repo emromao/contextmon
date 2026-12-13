@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addBy, addSaved, addShortened, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, isGpt, PRICE, priceOf, readSaved, savedTable, sweepOld, usePrices } from '../hooks/saved'
+import { addBy, addSaved, baseCost, netSaved, bodyTokens, COMPACT_RESTART, compactions, sawtooth, parseSaved, isGpt, PRICE, priceOf, readSaved, savedTable, sweepOld, usePrices } from '../hooks/saved'
 import { fake } from './fake'
 
-const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
+const switchZero = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, avoided: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
 const DAY = 86_400_000
 
 test('compactions counts crossings of the ceiling, going on at the fixed size after a compaction', () => {
@@ -20,14 +20,14 @@ test('sawtooth: the body of a session with no prune, on the same period as compa
 })
 // The cells of a row, 1 per span, each with single spaces.
 const cellsOf = (rows: string[], label: string) => rows.find(r => r.split('│')[0]!.trimEnd() === label)!.split('│').slice(1).map(c => c.trim().replace(/\s+/g, ' '))
-test('the cost rows are US dollars of the weighted cost, and Cost after is Cost before less the 7 parts', () => {
+test('the cost rows are US dollars of the weighted cost, and Cost after is Cost before less the 6 parts', () => {
   const M = 1e6
-  const t = { ...parseSaved('{"v":4}'), cost: 1000 * M, gain: 50 * M, loss: 7 * M, alias: 20 * M, aliasLine: 4 * M, shared: 30 * M, rewrite: 11 * M, rerun: 9 * M, short: 40 * M, shortBack: 6 * M, avoided: 100 * M, handoff: 25 * M, handoffBack: 5 * M }
+  const t = { ...parseSaved('{"v":4}'), cost: 1000 * M, gain: 50 * M, loss: 7 * M, alias: 20 * M, aliasLine: 4 * M, shared: 30 * M, rewrite: 11 * M, rerun: 9 * M, avoided: 134 * M, handoff: 25 * M, handoffBack: 5 * M }
   const rows = savedTable([{ days: 1, span: 1, split: 0, total: t, main: t, sub: t }])
   const usd = (label: string) => Number(cellsOf(rows, label)[0]!.split(' ')[0]!.replace('−', '-').replace('$', ''))
-  const parts = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided', '  Loop handoff'].map(usd)
+  const parts = ['  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Compactions avoided', '  Loop handoff'].map(usd)
   // $4 per 1M weighted tokens.
-  expect(parts).toEqual([236, 120, -44, -36, 136, 400, 80])
+  expect(parts).toEqual([236, 120, -44, -36, 536, 80])
   expect(parts.reduce((a, b) => a + b)).toBe(netSaved(t) * 4 / M)
   expect(cellsOf(rows, 'Cost before cmon')[0]).toBe('$4.9k')
   expect(cellsOf(rows, 'Cost after cmon')[0]).toBe('$4k (18%)')
@@ -142,7 +142,7 @@ test('a share below 0.1% fits the 8 columns the panel draws', () => {
 test('v2 files count no days or cuts and start fresh on the next write', async () => {
   const path = '/h/.claude/contextmon/saved-1970-01-01-legacy.json'
   const f = fake({ id: 'legacy', files: { [path]: '{"v":2,"sent":500,"shorten":{"log":{"count":2}}}' } })
-  expect((await readSaved(f.$))?.[0]).toMatchObject({ days: 0, shorten: {} })
+  expect((await readSaved(f.$))?.[0]).toMatchObject({ days: 0 })
   await addSaved(f.$, { sent: 3 })
   const day = JSON.parse(f.files.get(path)!)
   expect(day).toMatchObject({ v: 4, sent: 3 })
@@ -170,7 +170,7 @@ test('the cost cells price total, main and sub against their own baseline', () =
   const total = { ...main, cost: 180 * M, gain: 30 * M, loss: 10 * M, rewrite: 8 * M, rerun: 4 * M, steps: 2 }
   expect([netSaved(main), baseCost(main)]).toEqual([9 * M, 99 * M])
   const rows = savedTable([{ days: 1, span: 1, split: 1, total, main, sub }])
-  expect(rows.slice(1, 14).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Tokens before cmon', 'Tokens after cmon', 'Cost before cmon', 'Cost after cmon', '  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Shortened', '  Compactions avoided', '  Loop handoff', 'Subagent results cut', 'Requests priced'])
+  expect(rows.slice(1, 13).map(r => r.split('│')[0]!.trimEnd())).toEqual(['Tokens before cmon', 'Tokens after cmon', 'Cost before cmon', 'Cost after cmon', '  Text removed', '  Shared start', '  Cache rewrites', '  Fetched again', '  Compactions avoided', '  Loop handoff', 'Subagent results cut', 'Requests priced'])
   expect(rows.filter(r => r.startsWith('Cost after cmon')).map(r => cellsOf([r], 'Cost after cmon')[0])).toEqual(['$720 (4.3%)', '$360 (9.1%)', '$360 (0%)'])
 })
 test('parseSaved: a torn or foreign file counts 0', () => {
@@ -196,14 +196,14 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   const main = { ...switchZero, sent: 400, removed: 100, over: 0, agent: 20, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 50, rerun: 7 }
   const sub = { ...switchZero, sent: 200, removed: 200, over: 0, agent: 5, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 10, rerun: 0 }
   expect(s).toEqual([
-    { span: 1, days: 1, plainDays: 0, shorten: {}, by: {}, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
-    { span: 7, days: 2, plainDays: 0, shorten: {}, by: {}, total: { ...switchZero, sent: 600, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
-    { span: 30, days: 3, plainDays: 0, shorten: {}, by: {}, total: { ...switchZero, sent: 1600, removed: 1300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 1, days: 1, plainDays: 0, by: {}, total: { ...zero, sent: 100 }, split: 1, main: { ...zero, sent: 100 }, sub: zero },
+    { span: 7, days: 2, plainDays: 0, by: {}, total: { ...switchZero, sent: 600, removed: 300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
+    { span: 30, days: 3, plainDays: 0, by: {}, total: { ...switchZero, sent: 1600, removed: 1300, over: 0, agent: 25, cost: 0, gain: 0, loss: 0, steps: 0, rewrite: 60, rerun: 7 }, split: 2, main, sub },
   ])
   expect(f.runs.filter(argv => argv[0] === 'rm')).toEqual([])
   expect(savedTable(s)[0]).toContain('7 days (2)')
   // Days written before the split count in the first table only.
-  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(15, 17)).toEqual(['Main session', 'Tokens before cmon'.padEnd(22) + '│ —'.padEnd(20).repeat(3).trimEnd()])
+  expect(savedTable(s!.map(x => ({ ...x, split: 0 }))).slice(14, 16)).toEqual(['Main session', 'Tokens before cmon'.padEnd(22) + '│ —'.padEnd(20).repeat(3).trimEnd()])
   expect(savedTable(s!.map(x => ({ ...x, days: 0 })))).toEqual(['Saved: no data yet'])
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })
@@ -306,9 +306,10 @@ test('readSaved rereads the file of the day before in the first hour of a day, t
   expect((await readSaved(f.$))?.[1]?.total.sent).toBe(5)
 })
 
-test('parseSaved reads a missing or bad shorten as empty counts', () => {
-  expect(parseSaved('{"v":4,"sent":5}').shorten ?? {}).toEqual({})
-  expect(parseSaved('{"v":4,"shorten":{"log":{"count":-1,"tokens":"x"},"../x":{"count":3}}}').shorten).toEqual({ log: { count: 0, before: 0, after: 0, tokens: 0, recovered: 0 } })
+test('the shortening credit and counts of an older day file count nothing', () => {
+  const day = parseSaved('{"v":4,"sent":5,"short":40,"shortBack":6,"shorten":{"log":{"count":2,"tokens":4000}}}')
+  expect(day).toEqual(parseSaved('{"v":4,"sent":5}'))
+  expect(savedTable([{ days: 1, span: 1, split: 0, total: day, main: day, sub: day }]).some(row => row.includes('Shortened'))).toBe(false)
 })
 test('by counts survive writes and sum across days, ignoring invalid keys', async () => {
   const f = fake({ id: 'by', files: { '/h/.claude/contextmon/saved-1970-01-01-by.json': '{"v":4,"by":{"pruneIdle":7,"bad/key":100}}' } })
@@ -318,20 +319,6 @@ test('by counts survive writes and sum across days, ignoring invalid keys', asyn
   await addBy(f.$, 'pruneIdle', 3)
   expect(JSON.parse(f.files.get('/h/.claude/contextmon/saved-1970-01-02-by.json')!).by).toEqual({ pruneIdle: 5 })
   expect((await readSaved(f.$))?.map(s => s.by)).toEqual([{ pruneIdle: 5 }, { pruneIdle: 12 }, { pruneIdle: 12 }])
-})
-test('addShortened shares the day file and sums cuts and recoveries across spans', async () => {
-  const f = fake({ id: 'shorten', files: { '/h/.claude/contextmon/saved-1970-01-01-earlier.json': '{"v":4,"shorten":{"json-min":{"tokens":5000}}}' } })
-  f.clock.ms = DAY
-  const cut = { count: 1, before: 9000, after: 1000, tokens: 2000 }
-  await Promise.all([addShortened(f.$, 'log', cut), addSaved(f.$, { sent: 10 }), addShortened(f.$, 'log', cut), addShortened(f.$, 'json-min', { count: 1 }), addShortened(f.$, 'log', { recovered: 1 }), addShortened(f.$, '../x', cut)])
-  const totals = { log: { count: 2, before: 18000, after: 2000, tokens: 4000, recovered: 1 }, 'json-min': { count: 1, before: 0, after: 0, tokens: 0, recovered: 0 } }
-  const day = parseSaved(f.files.get('/h/.claude/contextmon/saved-1970-01-02-shorten.json')!)
-  expect(day.shorten).toEqual(totals)
-  expect(day.sent).toBe(10)
-  const spans = await readSaved(f.$)
-  expect(spans?.[0]?.shorten).toEqual(totals)
-  expect(savedTable(spans).slice(-4)).toEqual([' ', "Shortened             │ tokens cuts reads │ tokens cuts reads │ tokens cuts reads", "json-min              │      0    1     0 │     5k    1     0 │     5k    1     0", "log                   │     4k    2     1 │     4k    2     1 │     4k    2     1"])
-  expect(Math.max(...savedTable(spans).map(r => r.length))).toBeLessThanOrEqual(82)
 })
 test('sweepOld ages shorten files before removing empty sibling folders without a prune folder', async () => {
   const root = '/h/.claude/contextmon/shorten'

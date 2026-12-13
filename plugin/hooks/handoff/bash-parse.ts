@@ -245,7 +245,7 @@ export function commands(source: string, withText = false): Cmd[] | undefined {
         // An unread word leaves the remote script unread: ssh is then one plain command.
         // Piped text reaches the remote command's stdin: a heredoc hands it on, so a remote `sh` parses it.
         // shortcut: the heredoc feeds the remote script's last command, not its first; track stdin per stage if that misses one.
-        if (remote.every(w => w !== undefined)) return sub(stdin === undefined ? remote.join(' ') : `${remote.join(' ')} <<'SHORTEN_STDIN'\n${stdin}\nSHORTEN_STDIN`)
+        if (remote.every(w => w !== undefined)) return sub(stdin === undefined ? remote.join(' ') : `${remote.join(' ')} <<'REMOTE_STDIN'\n${stdin}\nREMOTE_STDIN`)
       }
       const wrapper = WRAPPERS[name]
       let next: number | undefined = wrapper ? skipOptions(words, at + 1, wrapper) : undefined

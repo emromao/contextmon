@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView, SavedSpan } from '../types'
-import { type Config, PRUNE_LEVELS, COMPACT_LEVELS, SHORTEN_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, SHORTEN_SWITCHES, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
+import { type Config, PRUNE_LEVELS, COMPACT_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestsSeen } from './fetchflow'
 import { ineffectiveHints } from './noeffect'
@@ -33,7 +33,7 @@ const CONTROL_WIDTH = 14
 // A pick pads its value to this, so "[ 5      ▾ ]" is as wide as "[ On | Off ]"; a longer value widens its pick.
 const VALUE_WIDTH = 6
 // The level names pad to the longest of them and the setting names, so every level row starts its buttons in 1 column.
-const LEVEL_NAME_WIDTH = Math.max(NAME_WIDTH + 2, ...['Pruning', 'Compact suggestion', 'Shorten tool output', 'Show advanced'].map(n => n.length))
+const LEVEL_NAME_WIDTH = Math.max(NAME_WIDTH + 2, ...['Pruning', 'Compact suggestion', 'Show advanced'].map(n => n.length))
 
 // showAdvanced is the pane's state: it has its own row under the levels and belongs to no group.
 type SettingKey = Exclude<keyof Config, 'showAdvanced'>
@@ -80,11 +80,6 @@ export const ABOUT: Record<SettingKey, string> = {
   shareStartParts: 'Cache style, agent and skill lists',
   shareSubStart: 'Cache subagent instructions',
   scratchpadAlias: 'A short link to the scratchpad path',
-  shortenJson: 'Minify JSON without losing values',
-  shortenJsonTable: 'Similar JSON objects as a table',
-  shortenMinChars: 'Smallest output to shorten (characters)',
-  shortenMinLines: 'Smallest output to shorten (lines)',
-  shortenMinGain: 'Smallest gain to shorten (percent)',
 }
 
 const EXPERIMENTAL_FG = '#c678dd'
@@ -99,7 +94,6 @@ export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] =
   { title: 'Cold cache', keys: ['coldGuard', 'coldGuardMinTokens'] },
   { title: 'Loop handoff', keys: ['loopHandoff', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'] },
   { title: 'Scratchpad', keys: ['scratchpadAlias'] },
-  { title: 'Shorten tool output (full text kept in a file)', keys: [...SHORTEN_SWITCHES, 'shortenMinChars', 'shortenMinLines', 'shortenMinGain'] },
 ]
 
 const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
@@ -112,9 +106,6 @@ const PRESETS: Record<keyof typeof RANGES, readonly number[]> = {
   cpcWorkflowTokens: [0, 25000, 50000],
   pruneThreshold: [5000, 10000, 20000],
   pruneKeepTurns: [0, 1, 2],
-  shortenMinChars: [2000, 4000, 6000, 10000, 20000],
-  shortenMinLines: [40, 80, 120, 200, 500],
-  shortenMinGain: [0, 10, 20, 30, 50],
 }
 // A whole-number key whose 0 turns its feature off shows a word for 0.
 const ZERO_LABEL: Partial<Record<keyof typeof RANGES, string>> = { cpcWorkflowTokens: 'disabled' }
@@ -133,12 +124,7 @@ export function typedValue(key: keyof typeof RANGES, text: string): number | und
   return /^\s*\d+\s*$/.test(text) ? checked(key, Number(text)) : undefined
 }
 
-const SHORTEN_KIND = {
-  shortenJson: 'json-min', shortenJsonTable: 'json-table',
-} as const
-
-export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config | 'shortenTotal', string>> {
-  const kinds = Object.entries(week?.shorten ?? {})
+export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<Record<keyof Config, string>> {
   const base = week ? baseCost(week.total) : 0
   const share = (on: boolean, tokens: number, prefix = '') => {
     if (!week?.days || !on) return '—'
@@ -146,7 +132,7 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
     const pct = Math.min(prefix ? 99 : 100, base ? 100 * tokens / base : 0)
     return prefix + (pct > 0 && pct < 0.5 ? '<1%' : pct < 0 && pct >= -0.5 ? '-<1%' : Math.round(pct) + '%')
   }
-  const shares: Partial<Record<keyof Config | 'shortenTotal', string>> = {}
+  const shares: Partial<Record<keyof Config, string>> = {}
   const net = (t?: SavedSpan['total']) => t ? Math.max(0, pruneSaved(t)) : 0
   shares.pruneEnabled = share(cfg.pruneEnabled === true, net(week?.total))
   shares.pruneSubagents = share(cfg.pruneSubagents === true, net(week?.sub))
@@ -162,11 +148,6 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
   for (const key of weighted) shares[key] = share(cfg[key] === true, sum ? net(week?.main) * (by[key] ?? 0) / sum : 0, '~')
   // shortcut: a token cut before it is sent counts 1 cache write; its later reads stay out, so the share is a lower bound.
   for (const key of ['entrySkills', 'entryRepeats'] as const) shares[key] = share(cfg[key] === true, (by[key] ?? 0) * PRICE.write1h)
-  for (const key of SHORTEN_SWITCHES) {
-    const tokens = week?.shorten?.[SHORTEN_KIND[key]]?.tokens ?? 0
-    shares[key] = share(cfg[key] === true, tokens * PRICE.write1h)
-  }
-  shares.shortenTotal = share(SHORTEN_SWITCHES.some(key => cfg[key] === true), kinds.reduce((sum, [, t]) => sum + t.tokens, 0) * PRICE.write1h)
   return shares
 }
 
@@ -207,7 +188,6 @@ export async function save($: EngineInterface, key: keyof Config, value: unknown
 const levelGroups = {
   prune: { name: 'Pruning', table: PRUNE_LEVELS },
   compact: { name: 'Compact suggestion', table: COMPACT_LEVELS },
-  shorten: { name: 'Shorten tool output', table: SHORTEN_LEVELS },
 }
 
 export async function saveLevel($: EngineInterface, which: keyof typeof levelGroups, level: string): Promise<void> {
@@ -344,7 +324,6 @@ export function registerPanel(on: On): void {
               {cell(` ${level} `, current === level ? ON_BG : CONTROL_BG)}
             </Button>,
           )))}
-          {which === 'shorten' ? <Box flexDirection="row" gap={1}><Text dimColor>saved 7d</Text>{field(shares.shortenTotal ?? '—')}</Box> : null}
         </Box>
       )
     }
@@ -361,7 +340,6 @@ export function registerPanel(on: On): void {
         </Box>
         <Box flexDirection="column" marginY={1}>
           {savedTable(v.saved).map((line, i, all) => {
-            const inShort = all.slice(0, i + 1).some(l => l.startsWith('Shortened'))
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
             const bad = line.startsWith('  Fetched again')
@@ -373,15 +351,15 @@ export function registerPanel(on: On): void {
               <Text key={`saved-${i}`}>
                 {label}
                 {cells.map((c, k) => {
-                  // Each cell keeps its 18 columns, so 3 spans fit an 82-column pane: value field 7, a space, share field 8, 2 spaces; Shortened: fields 6, 4, 5 and a space.
+                  // Each cell keeps its 18 columns, so 3 spans fit an 82-column pane: value field 7, a space, share field 8, 2 spaces.
                   const [value = '', share = ''] = c.trim().split(/\s+(?=\()/)
                   const field = (key: string, text: string, color: string) => <Text key={key} color={color} backgroundColor={FIELD_BG}>{text}</Text>
                   return [
                     <Text key={`b${k}`}>{'│ '}</Text>,
-                    ...(inShort ? c.trim().split(/\s+/).flatMap((n, j) => [j ? <Text key={`g${k}${j}`}> </Text> : null, field(`v${k}${j}`, n.padStart([6, 4, 5][j] ?? 0), FIELD_FG)]) : [field(`v${k}`, value.padStart(7), FIELD_FG)]),
+                    field(`v${k}`, value.padStart(7), FIELD_FG),
                     <Text key={`g${k}`}> </Text>,
-                    inShort ? null : share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
-                    inShort ? null : <Text key={`s${k}`}>{'  '}</Text>,
+                    share ? field(`p${k}`, share.padStart(8), bad || share.includes('−') ? FIELD_BAD : FIELD_GOOD) : <Text key={`p${k}`}>{' '.repeat(8)}</Text>,
+                    <Text key={`s${k}`}>{'  '}</Text>,
                   ]
                 })}
               </Text>
@@ -397,7 +375,6 @@ export function registerPanel(on: On): void {
         </Box>
         {levelRow('prune')}
         {levelRow('compact')}
-        {levelRow('shorten')}
         <Box flexDirection="row" gap={1} marginTop={1}>
           <Text>{'Show advanced'.padEnd(LEVEL_NAME_WIDTH)}</Text>
           {control('showAdvanced')}

@@ -4,7 +4,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
-import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, claudeDir, configBroken, configNotes, configPath, levelOf, onWindows, readConfig, writeKey, WINDOWS_TEXT } from './config'
+import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, claudeDir, configBroken, configNotes, configPath, levelOf, onWindows, readConfig, writeKey, WINDOWS_TEXT } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { thresholdOf } from './flow'
@@ -30,7 +30,7 @@ export function statusText(cfg: Config, tokens: number, ttl: Ttl, window = 0): s
   const threshold = thresholdOf(cfg, window)
   const clamp = cfg.cpcEnabled && threshold < cfg.cpcThresholdTokens ? ` (${tokenK(threshold)} on this ${tokenK(window)} window)` : ''
   const wait = cfg.cpcWorkflowTokens === 0 ? 'off' : `${tokenK(cfg.cpcWorkflowTokens)} tokens`
-  return `${cfg.cpcEnabled ? 'on' : 'off'}. Threshold ${tokenK(cfg.cpcThresholdTokens)} tokens${clamp}; dialog timeout ${cfg.cpcTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.cpcOnTimeout}; remind every ${tokenK(cfg.cpcRemindTokens)} tokens; urgency step ${tokenK(cfg.cpcUrgencyTokens)} tokens; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${tokenK(tokens)}; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThreshold} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Cache: weights: ${cfg.priceWeights}; shared start ${cfg.shareStartCache ? 'on' : 'off'}; start sections ${cfg.shareStartParts ? 'on' : 'off'}; subagent start ${cfg.shareSubStart ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}; shorten tool output ${levelOf(cfg, SHORTEN_LEVELS)}.`
+  return `${cfg.cpcEnabled ? 'on' : 'off'}. Threshold ${tokenK(cfg.cpcThresholdTokens)} tokens${clamp}; dialog timeout ${cfg.cpcTimeoutMin} min (0: until the cache deadline); on timeout: ${cfg.cpcOnTimeout}; remind every ${tokenK(cfg.cpcRemindTokens)} tokens; urgency step ${tokenK(cfg.cpcUrgencyTokens)} tokens; Workflow wait ${wait}. Cuts: ${CUT_KEYS.map(k => k + ' ' + (cfg[k] ? 'on' : 'off')).join('; ')}. Context ${tokenK(tokens)}; cache lifetime ${ttl}. Prune ${cfg.pruneEnabled ? 'on' : 'off'}: jump at ${cfg.pruneThreshold} tokens; ${cfg.pruneKeepTurns} newest turns whole; idle ${cfg.pruneIdle ? 'on' : 'off'}; inside turn ${cfg.pruneInsideTurn ? 'on' : 'off'}; subagents ${cfg.pruneSubagents ? 'on' : 'off'}. Entry: repeats ${cfg.entryRepeats ? 'on' : 'off'}; skills ${cfg.entrySkills ? 'on' : 'off'}. Cache: weights: ${cfg.priceWeights}; shared start ${cfg.shareStartCache ? 'on' : 'off'}; start sections ${cfg.shareStartParts ? 'on' : 'off'}; subagent start ${cfg.shareSubStart ? 'on' : 'off'}. Levels: pruning ${levelOf(cfg, PRUNE_LEVELS)}; compact suggestion ${levelOf(cfg, COMPACT_LEVELS)}.`
 }
 
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (see “Seat” in the repository README).'
@@ -67,14 +67,14 @@ export function registerCommand(on: On): void {
       return next(e)
     }
     try {
-      await $.command.register({ name: 'contextmon', description: 'Settings for compact suggestions, pruning and shortening tool output; on, off, prune', argumentHint: '[on|off|prune [n|inside|dry|release]]' })
+      await $.command.register({ name: 'contextmon', description: 'Settings for compact suggestions and pruning; on, off, prune', argumentHint: '[on|off|prune [n|inside|dry|release]]' })
     } catch (err) {
       logError($, `contextmon: could not register the command: ${message(err)}`)
     }
     try {
       const platform = (await $.session.info().catch(() => undefined))?.platform
       if (platform && !['linux', 'macos', 'wsl'].includes(platform)) await $.ui.toast('contextmon supports Linux and macOS only.')
-      if (await configBroken($)) await $.ui.toast('contextmon: config.json cannot be read as a JSON object, so contextmon is off in this session: no prune, no compact suggestion, no shortening. Fix or remove the file.')
+      if (await configBroken($)) await $.ui.toast('contextmon: config.json cannot be read as a JSON object, so contextmon is off in this session: no prune, no compact suggestion. Fix or remove the file.')
       const ignored = configNotes(await $.fs.read(configPath(await claudeDir($))).catch(() => undefined))
       if (ignored.length) await $.ui.toast(`contextmon: config.json has keys this version ignores: ${ignored.join(', ')}. Their settings keep the defaults.`)
       const lines = await notInEffect($, await readConfig($))
