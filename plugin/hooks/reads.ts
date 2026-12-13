@@ -2,6 +2,8 @@ import { blocksOf, estimateChars, findRun, isToolMessage, type BodyMessage, type
 import type { StoredRun } from './prunestate'
 
 const LINE_PREFIX = /^\s*(?:\S*\.md[:-])?\d+[\t→:-]/
+// A prune file holds each archived line after "| " (archiveLines): a line read back from it carries both prefixes.
+const ARCHIVE_PREFIX = /^\| /
 
 function* resultLines(messages: readonly BodyMessage[], { start, end }: Span) {
   for (let i = start; i < end; i++) {
@@ -11,7 +13,7 @@ function* resultLines(messages: readonly BodyMessage[], { start, end }: Span) {
       if (b?.type !== 'tool_result') continue
       const parts = Array.isArray(b.content) ? b.content.filter(p => p?.type === 'text').map(p => p.text) : [b.content]
       for (const text of parts) if (typeof text === 'string') for (const raw of text.split('\n')) {
-        const line = raw.replace(LINE_PREFIX, '').replace(LINE_PREFIX, '').trim()
+        const line = raw.replace(LINE_PREFIX, '').replace(LINE_PREFIX, '').replace(ARCHIVE_PREFIX, '').replace(LINE_PREFIX, '').trim()
         const key = /^.{30,160}/su.exec(line)?.[0]
         if (key) yield { key, line }
       }
