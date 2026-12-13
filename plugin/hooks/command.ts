@@ -4,7 +4,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import { sessionTtl } from './cache'
-import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, claudeDir, configBroken, configNotes, configPath, levelOf, readConfig, writeKey } from './config'
+import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, claudeDir, configBroken, configNotes, configPath, levelOf, readConfig, writeKey, WINDOWS_TEXT } from './config'
 import { logError } from './events'
 import { dropSettings, hookTime, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { thresholdOf } from './flow'
@@ -64,7 +64,8 @@ export function registerCommand(on: On): void {
     }
     try {
       const platform = (await $.session.info().catch(() => undefined))?.platform
-      if (platform && !['linux', 'macos', 'wsl'].includes(platform)) await $.ui.toast('contextmon supports Linux and macOS only.')
+      if (platform === 'windows') await $.ui.toast(WINDOWS_TEXT)
+      else if (platform && !['linux', 'macos', 'wsl'].includes(platform)) await $.ui.toast('contextmon supports Linux and macOS only.')
       if (await configBroken($)) await $.ui.toast('contextmon: config.json cannot be read as a JSON object, so contextmon is off in this session: no prune, no compact suggestion, no shortening. Fix or remove the file.')
       const ignored = configNotes(await $.fs.read(configPath(await claudeDir($))).catch(() => undefined))
       if (ignored.length) await $.ui.toast(`contextmon: config.json has keys this version ignores: ${ignored.join(', ')}. Their settings keep the defaults.`)

@@ -44,6 +44,16 @@ test('entry: at the defaults every row passes', async ($, on) => {
   expect(b.events).toEqual([])
 })
 
+test('on Windows every hook passes: 1 toast at session start, no entry rule', async ($, on) => {
+  const b = setup(on, { entryRepeats: true })
+  on('session.info', () => ({ value: { platform: 'windows' } }) as never)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
+  expect(await ask($, style(), 12)).toEqual(Array(12).fill(STYLE))
+  expect(b.toasts).toEqual(['contextmon is off: Windows is not supported.'])
+  expect(b.events).toEqual([])
+})
+
 test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async ($, on) => {
   const b = setup(on, { entryRepeats: true })
   await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })

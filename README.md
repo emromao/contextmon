@@ -13,7 +13,7 @@ claude plugin marketplace add <this repo>#release
 claude plugin install contextmon@contextmon
 ```
 
-Requirements: Claude Code 2.1.337 or newer on Linux. macOS is untested, with 2 known gaps: its `ln` has no `-T`, so `scratchpadAlias` makes no alias, and its `/tmp` is a link, so the loop handoff count takes a redirect to the real temp path, such as `/private/tmp/`, for a write. Builds that enforce the engine range leave this version off below 2.1.337, the version the checks run on. At session start, contextmon warns once on an unsupported platform and leaves its hooks enabled. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy).
+Requirements: Claude Code 2.1.337 or newer on Linux. macOS is untested, with 2 known gaps: its `ln` has no `-T`, so `scratchpadAlias` makes no alias, and its `/tmp` is a link, so the loop handoff count takes a redirect to the real temp path, such as `/private/tmp/`, for a write. Builds that enforce the engine range leave this version off below 2.1.337, the version the checks run on. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy). There, session start shows 1 toast and the settings read as off, as with a broken `config.json`: no prune, no compact suggestion, no shortening. On a platform the engine cannot name, session start warns once and the settings stay as they are.
 
 ## Commands
 
