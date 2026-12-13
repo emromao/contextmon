@@ -99,18 +99,34 @@ const QUOTED_SHELL = /(?:<<-?|&?>{1,2}|\d>?>{1,2})[ \t]*$/
  * unclosed quote keeps the rest, so a real redirect after it still counts), then heredoc bodies,
  * which run from the line after `<<TAG` to the tag's own line. */
 function shellOf(text: string): string {
-  let noQuotes = ''
+  const parts: string[] = []
+  // The last 4 characters of the kept text's last run without blanks: all an operator before a quote spans.
+  // A test of the whole kept text at each quote is quadratic (a 1 MB heredoc took 32 s).
+  let tail = ''
+  let blank = false
+  const push = (s: string): void => {
+    parts.push(s)
+    for (let k = Math.max(0, s.length - 5); k < s.length; k++) {
+      const c = s[k]!
+      if (c === ' ' || c === '\t') blank = true
+      else { tail = blank ? c : (tail + c).slice(-4); blank = false }
+    }
+  }
+  const special = /[\\"']/g
   let i = 0
   while (i < text.length) {
-    const c = text[i]!
-    if (c === '\\') { noQuotes += text.slice(i, i + 2); i += 2 }
-    else if (c === '"' || c === "'") {
-      const end = text.indexOf(c, i + 1)
-      if (end < 0) { noQuotes += text.slice(i); break }
-      if (QUOTED_SHELL.test(noQuotes)) noQuotes += text.slice(i + 1, end)
-      i = end + 1
-    } else { noQuotes += c; i += 1 }
+    special.lastIndex = i
+    const at = special.exec(text)?.index ?? text.length
+    if (at > i) push(text.slice(i, at))
+    if (at >= text.length) break
+    const c = text[at]!
+    if (c === '\\') { push(text.slice(at, at + 2)); i = at + 2; continue }
+    const end = text.indexOf(c, at + 1)
+    if (end < 0) { parts.push(text.slice(at)); break }
+    if (QUOTED_SHELL.test(tail)) push(text.slice(at + 1, end))
+    i = end + 1
   }
+  const noQuotes = parts.join('')
   const kept: string[] = []
   let tag: RegExp | undefined
   for (const line of noQuotes.split('\n')) {

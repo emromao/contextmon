@@ -1,6 +1,30 @@
 import { expect, test } from 'claude-code/testing'
 
 import { BRIEF_FIELDS, briefGaps, briefText, countable, handoffText, isWrite, provableRead } from '../hooks/handoff/count'
+import { commands } from '../hooks/shorten/bash-parse'
+
+test('a 1 MB heredoc full of quotes is classed in linear time', () => {
+  const command = "python3 - <<'EOF'\n" + 'print("a", \'b\')\n'.repeat(65536) + 'EOF'
+  const started = Date.now()
+  expect(isWrite(command)).toBe(false)
+  // Quadratic, this took over 6 s; linear it takes about 0.1 s.
+  expect(Date.now() - started).toBeLessThan(2000)
+})
+
+test('blanks between a redirect or heredoc operator and its quoted word keep the word as shell', () => {
+  expect(isWrite("echo a >  'out.txt'")).toBe(true)
+  expect(isWrite("echo a >\t\"out.txt\"")).toBe(true)
+  expect(isWrite("cat <<  'EOF'\nx > y\nEOF")).toBe(false)
+  expect(isWrite("echo 'a > b'")).toBe(false)
+  expect(isWrite("cat < < 'x > y'")).toBe(false)
+  expect(isWrite("echo x\\ 'a > b'")).toBe(false)
+})
+
+test('a script nested past 16 levels stays unread', () => {
+  expect(commands('eval '.repeat(10) + 'ls')?.at(-1)?.name).toBe('ls')
+  expect(commands('eval '.repeat(40) + 'ls')).toBeUndefined()
+  expect(provableRead('eval '.repeat(40) + 'ls')).toBe(false)
+})
 
 test('reads count, writes do not', () => {
   expect(countable('Read', {})).toBe(true)
