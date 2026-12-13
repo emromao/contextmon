@@ -873,6 +873,12 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     return again
   }
   if (status !== undefined && status < 400 && r.first !== undefined && r.first === unsent) unsent = undefined
+  const releaseRefused = async (clearRuns: boolean) => {
+    await queue(() => releaseNow($, 'refused', clearRuns)).catch(() => undefined)
+    try {
+      $.ui.toast(`contextmon: this API route refused a pruned request (status ${status}) and accepted the full one. This session sends the full conversation from now on, and the prune is off in it.`)
+    } catch { /* A toast must not stop the request. */ }
+  }
   const storedRefusal = (status === 400 || status === 422) && r.first === undefined
   if ((status === 401 || status === 403 || storedRefusal) && r.pruned && noResend !== '1') {
     checkAbort()
@@ -887,10 +893,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       if (!r.carriedPrune) return again
       void logEvent($, 'prune-status', 0, `status ${status}`)
       if (r.first !== undefined) dropJump()
-      await queue(() => releaseNow($, 'refused', storedRefusal)).catch(() => undefined)
-      try {
-        $.ui.toast(`contextmon: this API route refused a pruned request (status ${status}) and accepted the full one. This session sends the full conversation from now on, and the prune is off in it.`)
-      } catch { /* A toast must not stop the request. */ }
+      await releaseRefused(storedRefusal)
     }
     if (!storedRefusal || (second !== undefined && second < 400)) return again
   }
@@ -926,7 +929,21 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
           return next(e)
         }
         checkAbort()
-        return next(retry && 'body' in retry ? withBody(e, retry.body) : e)
+        const kept = retry && 'body' in retry
+        const again = await next(kept ? withBody(e, retry.body) : e)
+        const second = again.value?.status
+        if (!kept || (second !== 400 && second !== 422) || overflow(again.value)) return again
+        // The runs that stay can carry the fault: the engine's body goes out 1 time, and when it passes the session sends it from now on.
+        checkAbort()
+        let whole: R
+        try {
+          whole = await next(e)
+        } catch {
+          return again
+        }
+        const third = whole.value?.status
+        if (third !== undefined && third < 400) await releaseRefused(true)
+        return whole
       }
     }
     const id = await $.session.id()
