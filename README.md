@@ -212,6 +212,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - A yes whose turn ends by an abort, an error or a refusal does not compact: a toast says so, and the next user prompt carries the reminder again. A conversation swap (`/resume`, `/clear`, `/branch`, a rewind) drops a yes that is still waiting. A process that ends before the turn does (a kill, a crash) drops it too: the yes lives in the process, and a resumed session does not compact from it.
 - A note sends the model to a prune file, and a shortened result to its full text, both under the Claude config directory. Where that directory is outside the allowed directories, each read asks for permission, and a headless run (`claude -p`) can refuse it: add Read allow rules for `<claude config dir>/contextmon/prune/` and `<claude config dir>/contextmon/shorten/`.
 - The prune reads only requests whose path ends `/v1/messages`; requests on other API routes pass unchanged.
+- The API's context editing (`clear_tool_uses`) removes old tool results too. Where a request uses it, the prune and the edit remove the same text, so their savings do not add, and the Saved table does not account for the edit.
 - 2 processes that run the same session ID share 1 state file: the last writer wins.
 - shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. After a rewind, a pasted identical image may be replaced by its note.
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
