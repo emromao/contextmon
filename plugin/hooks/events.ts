@@ -4,9 +4,9 @@ import { claudeDir, RUN } from './config'
 
 export type EventName = 'arm' | 'ask' | 'yes' | 'other' | 'next' | 'off' | 'esc' | 'timeout' | 'refused' | 'compact' | 'compact-failed' | 'dropped' | 'prune' | 'prune-warn' | 'prune-dry' | 'prune-status' | 'prune-cache' | 'prune-skip' | 'prune-gate' | 'compact-avoided' | 'prune-off' | 'prune-read' | 'prune-rerun' | 'prune-release' | 'prune-adopt' | 'prune-cut' | 'entry-cut' | 'shorten' | 'shorten-read' | 'cache-alarm' | 'cold-ask' | 'handoff-stop' | 'handoff-yield' | 'handoff-brief' | 'scout-return'
 
-// Past 1 MiB, keep the newest half starting at a whole line: sed 1d drops the cut line. $$: 2 sessions that cut at once never share a temp file.
+// Past 16 MiB, keep the newest half starting at a whole line: sed 1d drops the cut line. $$: 2 sessions that cut at once never share a temp file.
 // shortcut: a line another session appends during the cut can be lost, lock the file when that matters.
-const SCRIPT = 'umask 077 && mkdir -p -- "$1" && chmod go-rwx -- "$1" && printf \'%s\\n\' "$2" >> "$1/events.jsonl" && chmod go-rwx -- "$1/events.jsonl" && if [ "$(wc -c < "$1/events.jsonl")" -gt 1048576 ]; then tail -c 524288 "$1/events.jsonl" | sed 1d > "$1/events.jsonl.$$.tmp" && mv -f -- "$1/events.jsonl.$$.tmp" "$1/events.jsonl"; fi'
+const SCRIPT = 'umask 077 && mkdir -p -- "$1" && chmod go-rwx -- "$1" && printf \'%s\\n\' "$2" >> "$1/events.jsonl" && chmod go-rwx -- "$1/events.jsonl" && if [ "$(wc -c < "$1/events.jsonl")" -gt 16777216 ]; then tail -c 8388608 "$1/events.jsonl" | sed 1d > "$1/events.jsonl.$$.tmp" && mv -f -- "$1/events.jsonl.$$.tmp" "$1/events.jsonl"; fi'
 
 // One write at a time, in call order: 2 appends that race can swap their lines.
 let tail: Promise<void> = Promise.resolve()
