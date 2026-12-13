@@ -5,15 +5,17 @@ import { logError, logEvent } from '../events'
 import { addSaved, priceOf } from '../saved'
 import { STOP_REFUSALS, TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, refusable, repeatHandoffText, yieldText } from './count'
 
-// start: the size of the agent's first request; last: of its latest.
-type StepTotals = { model: string; calls: number; read: number; write: number; input: number; output: number; start: number; last: number }
+// start: the size of the agent's first request; last: of its latest. own: the weighted cost, each request at its own model;
+// terse: the output main would write in its place. model: of the latest request, for the log.
+type StepTotals = { model: string; calls: number; read: number; write: number; input: number; output: number; start: number; last: number; own: number; terse: number }
 
 const totals = new Map<string, StepTotals>()
 
 /** Adds one response's `usage` to agent `agentId`'s totals. */
 export function noteSubStep(agentId: string, usage: TurnUsage): void {
   const size = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
-  const t = totals.get(agentId) ?? { model: usage.model, calls: 0, read: 0, write: 0, input: 0, output: 0, start: size, last: size }
+  const t = totals.get(agentId) ?? { model: usage.model, calls: 0, read: 0, write: 0, input: 0, output: 0, start: size, last: size, own: 0, terse: 0 }
+  const p = priceOf(usage.model)
   totals.set(agentId, {
     model: usage.model,
     start: t.start,
@@ -23,6 +25,8 @@ export function noteSubStep(agentId: string, usage: TurnUsage): void {
     write: t.write + usage.cache_creation_input_tokens,
     input: t.input + usage.input_tokens,
     output: t.output + usage.output_tokens,
+    own: t.own + usage.input_tokens * p.in + usage.cache_read_input_tokens * p.read + usage.cache_creation_input_tokens * p.write5m + usage.output_tokens * p.out,
+    terse: t.terse + usage.output_tokens * terseOutput(usage.model),
   })
 }
 
@@ -52,12 +56,11 @@ export function terseOutput(model?: string): number {
 /** The weighted cost of a scout's run had main run it, less the scout's own cost: each request carries main's context
  * in place of the scout's context at `from`, and the tokens the run added are written once, at main's model.
  * Left out: main would carry those tokens on its later requests too, and it reads the scout's report, so it reads low and high. */
-export function handoffCredit(run: Omit<StepTotals, 'start'>, from: number, mainSize: number, mainModel?: string): number {
-  const pm = priceOf(mainModel), ps = priceOf(run.model)
+export function handoffCredit(run: Pick<StepTotals, 'calls' | 'read' | 'write' | 'input' | 'last' | 'own' | 'terse'>, from: number, mainSize: number, mainModel?: string): number {
+  const pm = priceOf(mainModel)
   const added = Math.max(0, run.last - from)
   const carried = Math.max(0, run.read + run.write + run.input - run.calls * from - added)
-  const inMain = run.calls * mainSize * pm.read + carried * pm.read + added * pm.write1h + run.output * terseOutput(run.model) * pm.out
-  return inMain - (run.input * ps.in + run.read * ps.read + run.write * ps.write5m + run.output * ps.out)
+  return run.calls * mainSize * pm.read + carried * pm.read + added * pm.write1h + run.terse * pm.out - run.own
 }
 
 export function noteMainStep(usage?: TurnUsage | null): void {
@@ -130,7 +133,7 @@ async function scoutReturned($: EngineInterface, id: string): Promise<void> {
   logged.set(id, t)
   const calls = t.calls - (was?.calls ?? 0)
   if (calls <= 0) return
-  const run = { model: t.model, calls, read: t.read - (was?.read ?? 0), write: t.write - (was?.write ?? 0), input: t.input - (was?.input ?? 0), output: t.output - (was?.output ?? 0), last: t.last }
+  const run = { calls, read: t.read - (was?.read ?? 0), write: t.write - (was?.write ?? 0), input: t.input - (was?.input ?? 0), last: t.last, own: t.own - (was?.own ?? 0), terse: t.terse - (was?.terse ?? 0) }
   // A main with no measured request (a reload during the run) has no context to compare.
   const credit = main.size > 0 ? handoffCredit(run, was?.last ?? t.start, main.size, main.model) : 0
   if (credit) void addSaved($, credit > 0 ? { handoff: credit } : { handoffBack: -credit })
