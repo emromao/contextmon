@@ -1,4 +1,4 @@
-// The config file's settings on the whole of contextmon: read on every use, with passive settings for a broken file.
+// The config file's settings on the whole of contextmon: a read kept for 1 second, with passive settings for a broken file.
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Config } from '../hooks/config'
@@ -27,6 +27,8 @@ test('config_change_applies_at_the_next_prompt', async ($, on) => {
   await start($, clock)
   expect(b.reminders()).toBe(0)
   config.cpcThresholdTokens = 150000
+  // A change from outside this process reads after 1 s.
+  await clock.advance(1000)
   await $.prompt.submit(typed())
   expect(b.reminders()).toBe(1)
 })

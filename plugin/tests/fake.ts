@@ -1,8 +1,12 @@
 import type { EngineInterface } from 'claude-code'
 
+import { dropConfig } from '../hooks/config'
+
 export type Fake = { $: EngineInterface; kept: unknown[][]; files: Map<string, string>; runs: string[][]; events: string[]; rows: Record<string, unknown>[]; diag: Record<string, unknown>[]; toasts: string[]; logs: string[]; clock: { ms: number }; s: { id: string } }
 
 export function fake(o?: { files?: Record<string, string>; id?: string; writeFails?: boolean | string; listFails?: string; fails?: ('read' | 'list' | 'rename')[]; listed?: string[]; env?: Record<string, string>; info?: Record<string, unknown>; answer?: (argv: readonly string[]) => { exitCode?: number; stdout?: string } | undefined }): Fake {
+  // Each fake is its own machine: what the hooks read from the fake before is gone.
+  dropConfig()
   const files = new Map(Object.entries(o?.files ?? {}))
   const runs: string[][] = []
   const events: string[] = []

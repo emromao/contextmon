@@ -1,4 +1,4 @@
-// contextmon's settings: one JSON file under the Claude config dir, read on every use.
+// contextmon's settings: one JSON file under the Claude config dir; a read is kept for 1 second.
 import type { EngineInterface } from 'claude-code'
 
 import { usePrices } from './saved'
@@ -162,8 +162,25 @@ function requiredValue(key: keyof Config, value: unknown) {
   return valid
 }
 
+// What this process read, kept so that the hooks of 1 tool call share 1 read.
+let dirRead: string | undefined
+let windowsRead: boolean | undefined
+let configRead: { atMs: number; config: Promise<Config> } | undefined
+/** A change to the file from outside this process reads after at most this time. */
+const CONFIG_KEEP_MS = 1000
+
+/** Forgets the config dir, the platform and the settings this process read. */
+export function dropConfig(): void {
+  dirRead = windowsRead = configRead = undefined
+}
+
 /** $CLAUDE_CONFIG_DIR resolved against an absolute $PWD when relative, else $HOME/.claude when unset. */
 export async function claudeDir($: EngineInterface): Promise<string> {
+  // The environment of a process is fixed: 1 good read serves every later use.
+  return (dirRead ??= await envDir($))
+}
+
+async function envDir($: EngineInterface): Promise<string> {
   const [dir, home, pwd] = await Promise.all([$.env.get('CLAUDE_CONFIG_DIR'), $.env.get('HOME'), $.env.get('PWD')])
   if (dir?.startsWith('/')) return dir
   if (dir) {
@@ -192,22 +209,32 @@ async function configObject($: EngineInterface): Promise<Record<string, unknown>
 
 export const WINDOWS_TEXT = 'contextmon is off: Windows is not supported.'
 
-/** Windows is not supported: the settings read as off there, like a broken file. */
-// shortcut: 1 session.info call per settings read, because `$` does not exist at registration; read the platform once when the engine gives it there.
+/** Windows is not supported: the settings read as off there, like a broken file. A failed read is not kept. */
 export async function onWindows($: EngineInterface): Promise<boolean> {
+  if (windowsRead !== undefined) return windowsRead
   try {
-    return (await $.session.info()).platform === 'windows'
+    return (windowsRead = (await $.session.info()).platform === 'windows')
   } catch {
     return false
   }
 }
 
-/** Never rejects: missing settings use defaults; a broken file or Windows turns contextmon off. */
-export async function readConfig($: EngineInterface): Promise<Config> {
-  const raw = (await onWindows($)) ? undefined : await configObject($)
-  const config = raw === undefined ? { ...PASSIVE } : settingsOf(raw)
+/** Never rejects: missing settings use defaults; a broken file or Windows turns contextmon off. Each caller gets its own copy. `fresh`: read the file now. */
+export async function readConfig($: EngineInterface, fresh = false): Promise<Config> {
+  // With no clock, nothing is kept: an older read must not outlive the read of this call.
+  const now = await (async () => $.clock.now())().catch(() => undefined)
+  // now < atMs: a clock set back must not hold an old read.
+  const held = fresh || now === undefined || configRead === undefined || now < configRead.atMs || now - configRead.atMs >= CONFIG_KEEP_MS ? undefined : configRead
+  const read = held ?? { atMs: now ?? 0, config: fileConfig($) }
+  configRead = now === undefined ? undefined : read
+  const config = { ...await read.config }
   usePrices(config.priceWeights)
   return config
+}
+
+async function fileConfig($: EngineInterface): Promise<Config> {
+  const raw = (await onWindows($)) ? undefined : await configObject($)
+  return raw === undefined ? { ...PASSIVE } : settingsOf(raw)
 }
 
 /** Sets one key in the file, whole or not at all: a temp file in the same folder, then a rename over it. */
@@ -219,7 +246,8 @@ let saving: Promise<void> = Promise.resolve()
 
 /** One save at a time: 2 saves from the same old text would lose the first key. */
 export function writeKeys($: EngineInterface, values: Partial<Config>): Promise<void> {
-  return (saving = saving.catch(() => undefined).then(() => writeNow($, values)))
+  // The next read sees the saved key at once; a refused save drops the kept read too, because it can show a broken file.
+  return (saving = saving.catch(() => undefined).then(() => writeNow($, values)).finally(() => { configRead = undefined }))
 }
 
 /** Whether the settings file is broken rather than absent. */

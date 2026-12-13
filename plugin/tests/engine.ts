@@ -3,7 +3,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { mock } from 'claude-code/testing'
 
-import type { Config } from '../hooks/config'
+import { dropConfig, type Config } from '../hooks/config'
 
 // `aborted`: contextmon settled the dialog above it (its deadline).
 export type Dialog = { header: string; aborted: boolean; answer: (label: string, more?: Record<string, unknown>) => void; other: (text: string) => void; fail: () => void }
@@ -27,7 +27,7 @@ export const turnEnd = (reason = 'answer') => ({ answer: 'Done.', durationMs: 10
 /**
  * Core beneath contextmon at `tokens` of context: records dialogs, compactions, prompts and the events log's
  * event names. `dirs`: directories that exist. `s.idFails`: session.id rejects. `marks` stands for contextmon's $.state, which a reload keeps. `config` is the config file's
- * content, read on every use, so a test may change it later; `configText` wins over it.
+ * content, a read kept for 1 second: a test that changes it later moves the clock 1 s on; `configText` wins over it.
  */
 export function engine(
   on: On,
@@ -47,6 +47,7 @@ export function engine(
     dirs?: string[]
   } = {},
 ) {
+  dropConfig()
   const s = { tokens: o.tokens ?? 275000, id: 'ca-1', seen: undefined as number | undefined, idFails: false }
   const open: Dialog[] = []
   const compacts: { instructions?: string }[] = []

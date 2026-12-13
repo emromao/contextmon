@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, DEFAULTS, EXPERIMENTAL, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, dropConfig, DEFAULTS, EXPERIMENTAL, onWindows, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
 import { a, call, fetchTest, given, send, sent, u } from './fetchhelp'
 
@@ -17,9 +17,80 @@ test('claudeDir: resolves a relative dir against an absolute PWD', async () => {
   ]) {
     const env: Record<string, string | undefined> = { CLAUDE_CONFIG_DIR: dir, PWD: pwd }
     const $ = { env: { get: async (name: string) => env[name] } } as unknown as EngineInterface
+    dropConfig()
     if (expected === undefined) await expect(claudeDir($)).rejects.toThrow('relative CLAUDE_CONFIG_DIR requires an absolute PWD')
     else expect(await claudeDir($)).toBe(expected)
   }
+})
+
+test('readConfig: the hooks of 1 tool call share 1 read of the file, the environment and the platform', async () => {
+  const f = fake({ files: { [CONFIG]: '{"pruneThreshold":7000}' } })
+  const n = { file: 0, env: 0, info: 0 }
+  const { read } = f.$.fs, { get } = f.$.env, { info } = f.$.session
+  f.$.fs.read = (async (path: string) => (n.file++, read(path))) as typeof read
+  f.$.env.get = (async (name: string) => (n.env++, get(name))) as typeof get
+  f.$.session.info = (async () => (n.info++, info())) as typeof info
+  const all = await Promise.all([readConfig(f.$), readConfig(f.$), readConfig(f.$)])
+  all.push(await readConfig(f.$), await readConfig(f.$))
+  expect(all.map(config => config.pruneThreshold)).toEqual([7000, 7000, 7000, 7000, 7000])
+  expect(n).toEqual({ file: 1, env: 3, info: 1 })
+  // Each caller holds its own copy.
+  all[0]!.pruneThreshold = 1
+  expect((await readConfig(f.$)).pruneThreshold).toBe(7000)
+})
+
+test('readConfig: a key saved here reads at once, a change from outside after 1 s', async () => {
+  const f = fake({ files: { [CONFIG]: '{"pruneThreshold":7000}' } })
+  expect((await readConfig(f.$)).pruneThreshold).toBe(7000)
+  await writeKey(f.$, 'pruneThreshold', 8000)
+  expect((await readConfig(f.$)).pruneThreshold).toBe(8000)
+  f.files.set(CONFIG, '{"pruneThreshold":8500}')
+  expect((await readConfig(f.$)).pruneThreshold).toBe(8000)
+  // A jump reads the file now.
+  expect((await readConfig(f.$, true)).pruneThreshold).toBe(8500)
+  f.files.set(CONFIG, '{"pruneThreshold":8600}')
+  f.clock.ms += 999
+  expect((await readConfig(f.$)).pruneThreshold).toBe(8500)
+  f.clock.ms += 1
+  expect((await readConfig(f.$)).pruneThreshold).toBe(8600)
+  // A clock set back does not hold the old read.
+  f.files.set(CONFIG, '{"pruneThreshold":9000}')
+  f.clock.ms -= 5000
+  expect((await readConfig(f.$)).pruneThreshold).toBe(9000)
+  // With no clock, each use reads the file.
+  f.files.set(CONFIG, '{"pruneThreshold":9500}')
+  const { now } = f.$.clock
+  f.$.clock.now = () => { throw new Error('no clock') }
+  expect((await readConfig(f.$)).pruneThreshold).toBe(9500)
+  // The clock is back: the older read is gone.
+  f.$.clock.now = now
+  expect((await readConfig(f.$)).pruneThreshold).toBe(9500)
+  // A save that finds the file broken drops the kept read: the settings are off at once.
+  f.files.set(CONFIG, '{"pruneThreshold":9500,}')
+  await expect(writeKey(f.$, 'showAdvanced', true)).rejects.toThrow('no JSON object')
+  expect((await readConfig(f.$)).pruneEnabled).toBe(false)
+})
+
+test('claudeDir and onWindows: a failed read is not kept, a good read serves every later use', async () => {
+  dropConfig()
+  const env: Record<string, string | undefined> = { CLAUDE_CONFIG_DIR: 'rel' }
+  let reads = 0
+  let info = (): unknown => { throw new Error('no info') }
+  const $ = { env: { get: async (name: string) => (reads++, env[name]) }, session: { info: async () => info() } } as unknown as EngineInterface
+  await expect(claudeDir($)).rejects.toThrow('requires an absolute PWD')
+  env.PWD = '/work'
+  expect(await claudeDir($)).toBe('/work/rel')
+  env.PWD = '/other'
+  expect(await claudeDir($)).toBe('/work/rel')
+  expect(reads).toBe(6)
+  expect(await onWindows($)).toBe(false)
+  info = () => ({ platform: 'windows' })
+  expect(await onWindows($)).toBe(true)
+  info = () => ({ platform: 'linux' })
+  expect(await onWindows($)).toBe(true)
+  dropConfig()
+  expect(await onWindows($)).toBe(false)
+  dropConfig()
 })
 
 test('parseConfig: no text, bad JSON and a non-object give the defaults', () => {
@@ -154,9 +225,10 @@ test('an unresolved config directory uses defaults and is not broken', async () 
 })
 
 test('missing settings use defaults; valid settings keep their values', async () => {
-  const missing = fake(), valid = fake({ files: { [CONFIG]: '{"pruneEnabled":false}' } })
+  const missing = fake()
   expect(await configBroken(missing.$)).toBe(false)
   expect(await readConfig(missing.$)).toEqual(DEFAULTS)
+  const valid = fake({ files: { [CONFIG]: '{"pruneEnabled":false}' } })
   expect(await configBroken(valid.$)).toBe(false)
   expect(await readConfig(valid.$)).toEqual({ ...DEFAULTS, pruneEnabled: false })
 })
