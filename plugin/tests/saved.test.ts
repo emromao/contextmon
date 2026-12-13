@@ -54,6 +54,24 @@ test('readSaved counts the days with a plain count', async () => {
   f.clock.ms = DAY + 1000
   expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain])).toEqual([[1, 1, 40], [2, 1, 40], [2, 1, 40]])
 })
+test('readSaved reads its files at once, not one after the other', async () => {
+  const dir = '/h/.claude/contextmon/'
+  const f = fake({ id: 'atonce', files: Object.fromEntries(['x', 'y', 'z'].map(s => [dir + 'saved-1970-01-02-' + s + '.json', '{"v":4,"steps":1}'])) })
+  f.clock.ms = DAY + 1000
+  const read = f.$.fs.read
+  let open = 0, most = 0
+  f.$.fs.read = (async (path: string) => {
+    most = Math.max(most, ++open)
+    try {
+      await Promise.resolve()
+      return await read(path)
+    } finally {
+      open--
+    }
+  }) as typeof read
+  expect((await readSaved(f.$))?.[0]?.total.steps).toBe(3)
+  expect(most).toBe(3)
+})
 test('readSaved counts no file dated after today', async () => {
   const dir = '/h/.claude/contextmon/'
   const f = fake({ id: 'future', files: { [dir + 'saved-1970-01-02-fut.json']: '{"v":4,"steps":1}', [dir + 'saved-1970-01-03-fut.json']: '{"v":4,"steps":9}', [dir + 'saved-2999-01-01-fut.json']: '{"v":4,"steps":9}' } })
@@ -212,11 +230,21 @@ test('sweepOld removes an old folder after its tags, never the own session or an
 test('unreadable state stops deletion unless its own folder will be deleted', async () => {
   for (const name of ['old1', 'ca-1']) {
     const f = sweepFake()
-    f.files.set(ROOT + '/' + name + '/state.json', '{')
-    const list = f.$.fs.list
+    const list = f.$.fs.list, read = f.$.fs.read
     f.$.fs.list = async path => path === ROOT ? [{ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+    f.$.fs.read = (async (path: string) => { if (path === ROOT + '/' + name + '/state.json') throw new Error('read failed'); return read(path) }) as typeof read
     await sweepOld(f.$, 'ca-1')
     expect(f.runs.some(argv => argv[1] === '-rf')).toBe(name === 'old1')
+  }
+})
+test('a state that is no JSON does not stop the sweep, and its text still keeps the folder it names', async () => {
+  for (const [text, removed] of [['{', true], ['{"runs":[{"note":"read ' + ROOT + '/old1/p1.md', false]] as const) {
+    const f = sweepFake()
+    f.files.set(ROOT + '/ca-1/state.json', text)
+    const list = f.$.fs.list
+    f.$.fs.list = async path => path === ROOT ? [{ name: 'ca-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] : list(path)
+    await sweepOld(f.$, 'ca-1')
+    expect(f.runs.some(argv => argv[1] === '-rf')).toBe(removed)
   }
 })
 test('sweepOld keeps the folder when a tag removal fails', async () => {

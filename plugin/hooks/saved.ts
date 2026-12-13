@@ -189,20 +189,25 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
     const today = dayOf(now), settled = dayOf(now - SETTLE_MS)
     const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
-    for (const { name } of await $.fs.list(dir)) {
+    const files = (await $.fs.list(dir)).flatMap(({ name }) => {
       const day = NAME.exec(name)?.[1]
       // A day after today is a wrong clock or a foreign file: it would count in every span.
-      if (day === undefined || day < firsts[firsts.length - 1]! || day > today) continue
-      const path = `${dir}/${name}`
-      let one = day < settled ? past.get(path) : undefined
-      if (!one) {
-        const text = await $.fs.read(path).catch(() => undefined)
-        one = parseSaved(text ?? '{}')
-        if (day < settled && text !== undefined) {
-          if (past.size >= 2000) past.clear()
-          past.set(path, one)
-        }
+      return day === undefined || day < firsts[firsts.length - 1]! || day > today ? [] : [{ day, path: `${dir}/${name}` }]
+    })
+    // All files at once: read one after the other, the first open of the pane waited on every file of 30 days.
+    const loaded = await Promise.all(files.map(async ({ day, path }) => {
+      const cached = day < settled ? past.get(path) : undefined
+      if (cached) return cached
+      const text = await $.fs.read(path).catch(() => undefined)
+      const one = parseSaved(text ?? '{}')
+      if (day < settled && text !== undefined) {
+        if (past.size >= 2000) past.clear()
+        past.set(path, one)
       }
+      return one
+    }))
+    for (const [i, { day }] of files.entries()) {
+      const one = loaded[i]!
       if (one.v !== 4) continue
       for (const [key, tokens] of Object.entries(one.by ?? {})) {
         spans.forEach((s, i) => { if (day >= firsts[i]!) countBy(s.by, key, tokens) })
@@ -288,12 +293,14 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       let state: string
       try {
         if (!await $.fs.exists(path)) continue
-        state = JSON.stringify(JSON.parse(await $.fs.read(path)))
+        state = await $.fs.read(path)
       } catch (err) {
         if (!ids.includes(name)) throw err
         unreadable.add(name)
         continue
       }
+      // A state that is no JSON still names its folders in its text: 1 broken file must not stop every sweep.
+      try { state = JSON.stringify(JSON.parse(state)) } catch { /* The raw text is searched. */ }
       const refs = new Set(state.split(/[^A-Za-z0-9_-]+/))
       for (const alias of new Set(Array.from(state.matchAll(/\/s\d+\/([0-9a-f]{8}p)(?![\w-])/g), m => m[1]!))) {
         const owner = await $.process.run(['readlink', '--', dir + '/links/' + alias], RUN)
