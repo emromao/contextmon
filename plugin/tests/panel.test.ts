@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { DEFAULTS, EXPERIMENTAL, SHORTEN_LEVELS, SHORTEN_SWITCHES } from '../hooks/config'
+import { DEFAULTS, EXPERIMENTAL } from '../hooks/config'
 import { ABOUT, EXPERIMENTAL_TAG, ROW_LEAD, ROW_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
 import { PRICE } from '../hooks/saved'
 import { engine, turnEnd } from './engine'
@@ -10,20 +10,16 @@ const bind = ($: Engine) => $.session.start({ cwd: '/', surface: 'terminal', isI
 
 const mount = ($: Engine) => $.ui.mount({ plugin: 'contextmon', surface: 'terminal', component: 'Pane', requestId: PANE, props: { title: 'contextmon', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
 
-test('seven-day shorten shares use baseline cost and include historical kinds in the total', () => {
-  const total = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, avoided: 0, short: 0, shortBack: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
-  const tally = (tokens: number) => ({ tokens, before: 0, after: 0, count: 1, recovered: 0 })
-  const week = { span: 7, days: 1, plainDays: 0, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0, shorten: { 'cmd:pytest': tally(70), 'cmd:logs': tally(50), 'json-min': tally(4), log: tally(6) } }
+test('seven-day shares use the baseline cost', () => {
+  const total = { held: 0, alias: 0, aliasLine: 0, aliasTokens: 0, shared: 0, sent: 10, cost: 900, gain: 100, loss: 0, steps: 1, removed: 200, over: 100, agent: 0, rerun: 0, rewrite: 0, avoided: 0, plain: 0, plainCut: 0, plainOver: 0, handoff: 0, handoffBack: 0 }
+  const week = { span: 7, days: 1, plainDays: 0, total, by: { pruneEnabled: 4, pruneImages: 6, entryRepeats: 7 }, main: { ...total, gain: 50 }, sub: { ...total, gain: 60 }, split: 0 }
   const entryShare = (n: number) => Math.round(n * PRICE.write1h / 10) + '%'
-  const cfg = { ...DEFAULTS, shortenJson: true }
+  const cfg = DEFAULTS
   expect(switchShares({ ...cfg, pruneImages: true, pruneIdle: false, pruneSubagents: true, entryRepeats: true }, week)).toMatchObject({ pruneEnabled: '10%', pruneSubagents: '6%', pruneImages: '~3%', pruneIdle: '—', entryRepeats: entryShare(7) })
   expect(switchShares({ ...cfg, pruneImages: true }, { ...week, by: { pruneImages: 1 }, main: { ...total, gain: 1100 } }).pruneImages).toBe('~99%')
-  expect(switchShares(cfg, week)).toMatchObject({ shortenJsonTable: '—', shortenJson: entryShare(4), shortenTotal: entryShare(130) })
-  expect(switchShares(cfg, { ...week, days: 0 }).shortenTotal).toBe('—')
   const switches = switchShares({ ...cfg, pruneBreakEven: true, scratchpadAlias: true, shareStartCache: true, shareStartParts: true }, { ...week, total: { ...total, held: 50, cost: 880, aliasLine: 40, shared: 60 }, by: { shareStartCache: 3, shareStartParts: 1 } })
   expect(switches).toMatchObject({ pruneEnabled: '10%', pruneBreakEven: '~5%', scratchpadAlias: '-4%', shareStartCache: '~5%', shareStartParts: '~2%' })
   expect(switches.subBatchRule).toBeUndefined()
-  expect(switchShares(DEFAULTS, week).shortenTotal).toBe('—')
 })
 
 test('each description fits 1 line of a narrow pane', () => {
@@ -106,24 +102,24 @@ test('pane paints the whole toggle and pick, and describes each setting', async 
   expect(await ui.find({ type: 'Text', text: 'Prune at turn start on an expired cache' })).toBeDefined()
   // Every control starts 1 space after the longest setting name, in the level rows too.
   const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
-  for (const name of ['shortenJsonTable'.padEnd(18), 'cpcEnabled'.padEnd(18), 'Pruning'.padEnd(20), 'Show advanced'.padEnd(20)]) expect(texts).toContain(name)
+  for (const name of ['cpcEnabled'.padEnd(18), 'Pruning'.padEnd(20), 'Show advanced'.padEnd(20)]) expect(texts).toContain(name)
 })
 
-test('pane shows and saves the three levels', async ($, on) => {
+test('pane shows and saves the two levels', async ($, on) => {
   const b = engine(on, { configText: '{"future":1}' })
   await bind($)
   const ui = await mount($)
   await settle()
   const text = (value: string) => ui.find({ type: 'Text', text: value })
   expect(await text('Levels')).toBeDefined()
-  for (const [which, current] of [['prune', 'medium'], ['compact', 'high'], ['shorten', 'off']]) {
-    for (const level of which === 'shorten' ? ['off', 'on', 'custom'] : ['off', 'low', 'medium', 'high', 'max', 'custom']) {
+  for (const [which, current] of [['prune', 'medium'], ['compact', 'high']]) {
+    for (const level of ['off', 'low', 'medium', 'high', 'max', 'custom']) {
       const button = await ui.find({ key: 'level-' + which + ':' + level })
       expect(button?.props.label).toBe(level)
       expect(button?.children[0]).toMatchObject({ props: { backgroundColor: level === current ? '#1f7a1f' : '#000000' } })
     }
   }
-  expect(await ui.find({ key: 'level-shorten:medium' })).toBeUndefined()
+  expect(await ui.find({ key: 'level-shorten:off' })).toBeUndefined()
   const inactive = 'Prune inactive: no model request seen in this session (see “Seat” in the repository README).'
   expect(await text(inactive)).toBeDefined()
   // The warning is the last line of the pane, below the Close button.
@@ -141,15 +137,8 @@ test('pane shows and saves the three levels', async ($, on) => {
   await ui.press({ key: 'showAdvanced' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!).showAdvanced).toBe(true)
-  expect(await text('Shorten tool output (full text kept in a file)')).toBeDefined()
-  for (const key of [...SHORTEN_SWITCHES, 'set-shortenMinChars', 'set-shortenMinLines', 'set-shortenMinGain']) expect(await ui.find({ key })).toBeDefined()
-  await ui.press({ key: 'level-shorten:on' })
-  await settle()
-  expect(JSON.parse(b.writes.at(-1)!)).toMatchObject({ ...SHORTEN_LEVELS.on, future: 1 })
-  expect((await ui.find({ key: 'level-shorten:on' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
-  await ui.press({ key: 'shortenJson' })
-  await settle()
-  expect((await ui.find({ key: 'level-shorten:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })
+  expect(await text('Shorten tool output (full text kept in a file)')).toBeUndefined()
+  expect(await ui.find({ key: 'shortenJson' })).toBeUndefined()
   await ui.press({ key: 'pruneImages' })
   await settle()
   expect((await ui.find({ key: 'level-prune:custom' }))?.children[0]).toMatchObject({ props: { backgroundColor: '#1f7a1f' } })

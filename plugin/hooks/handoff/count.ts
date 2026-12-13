@@ -11,8 +11,8 @@
 // mv whose every target is under /tmp, $TMPDIR or $TMP counts as a read; `rm`
 // never does. A command name in the caller's always-a-write set is a write, and so
 // is an interpreter whose script's basename is in that set.
-// shortcut: this parser does not follow a printf piped to sh (`printf 'git %s f' add | sh`), so that write counts as a read; port deck's printf case if a real loop hits it.
-import { commands, type Cmd } from '../shorten/bash-parse'
+// shortcut: this parser does not follow a printf piped to sh (`printf 'git %s f' add | sh`), so that write counts as a read; add a printf case if a real loop hits it.
+import { commands, type Cmd } from './bash-parse'
 
 export const BRIEF_FIELDS = ['Goal', 'Hypothesis', 'Known', 'Checks', 'Stop'] as const
 

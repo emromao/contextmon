@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, SHORTEN_LEVELS, SHORTEN_SWITCHES, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, dropConfig, DEFAULTS, EXPERIMENTAL, onWindows, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, dropConfig, DEFAULTS, EXPERIMENTAL, onWindows, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
 import { fake } from './fake'
 import { a, call, fetchTest, given, send, sent, u } from './fetchhelp'
 
@@ -126,7 +126,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
   for (const [raw, expected] of [['plan', 'plan'], ['list', 'list'], ['other', 'plan']]) expect(parseConfig(JSON.stringify({ priceWeights: raw })).priceWeights).toBe(expected)
-  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, shareSubStart: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS, ...SHORTEN_LEVELS.on }
+  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, shareSubStart: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdTokens":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindTokens":4,"cpcUrgencyTokens":"20","cpcWorkflowTokens":200001}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdTokens":20000.6}').cpcThresholdTokens).toBe(20001)
@@ -164,7 +164,7 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
 })
 
 test('the levels exclude pane state, price weights and handoff tuning', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max, ...SHORTEN_LEVELS.on }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'].includes(k)).sort())
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites'].includes(k)).sort())
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ loopHandoff: level === 'high' || level === 'max' })
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
@@ -193,22 +193,13 @@ test('writeKeys validates the batch before writing and keeps unknown keys', asyn
   expect(t.runs).toHaveLength(1)
   expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ future: 2, cpcEnabled: false, cpcThresholdTokens: 300000 })
 })
-test('shorten is off by default and its level reads off', () => {
-  const cfg = parseConfig(undefined)
-  expect(SHORTEN_SWITCHES.every(k => cfg[k] === false)).toBe(true)
-  expect([cfg.shortenMinChars, cfg.shortenMinLines, cfg.shortenMinGain]).toEqual([6000, 120, 10])
-  expect(levelOf(cfg, SHORTEN_LEVELS)).toBe('off')
-})
-test('an old preset is ignored and preserved on write', () => {
-  const legacy = { ['shorten' + 'Level']: 'high' }
-  const text = JSON.stringify(legacy)
-  expect(parseConfig(text)).toMatchObject({ shortenJson: false, shortenJsonTable: false })
-  expect(JSON.parse(withKey(text, 'shortenJson', true))).toEqual({ ...legacy, shortenJson: true })
-})
-test('both JSON switches and the preset bars read on; one switch reads custom', () => {
-  expect(levelOf({ ...DEFAULTS, ...SHORTEN_LEVELS.on }, SHORTEN_LEVELS)).toBe('on')
-  expect(levelOf({ ...DEFAULTS, shortenJson: true }, SHORTEN_LEVELS)).toBe('custom')
-  expect(parseConfig('{"shortenMinChars":10}').shortenMinChars).toBe(6000)
+test('the keys of the removed tool output shortening read as no setting, with no note, and stay in the file', () => {
+  const old = { shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, ['shorten' + 'Level']: 'high' }
+  const text = JSON.stringify({ ...old, future: 1 })
+  expect(parseConfig(text)).toEqual(DEFAULTS)
+  expect(Object.keys(DEFAULTS).filter(key => key.startsWith('shorten'))).toEqual([])
+  expect(configNotes(text)).toEqual(['future'])
+  expect(JSON.parse(withKey(text, 'cpcEnabled', false))).toEqual({ ...old, future: 1, cpcEnabled: false })
 })
 
 test('invalid JSON and failed reads turn contextmon off', async () => {

@@ -5,14 +5,12 @@ import { usePrices } from './saved'
 
 export const CUT_KEYS = ['pruneImages', 'pruneAgentOutput', 'pruneSkills', 'pruneRepeats', 'pruneRestored', 'pruneRepeatParts'] as const
 
-export const SHORTEN_SWITCHES = ['shortenJson', 'shortenJsonTable'] as const
-
-export const EXPERIMENTAL = ['pruneSubSilent', 'pruneRepeatParts', 'entrySkills', 'shareSubStart', 'scratchpadAlias', ...SHORTEN_SWITCHES] as const satisfies readonly (keyof Config)[]
+export const EXPERIMENTAL = ['pruneSubSilent', 'pruneRepeatParts', 'entrySkills', 'shareSubStart', 'scratchpadAlias'] as const satisfies readonly (keyof Config)[]
 
 export const LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const
 export type Level = typeof LEVELS[number]
 
-export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[number], boolean> & {
+export type Config = Record<typeof CUT_KEYS[number], boolean> & {
   cpcEnabled: boolean; cpcThresholdTokens: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindTokens: number; cpcUrgencyTokens: number; cpcWorkflowTokens: number
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
@@ -21,7 +19,6 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
   loopHandoff: boolean; loopHandoffCalls: number; loopHandoffStop: number; loopHandoffWrites: string
   coldGuard: boolean; coldGuardMinTokens: number
   scratchpadAlias: boolean
-  shortenMinChars: number; shortenMinLines: number; shortenMinGain: number
   // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
   showAdvanced: boolean
 }
@@ -35,8 +32,6 @@ export const DEFAULTS: Config = {
   coldGuard: false, coldGuardMinTokens: 100000,
   loopHandoff: false, loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '',
   scratchpadAlias: false,
-  shortenJson: false, shortenJsonTable: false,
-  shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10,
   showAdvanced: false,
 }
 
@@ -66,19 +61,14 @@ export const COMPACT_LEVELS: LevelTable = {
   max: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindTokens: 25000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 50000, coldGuard: true, coldGuardMinTokens: 100000 },
 }
 
-export const SHORTEN_LEVELS = {
-  off: { shortenJson: false, shortenJsonTable: false },
-  on: { shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10 },
-}
-
-export const PASSIVE: Config = { ...DEFAULTS, ...PRUNE_LEVELS.off, ...COMPACT_LEVELS.off, ...SHORTEN_LEVELS.off }
+export const PASSIVE: Config = { ...DEFAULTS, ...PRUNE_LEVELS.off, ...COMPACT_LEVELS.off }
 
 export function levelOf(cfg: Config, table: Record<string, Partial<Config>>): string {
   return Object.keys(table).find(level => Object.entries(table[level]!).every(([key, value]) => cfg[key as keyof Config] === value)) ?? 'custom'
 }
 
 /** The whole-number keys' ranges, both ends in. */
-export const RANGES = { loopHandoffCalls: [1, 100], loopHandoffStop: [1, 100], coldGuardMinTokens: [10000, 1000000], cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10], shortenMinChars: [2000, 100000], shortenMinLines: [40, 2000], shortenMinGain: [0, 90] } as const
+export const RANGES = { loopHandoffCalls: [1, 100], loopHandoffStop: [1, 100], coldGuardMinTokens: [10000, 1000000], cpcThresholdTokens: [10000, 2000000], cpcTimeoutMin: [0, 50], cpcRemindTokens: [5000, 500000], cpcUrgencyTokens: [5000, 500000], cpcWorkflowTokens: [0, 200000], pruneThreshold: [1000, 500000], pruneKeepTurns: [0, 10] } as const
 
 // cwd /: a command started in a removed session folder fails with ENOENT; 5 s: a hung disk must not hold a hook.
 export const RUN = { cwd: '/', timeoutMs: 5000 }
@@ -133,6 +123,9 @@ function settingsOf(raw: Record<string, unknown>): Config {
   return config as Config
 }
 
+// A file from a version with tool output shortening can hold its keys: they read as no setting, with no note.
+const retired = (key: string) => key.startsWith('shorten')
+
 /** The file's keys that read as no setting: unknown keys, values `checked` refuses, and old keys that did not convert. */
 export function configNotes(text: string | undefined): string[] {
   const raw = objectOf(text)
@@ -140,7 +133,7 @@ export function configNotes(text: string | undefined): string[] {
   const converted = oldLevel(raw) !== undefined
   return Object.keys(raw).filter(key => Object.hasOwn(DEFAULTS, key)
     ? checked(key as keyof Config, raw[key]) === undefined
-    : !(converted && (oldKeys as readonly string[]).includes(key)))
+    : !retired(key) && !(converted && (oldKeys as readonly string[]).includes(key)))
 }
 
 /** The file's text with `key` set to `value`, every other key kept; throws for a value `checked` refuses. */

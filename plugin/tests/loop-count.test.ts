@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { BRIEF_FIELDS, briefGaps, briefText, countable, handoffText, isWrite, provableRead } from '../hooks/handoff/count'
-import { commands } from '../hooks/shorten/bash-parse'
+import { commands } from '../hooks/handoff/bash-parse'
 
 test('a 1 MB heredoc full of quotes is classed in linear time', () => {
   const command = "python3 - <<'EOF'\n" + 'print("a", \'b\')\n'.repeat(65536) + 'EOF'
@@ -299,7 +299,7 @@ test('a redirect before the command name is a write', () => {
   expect(isWrite('> out.txt echo hi')).toBe(true)
 })
 
-test('handoff recognizes a write even when the command exceeds the shortening limit', () => {
+test('handoff recognizes a write in a command of over 10,000 characters', () => {
   expect(isWrite('printf ' + 'x'.repeat(10_000) + ' > out')).toBe(true)
   expect(countable('Bash', { command: '> out.txt echo hi' })).toBe(false)
 })
