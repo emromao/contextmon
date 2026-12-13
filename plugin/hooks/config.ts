@@ -29,7 +29,7 @@ export type Config = Record<typeof CUT_KEYS[number] | typeof SHORTEN_SWITCHES[nu
 export const DEFAULTS: Config = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
   cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000,
-  pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false,
+  pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: true, pruneSubagents: false, pruneSubSilent: false,
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   priceWeights: 'plan', shareStartCache: false, shareStartParts: false, shareSubStart: false,
   coldGuard: false, coldGuardMinTokens: 100000,
@@ -50,10 +50,10 @@ const pruneOff = {
   shareStartCache: false, shareStartParts: false, shareSubStart: false, subBatchRule: false,
   scratchpadAlias: false,
 }
-const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true }
+const pruneLow = { ...pruneOff, pruneEnabled: true, pruneThreshold: 20000, pruneKeepTurns: 2, pruneIdle: true, pruneBreakEven: true }
 const pruneMedium = { ...pruneLow, pruneThreshold: 5000, pruneKeepTurns: 0, pruneInsideTurn: true }
 // high holds each switch with a passed test, less pruneRepeats, plus shareSubStart and scratchpadAlias; pruneRepeats, entrySkills (7 of 8 cut skills loaded again) and pruneRepeatParts (no repeated section found) wait in max.
-const pruneHigh = { ...pruneMedium, loopHandoff: true, pruneBreakEven: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true, shareSubStart: true, scratchpadAlias: true }
+const pruneHigh = { ...pruneMedium, loopHandoff: true, pruneSubagents: true, subBatchRule: true, pruneImages: true, pruneAgentOutput: true, pruneSkills: true, pruneRestored: true, entryRepeats: true, shareStartCache: true, shareStartParts: true, shareSubStart: true, scratchpadAlias: true }
 export const PRUNE_LEVELS: LevelTable = {
   off: pruneOff, low: pruneLow, medium: pruneMedium, high: pruneHigh,
   max: { ...pruneHigh, pruneThreshold: 2500, pruneRepeats: true, entrySkills: true, pruneRepeatParts: true },
