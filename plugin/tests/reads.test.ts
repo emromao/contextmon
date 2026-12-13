@@ -113,6 +113,15 @@ test('copies match earlier result lines after stripping prefixes, not other line
   expect(copyTokens(original, [{ first: 'old', last: 'old', note: '' }], messages, messages.map((_, i) => ({ start: i, end: i + 1 })))).toEqual([estimateChars(40), estimateChars(200), 0])
 })
 
+test('a line read back from a prune file is a copy: the archive prefix is stripped with the line prefixes', () => {
+  const long = 'l'.repeat(40), other = 'o'.repeat(40), row = '| ' + 'c'.repeat(40) + ' |'
+  const result = (id: string, text: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] })
+  const original = [call('old', 'Read', {}), result('old', ['     12→' + long, other, row].join('\n'))]
+  // The last 2: a table row keeps its own "| " in the file, and a second read of the row itself is a copy as before.
+  const messages = [result('read', '     3→|      12→' + long), result('grep', 'p1.md:4:| ' + other), result('row', '     5→| ' + row), result('same', row)]
+  expect(copyTokens(original, [{ first: 'old', last: 'old', note: '' }], messages, messages.map((_, i) => ({ start: i, end: i + 1 })))).toEqual([estimateChars(40), estimateChars(40), estimateChars(44), estimateChars(44)])
+})
+
 test('a read-back step holds only prune reads in its newest assistant message', () => {
   const prune = { type: 'tool_use', id: 'p', name: 'Read', input: { file_path: '/c/contextmon/prune/s1/p1.md' } }
   const other = { type: 'tool_use', id: 'o', name: 'Bash', input: { command: 'ls' } }

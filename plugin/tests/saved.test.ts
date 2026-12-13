@@ -54,6 +54,12 @@ test('readSaved counts the days with a plain count', async () => {
   f.clock.ms = DAY + 1000
   expect((await readSaved(f.$))?.map(s => [s.days, s.plainDays, s.total.plain])).toEqual([[1, 1, 40], [2, 1, 40], [2, 1, 40]])
 })
+test('readSaved counts no file dated after today', async () => {
+  const dir = '/h/.claude/contextmon/'
+  const f = fake({ id: 'future', files: { [dir + 'saved-1970-01-02-fut.json']: '{"v":4,"steps":1}', [dir + 'saved-1970-01-03-fut.json']: '{"v":4,"steps":9}', [dir + 'saved-2999-01-01-fut.json']: '{"v":4,"steps":9}' } })
+  f.clock.ms = DAY + 1000
+  expect((await readSaved(f.$))?.map(s => [s.days, s.total.steps])).toEqual([[1, 1], [1, 1], [1, 1]])
+})
 test('readSaved counts the plain sum of a day from the files that hold one', async () => {
   const dir = '/h/.claude/contextmon/'
   const f = fake({ id: 'plainpart', files: {

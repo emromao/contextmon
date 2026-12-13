@@ -12,6 +12,8 @@ import { registerCache } from '../hooks/cache'
 
 const OPUS = 'claude-opus-5-5'
 const HAIKU = 'claude-haiku-5-5'
+/** The scout's own weighted cost of 1 request of `step`, at its model. */
+const stepCost = (model: string) => { const p = priceOf(model); return 100 * p.in + 2000 * p.read + 300 * p.write5m + 40 * p.out }
 const RAN = { result: 'ran' }
 const DENY = { deny: handoffText(2) }
 const REPEAT = { deny: repeatHandoffText }
@@ -299,14 +301,14 @@ test('terseOutput: a measured model family counts its output cut, any other mode
 })
 
 test('handoffCredit: main would carry its context on each request and write the run once, at its own model', () => {
-  const run = { model: 'gpt-6.1-terra', calls: 3, read: 30_000, write: 0, input: 6_000, output: 900, last: 14_000 }
   const pm = priceOf(OPUS), ps = priceOf('gpt-6.1-terra')
+  const own = 6_000 * ps.in + 30_000 * ps.read + 900 * ps.out
+  const run = { calls: 3, read: 30_000, write: 0, input: 6_000, last: 14_000, own, terse: 900 }
   // Sizes 36,000 over 3 requests from 10,000: 4,000 added once, 2,000 carried.
   const inMain = 3 * 100_000 * pm.read + 2_000 * pm.read + 4_000 * pm.write1h + 900 * pm.out
-  const own = 6_000 * ps.in + 30_000 * ps.read + 900 * ps.out
   expect(handoffCredit(run, 10_000, 100_000, OPUS)).toBe(inMain - own)
   // A scout on main's model with a context larger than main's own costs more than main would: a loss.
-  expect(handoffCredit({ ...run, model: OPUS, read: 300_000, input: 0, last: 104_000 }, 100_000, 1_000, OPUS)).toBeLessThan(0)
+  expect(handoffCredit({ ...run, read: 300_000, input: 0, last: 104_000, own: 300_000 * pm.read + 900 * pm.out }, 100_000, 1_000, OPUS)).toBeLessThan(0)
 })
 
 test('loop_handoff_credit: a scout report books its credit against main\'s last request', async () => {
@@ -318,9 +320,23 @@ test('loop_handoff_credit: a scout report books its credit against main\'s last 
   k.agents.push({ id: 'sc-c', type: 'contextmon:scout', description: 'check the logs', status: 'completed' })
   await k.complete('sc-c')
   await settle()
-  const credit = handoffCredit({ model: HAIKU, calls: 2, read: 4000, write: 600, input: 200, output: 80, last: 2400 }, 2400, 100_000, OPUS)
+  const credit = handoffCredit({ calls: 2, read: 4000, write: 600, input: 200, last: 2400, own: 2 * stepCost(HAIKU), terse: 80 * terseOutput(HAIKU) }, 2400, 100_000, OPUS)
   const saved = [...k.files].find(([path]) => path.includes('/contextmon/saved-'))
   expect(JSON.parse(saved![1])).toMatchObject({ handoff: credit, handoffBack: 0 })
+  expect(k.logs.find(l => l.event === 'scout-return')?.tokens).toBe(Math.round(credit))
+})
+
+test('a scout run on 2 models prices each request at its own model', async () => {
+  const k = guardEngine()
+  await k.submit()
+  await k.step('sc-m', HAIKU)
+  await k.step('sc-m', OPUS)
+  noteMainStep({ input_tokens: 0, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 10_000, output_tokens: 10, model: OPUS } as never)
+  k.agents.push({ id: 'sc-m', type: 'contextmon:scout', description: 'check the logs', status: 'completed' })
+  await k.complete('sc-m')
+  await settle()
+  const credit = handoffCredit({ calls: 2, read: 4000, write: 600, input: 200, last: 2400, own: stepCost(HAIKU) + stepCost(OPUS), terse: 40 * terseOutput(HAIKU) + 40 * terseOutput(OPUS) }, 2400, 100_000, OPUS)
+  // The saved file holds the sum of this file's tests: the event carries this run's own credit.
   expect(k.logs.find(l => l.event === 'scout-return')?.tokens).toBe(Math.round(credit))
 })
 

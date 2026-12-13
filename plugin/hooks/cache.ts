@@ -89,7 +89,8 @@ export function dropJump(): void {
 
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
 
-/** The cost of 1 request in weighted tokens, with its counts; the 1 hour part of the write comes from either shape of the usage. */
+/** The cost of 1 request in weighted tokens, with its counts; the 1 hour part of the write comes from either shape of the usage.
+ * A write that names no lifetime counts as 5 minutes, as the engine's own cost count prices it. */
 export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, number> = PRICE): { cost: number; input: number; read: number; write: number; hour: number; five: number; out: number } {
   const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
   const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
@@ -97,6 +98,11 @@ export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, numb
   const hour = Math.min(write, tokens(u.ephemeral_1h_input_tokens) || tokens(creation && typeof creation === 'object' && 'ephemeral_1h_input_tokens' in creation ? creation.ephemeral_1h_input_tokens : 0)), five = write - hour
   const input = tokens(u.input_tokens), out = tokens(u.output_tokens)
   return { cost: price.in * input + price.read * read + price.write1h * hour + price.write5m * five + price.out * out, input, read, write, hour, five, out }
+}
+
+/** A compaction's own request, when the engine made one: no turn step holds it, so its cost is added here, at the stream's model. */
+export function noteCompaction($: EngineInterface, usage: unknown, agent?: string): void {
+  if (usage) void addSaved($, { cost: usageCost(usage, streamPrice(agent)).cost }, agent !== undefined)
 }
 
 /** Prices every request with usage and logs only jumps; never rejects. */

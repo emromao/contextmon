@@ -187,11 +187,12 @@ export async function readSaved($: EngineInterface): Promise<SavedSpan[] | undef
     if (!await $.fs.exists(dir)) return spans
     const now = await $.clock.now()
     const firsts = SPANS.map(span => dayOf(now - (span - 1) * DAY_MS))
-    const settled = dayOf(now - SETTLE_MS)
+    const today = dayOf(now), settled = dayOf(now - SETTLE_MS)
     const daily = new Map<string, { total: Saved; split: boolean; main: Saved; sub: Saved }>()
     for (const { name } of await $.fs.list(dir)) {
       const day = NAME.exec(name)?.[1]
-      if (day === undefined || day < firsts[firsts.length - 1]!) continue
+      // A day after today is a wrong clock or a foreign file: it would count in every span.
+      if (day === undefined || day < firsts[firsts.length - 1]! || day > today) continue
       const path = `${dir}/${name}`
       let one = day < settled ? past.get(path) : undefined
       if (!one) {

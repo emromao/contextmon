@@ -42,6 +42,7 @@ export function engine(
     cacheLines?: string
     compactFails?: boolean
     compactSkips?: boolean
+    compactUsage?: unknown
     noReading?: boolean
     dirs?: string[]
   } = {},
@@ -145,7 +146,7 @@ export function engine(
     compacts.push(e as never)
     if (o.compactFails) throw new Error('compaction failed')
     if (o.compactSkips) return { skip: 'veto' } as never
-    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } as never
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }], ...(o.compactUsage ? { usage: o.compactUsage } : {}) } as never
   })
   on('command.run', { command: 'compact' }, (_, e) => {
     commands.push((e as { args: string }).args)
