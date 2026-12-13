@@ -89,7 +89,8 @@ export function dropJump(): void {
 
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
 
-/** The cost of 1 request in weighted tokens, with its counts; the 1 hour part of the write comes from either shape of the usage. */
+/** The cost of 1 request in weighted tokens, with its counts; the 1 hour part of the write comes from either shape of the usage.
+ * A write that names no lifetime counts as 5 minutes, as the engine's own cost count prices it. */
 export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, number> = PRICE): { cost: number; input: number; read: number; write: number; hour: number; five: number; out: number } {
   const u = usage && typeof usage === 'object' ? usage as Record<string, unknown> : {}
   const read = tokens(u.cache_read_input_tokens), write = tokens(u.cache_creation_input_tokens)
