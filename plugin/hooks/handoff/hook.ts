@@ -14,6 +14,12 @@ const totals = new Map<string, StepTotals>()
 /** Adds one response's `usage` to agent `agentId`'s totals. */
 export function noteSubStep(agentId: string, usage: TurnUsage): void {
   const size = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+  // A long process starts many subagents: past 1000 the oldest entry goes.
+  if (!totals.has(agentId) && totals.size >= 1000) {
+    const oldest = totals.keys().next().value!
+    totals.delete(oldest)
+    logged.delete(oldest)
+  }
   const t = totals.get(agentId) ?? { model: usage.model, calls: 0, read: 0, write: 0, input: 0, output: 0, start: size, last: size, own: 0, terse: 0 }
   const p = priceOf(usage.model)
   totals.set(agentId, {
