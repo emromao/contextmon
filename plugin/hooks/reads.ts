@@ -2,8 +2,8 @@ import { blocksOf, estimateChars, findRun, isToolMessage, type BodyMessage, type
 import type { StoredRun } from './prunestate'
 
 const LINE_PREFIX = /^\s*(?:\S*\.md[:-])?\d+[\t→:-]/
-// A prune file holds each archived line after "| " (archiveLines): a line read back from it carries both prefixes.
-const ARCHIVE_PREFIX = /^\| /
+const clean = (raw: string): string => raw.replace(LINE_PREFIX, '').replace(LINE_PREFIX, '').trim()
+const keyOf = (line: string): string | undefined => /^.{30,160}/su.exec(line)?.[0]
 
 function* resultLines(messages: readonly BodyMessage[], { start, end }: Span) {
   for (let i = start; i < end; i++) {
@@ -12,11 +12,7 @@ function* resultLines(messages: readonly BodyMessage[], { start, end }: Span) {
     for (const b of blocksOf(message)) {
       if (b?.type !== 'tool_result') continue
       const parts = Array.isArray(b.content) ? b.content.filter(p => p?.type === 'text').map(p => p.text) : [b.content]
-      for (const text of parts) if (typeof text === 'string') for (const raw of text.split('\n')) {
-        const line = raw.replace(LINE_PREFIX, '').replace(LINE_PREFIX, '').replace(ARCHIVE_PREFIX, '').replace(LINE_PREFIX, '').trim()
-        const key = /^.{30,160}/su.exec(line)?.[0]
-        if (key) yield { key, line }
-      }
+      for (const text of parts) if (typeof text === 'string') for (const raw of text.split('\n')) yield clean(raw)
     }
   }
 }
@@ -25,11 +21,15 @@ export function copyTokens(original: readonly BodyMessage[], earlier: readonly S
   const keys = new Set<string>()
   for (const { first, last } of earlier) {
     const span = findRun(original, first, last)
-    if (span) for (const { key } of resultLines(original, span)) keys.add(key)
+    if (span) for (const line of resultLines(original, span)) { const key = keyOf(line); if (key) keys.add(key) }
   }
   return runs.map(span => {
     let chars = 0
-    if (keys.size) for (const { key, line } of resultLines(messages, span)) if (keys.has(key)) chars += line.replace(/[\u{10000}-\u{10ffff}]/gu, 'x').length
+    if (keys.size) for (const line of resultLines(messages, span)) {
+      // A prune file holds each archived line after "| " (archiveLines): a line read back from it matches without that prefix too.
+      const hit = [line, ...(line.startsWith('| ') ? [clean(line.slice(2))] : [])].find(one => { const key = keyOf(one); return key !== undefined && keys.has(key) })
+      if (hit !== undefined) chars += hit.replace(/[\u{10000}-\u{10ffff}]/gu, 'x').length
+    }
     return estimateChars(chars)
   })
 }
