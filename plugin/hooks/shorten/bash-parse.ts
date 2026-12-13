@@ -188,6 +188,8 @@ function shellScript(words: (string | undefined)[], from: number, node: Command,
   return piped
 }
 
+const SCRIPT_DEPTH = 16
+
 /** Every simple command the shell would run, wrappers peeled, each with its text when `withText`; undefined when any level has a parse error. */
 export function commands(source: string, withText = false): Cmd[] | undefined {
   const out: Cmd[] = []
@@ -197,7 +199,17 @@ export function commands(source: string, withText = false): Cmd[] | undefined {
   // A pipeline stage's input when the stage before it is a literal echo or printf.
   const piped = new Map<CommandNode, string>()
 
-  const script = (text: string): void => visit(parse(text), text)
+  // A script in a script (eval, bash -c, ssh) past SCRIPT_DEPTH levels stays unread: each level parses the rest again.
+  let depth = 0
+  const script = (text: string): void => {
+    if (depth > SCRIPT_DEPTH) { unread = true; return }
+    depth += 1
+    try {
+      visit(parse(text), text)
+    } finally {
+      depth -= 1
+    }
+  }
 
   // The commands in `words`, a run of the node's words: words[i] is node.args[base + i - 1], the run ends at
   // `end` in `src`, the text the node was parsed from.

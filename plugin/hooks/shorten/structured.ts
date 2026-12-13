@@ -13,6 +13,8 @@ import { jsonBody, type Shape } from './shape'
 export type StructuredCut = { text: string; cut: 'json-min' | 'json-table' }
 
 const TABLE_GAIN = 0.15
+// shortcut: a JSON over 32 times the chars bar passes whole unread, because the minify of a 10 MB body takes 300 ms and its forms do not fit; raise the factor when a real table needs it.
+const READ_MAX = 32
 
 const smaller = (slim: string, text: string, minGain: number) => slim.length <= text.length * (1 - minGain / 100)
 const join = (...parts: string[]) => parts.filter(part => part !== '').join('\n')
@@ -83,6 +85,6 @@ function jsonCut(text: string, savedAt: string, limits: Limits, opts: ShortenOpt
  * YAML, TOML, INI, .env, XML, PEM, base64 and CSV always pass whole.
  */
 export function structuredCut(text: string, savedAt: string, limits: Limits, opts: ShortenOptions, shape: Shape = 'json'): StructuredCut | undefined {
-  if (shape !== 'json' || within(text, limits)) return undefined
+  if (shape !== 'json' || within(text, limits) || text.length > READ_MAX * limits.chars) return undefined
   return jsonCut(text, savedAt, limits, opts)
 }

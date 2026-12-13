@@ -3,6 +3,8 @@ import { isFinished, runsIn, turnsOf, type BodyMessage } from '../hooks/body'
 import { DEFAULTS } from '../hooks/config'
 import { autoPick } from '../hooks/jumps'
 import { planJump } from '../hooks/notes'
+import { adoptable } from '../hooks/guard'
+import { copyTokens } from '../hooks/reads'
 import { replace, replaceStored } from '../hooks/replace'
 import { a, bodyOf, call, u } from './fetchhelp'
 
@@ -39,6 +41,21 @@ test('stored replay on a 4 MB body with 300 runs scans the body once', () => {
     return Reflect.get(target, key, receiver)
   } })
   expect(replaceStored(messages, runs).replaced).toEqual(runs)
+  expect(reads).toBeLessThan(messages.length * 20)
+})
+
+test('the copy count and the adoption of 300 runs scan the body once', () => {
+  const runs = Array.from({ length: 300 }, (_, i) => ({ first: String(i), last: String(i), note: 'saved' }))
+  const body: BodyMessage[] = [...runs.flatMap(({ first }) => [call(first), { role: 'user', content: [{ type: 'tool_result', tool_use_id: first, content: 'x'.repeat(200) }] }]), a('done')]
+  let reads = 0
+  const messages = new Proxy(body, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+    return Reflect.get(target, key, receiver)
+  } })
+  expect(copyTokens(messages, runs, body, [{ start: 0, end: 2 }])).toHaveLength(1)
+  expect(reads).toBeLessThan(messages.length * 20)
+  reads = 0
+  expect(adoptable([{ runs, fails: 0 }], messages)).toHaveLength(300)
   expect(reads).toBeLessThan(messages.length * 20)
 })
 
