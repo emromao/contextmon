@@ -6,6 +6,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS } from '../hooks/config'
 import { registerFlow, thresholdOf } from '../hooks/flow'
+import { PRICE } from '../hooks/saved'
 import { BUSY_TEXT, CONTINUE_TEXT, END_TURN_TEXT, gateText, NOT_NOW_TEXT, OFF_CHOSEN_TEXT, OFF_TEXT, SHAPE_TEXT, SUBAGENT_TEXT } from '../hooks/rules'
 import { BASH_OK, bash, compactCall, engine, start, turnEnd, typed, workflow, WORKFLOW_OK } from './engine'
 import { fake, settle } from './fake'
@@ -81,6 +82,42 @@ test('task_notification_arms_and_a_prompt_at_plus_ten_repeats', async ($, on) =>
   }
   expect(b.reminders()).toBe(4)
   expect(b.marks.get('ca-1')).toEqual({ armed: 390000 })
+})
+
+const SUMMARY_USAGE = { input_tokens: 10, output_tokens: 300, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0 }
+const summaryCost = () => 10 * PRICE.in + 2000 * PRICE.read + 300 * PRICE.out
+const savedCost = (b: ReturnType<typeof engine>) => [...b.files].filter(([path]) => /\/contextmon\/saved-[^/]*\.json$/.test(path)).map(([, text]) => JSON.parse(text).cost)
+
+test('a compaction books the cost of its own request, a summary made ahead of time too', async ($, on) => {
+  const messages = [{ role: 'user' as const, text: 'before', toolUses: [] }]
+  const clock = mock.clock(on)
+  const b = engine(on, { compactUsage: SUMMARY_USAGE, marks: new Map<string, unknown>([['ca-1', { armed: 275000 }]]) })
+  await $.session.compact({ trigger: 'precompute', messages })
+  await clock.settle()
+  await settle()
+  // A summary made ahead of time installs nothing: the armed state stays.
+  expect(b.marks.get('ca-1')).toEqual({ armed: 275000 })
+  expect(savedCost(b)).toEqual([summaryCost()])
+  await $.session.compact({ trigger: 'manual', messages })
+  await clock.settle()
+  await settle()
+  expect(b.marks.get('ca-1')).toBe('idle')
+  expect(savedCost(b)).toEqual([2 * summaryCost()])
+})
+
+test('the compaction this plugin starts books the cost of its request once', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { compactUsage: SUMMARY_USAGE })
+  await start($, clock)
+  const call = $.tool.call(compactCall())
+  await clock.settle()
+  b.open[0]!.answer('Yes, compact')
+  await call
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  await settle()
+  expect(b.compacts.length).toBe(1)
+  expect(savedCost(b)).toEqual([summaryCost()])
 })
 
 test('main_compaction_resets_armed_but_not_off', async ($, on) => {

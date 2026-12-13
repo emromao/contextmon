@@ -99,6 +99,11 @@ export function usageCost(usage: unknown, price: Record<keyof typeof PRICE, numb
   return { cost: price.in * input + price.read * read + price.write1h * hour + price.write5m * five + price.out * out, input, read, write, hour, five, out }
 }
 
+/** A compaction's own request, when the engine made one: no turn step holds it, so its cost is added here, at the stream's model. */
+export function noteCompaction($: EngineInterface, usage: unknown, agent?: string): void {
+  if (usage) void addSaved($, { cost: usageCost(usage, streamPrice(agent)).cost }, agent !== undefined)
+}
+
 /** Prices every request with usage and logs only jumps; never rejects. */
 async function priceStep($: EngineInterface, usage: unknown, at: Promise<number>, { jumped, grown, kept, sent }: Omit<Step, 'messageCount'>, agent?: string): Promise<void> {
   const key = agent ?? 'main', prev = streams.get(key)

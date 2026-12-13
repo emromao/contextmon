@@ -5,7 +5,7 @@
 // reload keeps the last reminder token count and remembers `off`.
 import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
 
-import { lastRequestMs, registerCache, resetCache, sessionTtl } from './cache'
+import { lastRequestMs, noteCompaction, registerCache, resetCache, sessionTtl } from './cache'
 import { type Config, readConfig } from './config'
 import { resetEntry } from './entry'
 import { logError, logEvent } from './events'
@@ -221,7 +221,7 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
   }
   // A hook's { skip } is a veto: the context stays as it was.
   const failed = await $.session.compact({ instructions: p.instructions }).then(
-    r => ('skip' in r ? 'veto' : undefined),
+    r => ('skip' in r ? 'veto' : (noteCompaction($, r.usage), undefined)),
     (err: unknown) => (logError($, `contextmon: the compact suggestion compaction: ${err}`), 'error'),
   )
   void (failed === undefined ? logEvent($, 'compact', p.tokens) : logEvent($, 'compact-failed', p.tokens, failed))
@@ -261,9 +261,12 @@ export function registerFlow(on: On): void {
     const line = await armLine($, e.origin?.kind === 'composer' || e.origin?.kind === 'bridge').catch((err: unknown) => void logError($, `contextmon: the compact suggestion arm: ${err}`))
     return next(line === undefined ? e : { ...e, context: [...(e.context ?? []), line] })
   })
-  on('session.compact', { trigger: ['manual', 'auto', 'plugin'] }, async ($, e, next) => {
+  on('session.compact', { trigger: ['manual', 'auto', 'plugin', 'precompute'] }, async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined && done.messages !== undefined) {
+    // A summary made ahead of time is paid when it is made: the compaction that uses it reports no usage.
+    if (done.messages !== undefined) noteCompaction($, done.usage, e.agentId)
+    // It installs nothing: the conversation changes at the compaction that uses it.
+    if (e.trigger !== 'precompute' && e.agentId === undefined && done.messages !== undefined) {
       moves++
       moved ??= 'compacted'
       try {
