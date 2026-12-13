@@ -28,15 +28,18 @@ test('parseConfig: no text, bad JSON and a non-object give the defaults', () => 
 
 test('experimental settings are off by default', () => {
   expect(EXPERIMENTAL).toContain('pruneSubSilent')
-  for (const level of ['off', 'low', 'medium'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: false, pruneBreakEven: false, subBatchRule: false, pruneRepeats: false, shareSubStart: false, scratchpadAlias: false })
-  for (const level of ['high', 'max'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: true, pruneBreakEven: true, subBatchRule: true, shareSubStart: true, scratchpadAlias: true })
+  for (const level of ['off', 'low', 'medium'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: false, subBatchRule: false, pruneRepeats: false, shareSubStart: false, scratchpadAlias: false })
+  for (const level of ['high', 'max'] as const) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubagents: true, subBatchRule: true, shareSubStart: true, scratchpadAlias: true })
+  // The break-even gate is no experiment: every level that prunes holds it, and so do the defaults.
+  for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneBreakEven: level !== 'off' })
+  expect(DEFAULTS.pruneBreakEven).toBe(true)
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ pruneSubSilent: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ entrySkills: false, pruneRepeatParts: false, pruneRepeats: false })
   expect(PRUNE_LEVELS.max).toMatchObject({ entrySkills: true, pruneRepeatParts: true, pruneRepeats: true })
   for (const key of EXPERIMENTAL) expect(DEFAULTS[key]).toBe(false)
 })
 
-const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: false, pruneSubagents: false, pruneSubSilent: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
+const PRUNE_DEFAULTS = { pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: true, pruneSubagents: false, pruneSubSilent: false, pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false, entryRepeats: false, entrySkills: false }
 
 test('prune settings: defaults, bounds and invalid values', () => {
   expect(parseConfig(undefined)).toEqual({ ...DEFAULTS, ...PRUNE_DEFAULTS })

@@ -375,9 +375,11 @@ const large = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 't
 const costly = [u('p'), tool('t1'), res('t1'), prose, u('q'), tool('t2'), large('t2')]
 const costlyEnd = [...costly, a('done'), u('next')]
 
-for (const gate of [true, false]) {
-  fetchTest(`B1 pruneBreakEven ${gate ? 'on refuses' : 'off runs'} a turn-end jump that writes more than the removed text again`, async f => {
-    config(f, { pruneBreakEven: gate })
+for (const set of [true, false, undefined]) {
+  // With no key in the file the gate is on: the default.
+  const gate = set !== false
+  fetchTest(`B1 pruneBreakEven ${set === undefined ? 'by default refuses' : gate ? 'on refuses' : 'off runs'} a turn-end jump that writes more than the removed text again`, async f => {
+    config(f, set === undefined ? {} : { pruneBreakEven: set })
     await send(f, bodyOf(costly))
     expect(f.rows).toEqual([])
     await send(f, bodyOf(costlyEnd))
@@ -482,7 +484,7 @@ fetchTest('G3 a jump with no measured request is gated with the whole kept tail 
 })
 
 fetchTest('G4 a jump with the gate off logs why it was not gated', async f => {
-  config(f)
+  config(f, { pruneBreakEven: false })
   await send(f, bodyOf(costlyEnd))
   expect(f.diag.filter(row => row.event === 'prune-gate').map(row => [row.tokens, row.reason])).toEqual([[0, 'turn-end off']])
 })
