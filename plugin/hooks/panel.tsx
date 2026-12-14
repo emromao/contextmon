@@ -338,7 +338,8 @@ export function registerPanel(on: On): void {
         <Box width="100%" backgroundColor={HEADING_BG}>
           <Text bold color={HEADING_FG}>Metrics · cost: {v.cfg.priceWeights} weights at $4 per 1M input tokens</Text>
         </Box>
-        <Box flexDirection="column" marginY={1}>
+        {/* A pane under 82 columns cuts each row at its edge: a wrapped row breaks the table's columns. */}
+        <Box flexDirection="column" marginY={1} overflowX="scroll">
           {savedTable(v.saved).map((line, i, all) => {
             const head = i === 0 || all[i - 1] === ' '
             // Each share in brackets: red for a cost or a loss, green for a saving.
