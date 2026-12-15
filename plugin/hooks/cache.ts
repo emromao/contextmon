@@ -21,9 +21,12 @@ export function ttlOf(lines: readonly string[]): Ttl {
   return '5m'
 }
 
-/** The session's cache lifetime, from its transcript; never rejects: a bad id, a failed or cut read is 5m. */
+/** The session's cache lifetime, from its model or transcript; never rejects: a bad id, a failed or cut read is 5m. */
 export async function sessionTtl($: EngineInterface, sessionId: string): Promise<Ttl> {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return '5m'
+  try {
+    if (isGpt(await $.session.model())) return '30m'
+  } catch { /* An unknown model follows the transcript. */ }
   try {
     const { stdout, exitCode } = await $.process.run(['sh', '-c', SCRIPT, 'sh', await claudeDir($), sessionId], RUN)
     // A killed or failed script can leave a cut output: the short lifetime is the safe one.
@@ -157,9 +160,9 @@ export function mainStep(): { inFlight: number; messageCount?: number } {
 
 type Streams = Map<string, { prefix: number; atMs: number; misses: number }>
 
-// Only the main loop past 5 minutes needs the transcript read for its lifetime.
+// Only the main loop past 5 minutes needs the session lookup for its lifetime.
 async function lifetime($: EngineInterface, agent: string | undefined, elapsed: number): Promise<number> {
-  return agent === undefined && elapsed > TTL_MS['5m'] && await sessionTtl($, await $.session.id().catch(() => '')) === '1h' ? TTL_MS['1h'] : TTL_MS['5m']
+  return agent === undefined && elapsed > TTL_MS['5m'] ? TTL_MS[await sessionTtl($, await $.session.id().catch(() => ''))] : TTL_MS['5m']
 }
 
 /** Counts the cache misses in a row of 1 stream (the main loop or 1 subagent) and reports the 3rd; never rejects. `at` is the start of the request. */

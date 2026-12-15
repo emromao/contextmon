@@ -6,7 +6,7 @@ import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
 import { logError, logEvent } from './events'
-import { addBy, addSaved, priceOf, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
+import { addBy, addSaved, isGpt, priceOf, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
@@ -583,7 +583,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         const automatic = !runs && activeMain && config.pruneEnabled && state.stopped === undefined
         let idleGap = false
         if (automatic) {
-          const ttl = stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
+          const ttl = isGpt(typeof body.model === 'string' ? body.model : undefined) ? '30m'
+            : stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
           idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
           const rules = jumpRules(config)
           let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap, excluded)

@@ -18,9 +18,10 @@ test('ttlOf: the last row with a cache write decides; a 5 min write wins', () =>
   expect(ttlOf(['garbage', '"cache_creation":{}'])).toBe('5m')
 })
 
-function transcriptEngine(stdout?: string, exitCode = 0) {
+function transcriptEngine(stdout?: string, exitCode = 0, model = 'claude-opus') {
   const runs: { argv: readonly string[]; timeoutMs?: number }[] = []
   const $ = {
+    session: { model: async () => model },
     env: { get: async (name: string) => (name === 'HOME' ? '/h' : undefined) },
     process: {
       run: async (argv: readonly string[], init?: { timeoutMs?: number }) => {
@@ -32,6 +33,15 @@ function transcriptEngine(stdout?: string, exitCode = 0) {
   } as unknown as EngineInterface
   return { $, runs }
 }
+
+test('sessionTtl: GPT uses 30m without a transcript read; Claude follows its writes', async () => {
+  for (const model of ['gw/gpt-6.3-astra@chatgpt1', 'gpt-6.3-astra']) {
+    const { $, runs } = transcriptEngine(row(0, 0), 0, model)
+    expect(await sessionTtl($, 'abc-1')).toBe('30m')
+    expect(runs).toHaveLength(0)
+  }
+  expect(await sessionTtl(transcriptEngine(row(0, 300)).$, 'abc-1')).toBe('5m')
+})
 
 test('sessionTtl: a bad id runs no process', async () => {
   const { $, runs } = transcriptEngine(row(900, 0))

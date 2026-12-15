@@ -8,10 +8,11 @@ import { fake, settle } from './fake'
 const prompt = { text: 'hello', origin: { kind: 'composer' } } as PromptSubmitInput
 const drop = { drop: 'Not sent: the cache is cold. Your text is back in the prompt.' }
 
-async function submit(o: { last?: number; timestamp?: string; tokens?: number; on?: boolean; answer?: string; prompt?: Partial<PromptSubmitInput> } = {}) {
+async function submit(o: { last?: number; model?: string; now?: number; timestamp?: string; tokens?: number; on?: boolean; answer?: string; prompt?: Partial<PromptSubmitInput> } = {}) {
   const f = fake({ files: { '/h/.claude/contextmon/config.json': JSON.stringify({ coldGuard: o.on ?? true }) }, answer: argv => argv[2]?.includes('timestamp') ? { stdout: o.timestamp ?? '' } : undefined })
+  if (o.now !== undefined) f.clock.ms = o.now
   const asks: unknown[][] = []
-  Object.assign(f.$.session, { usage: async () => ({ context: { tokens: o.tokens ?? 100000 } }) })
+  Object.assign(f.$.session, { model: async () => o.model, usage: async () => ({ context: { tokens: o.tokens ?? 100000 } }) })
   Object.assign(f.$.ui, { ask: async (...args: unknown[]) => { asks.push(args); if (o.answer === 'reject') throw Error('closed'); return o.answer ?? 'Send' } })
   const result = await coldGuard(f.$, { ...prompt, ...o.prompt }, o.last)
   await settle()
@@ -32,6 +33,12 @@ test('cold guard records send, cancel or ask error; resumed sessions use the tra
       asks: [[question, ['Send', attachment ? 'Cancel (attachments are lost)' : 'Cancel']]], result: reason === 'cancel' ? drop : undefined, events: [['cold-ask', 100000, reason, '5m']],
     })
   }
+})
+
+test('cold guard asks only after the GPT cache expires', async () => {
+  const session = { model: 'gpt-6.3-astra', last: 0 }
+  expect((await submit({ ...session, now: 10 * 60_000 })).asks).toEqual([])
+  expect((await submit({ ...session, now: 31 * 60_000 })).asks).toEqual([['Cache cold (TTL 30m): this send re-caches ~100K tokens. Send it?', ['Send', 'Cancel']]])
 })
 
 test('cold guard threshold uses the checked config range', () => {
