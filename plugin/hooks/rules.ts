@@ -6,9 +6,9 @@ import type { AskState } from '../types'
 export type { AskState }
 export type Outcome = { kind: 'yes' | 'other' | 'next' | 'off' | 'esc' | 'timeout'; instructions?: string }
 
-export type Ttl = '5m' | '1h'
-export const TTL_MS: Record<Ttl, number> = { '5m': 300_000, '1h': 3_600_000 }
-export const LEAD_MS: Record<Ttl, number> = { '5m': 30_000, '1h': 60_000 }
+export type Ttl = '5m' | '30m' | '1h'
+export const TTL_MS: Record<Ttl, number> = { '5m': 300_000, '30m': 1_800_000, '1h': 3_600_000 }
+export const LEAD_MS: Record<Ttl, number> = { '5m': 30_000, '30m': 60_000, '1h': 60_000 }
 
 export const COMPACT_HEADER = 'Compact'
 const OPTIONS: readonly string[] = ['Yes, compact', 'Next boundary', 'Not this session']
