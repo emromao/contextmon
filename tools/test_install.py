@@ -1,4 +1,4 @@
-# Version: 3
+# Version: 4
 # Last Changed: 2026-12-18 UTC
 
 import fcntl
@@ -248,6 +248,40 @@ elif args[1] == os.environ["FAIL"]:
 
     def test_corrupt_file_refused(self):
         self.assert_refused(b'{')
+
+    def test_nonfinite_numbers_refused(self):
+        self.manifest.parent.mkdir(parents=True)
+        for path, prefix in ((self.settings, b'{'), (self.manifest, b'{"name":"mods-test","plugins":[],')):
+            for number in (b'NaN', b'Infinity', b'-Infinity', b'1e400'):
+                with self.subTest(path=path.name, number=number):
+                    raw = prefix + b'"extra":' + number + b'}'
+                    path.write_bytes(raw)
+                    self.install(code=1)
+                    self.assertEqual(path.read_bytes(), raw)
+            path.unlink()
+
+    def test_new_file_modes(self):
+        for mask in (0o022, 0o077):
+            with self.subTest(mask=mask):
+                previous = os.umask(mask)
+                try:
+                    self.install()
+                finally:
+                    os.umask(previous)
+                self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(self.manifest.stat().st_mode & 0o777, 0o644 & ~mask)
+                self.settings.unlink()
+                self.manifest.unlink()
+
+    def test_existing_file_modes_preserved(self):
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_bytes(b'{"name":"mods-test","plugins":[]}')
+        self.settings.write_bytes(b'{}')
+        self.manifest.chmod(0o640)
+        self.settings.chmod(0o640)
+        self.install()
+        for path in (self.settings, self.manifest):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
     def test_concurrent_upserts_keep_both(self):
         workers = [multiprocessing.Process(target=repeat_entry, args=(self.market, name)) for name in ('a', 'b')]

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # Install this checkout into a local directory marketplace.
-# Version: 3
+# Version: 4
 # Last Changed: 2026-12-18 UTC
 
 import argparse
 import fcntl
 import json
+import math
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -44,9 +45,9 @@ def lock(path):
 
 
 @contextmanager
-def staged(path, data):
-    fd, filename = tempfile.mkstemp(dir=path.parent)
-    temp = Path(filename)
+def staged(path, data, mode=0o600):
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(16)}")
+    fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -55,8 +56,23 @@ def staged(path, data):
         temp.unlink(missing_ok=True)
 
 
+def reject_number(value):
+    raise ValueError(f"non-finite JSON number: {value}")
+
+
+def finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        reject_number(value)
+    return number
+
+
+def decoded(raw):
+    return json.loads(raw, parse_constant=reject_number, parse_float=finite_float)
+
+
 def encoded(data):
-    return (json.dumps(data, indent=2) + "\n").encode()
+    return (json.dumps(data, indent=2, allow_nan=False) + "\n").encode()
 
 
 def read(path):
@@ -75,14 +91,14 @@ def marketplace_entry(dir: Path, name: str, plugin: str):
     path = dir / ".claude-plugin/marketplace.json"
     with lock(path.with_name(".lock")):
         raw = read(path)
-        data = {"name": name, "owner": {"name": name}, "plugins": []} if raw is None else json.loads(raw)
+        data = {"name": name, "owner": {"name": name}, "plugins": []} if raw is None else decoded(raw)
         if not isinstance(data, dict) or data.get("name") != name:
             raise ValueError(f"{path} does not name marketplace {name}")
         entries = data.get("plugins")
         if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("name"), str) for e in entries):
             raise ValueError(f"invalid plugins in {path}")
         data["plugins"] = [e for e in entries if e["name"] != plugin] + [{"name": plugin, "source": f"./{plugin}"}]
-        with staged(path, encoded(data)) as temp:
+        with staged(path, encoded(data), 0o644 if raw is None else 0o600) as temp:
             if raw is not None:
                 shutil.copymode(path, temp)
             os.replace(temp, path)
@@ -110,7 +126,7 @@ def append_plugin(settings: Path, plugin_id: str, old_id: str | None) -> None:
     with lock(settings.with_name(".append-plugins.lock")):
         for _ in range(5):
             raw = read(path)
-            data = {} if raw is None else json.loads(raw)
+            data = {} if raw is None else decoded(raw)
             if not isinstance(data, dict) or not all(isinstance(data.get(k, []), list)
                                                      for k in ("appendPlugins", "prependPlugins")):
                 raise ValueError(f"{path} must be a settings object with plugin lists")
@@ -131,6 +147,8 @@ def append_plugin(settings: Path, plugin_id: str, old_id: str | None) -> None:
                     shutil.copymode(path, temp)
                     with staged(backup, raw) as copy:
                         os.replace(copy, backup)
+                else:
+                    temp.chmod(0o600)
                 # A session editing settings does not take the installer's lock.
                 if read(path) != raw:
                     continue
