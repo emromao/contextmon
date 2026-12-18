@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Install this checkout into a local directory marketplace.
-# Version: 2
+# Version: 3
 # Last Changed: 2026-12-18 UTC
 
 import argparse
@@ -12,9 +12,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
+LOCK_WAIT_S = 120
 PLUGIN = "contextmon"
 SOURCE = Path(__file__).resolve().parents[1] / "plugin"
 
@@ -28,7 +30,16 @@ def validate_name(name):
 def lock(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"{path} is held by another installer") from None
+                time.sleep(min(0.1, remaining))
         yield
 
 
@@ -165,10 +176,15 @@ def register(root, name, known):
         else:
             print(f"contextmon: {old} is installed; run: claude plugin uninstall {old}, then run this installer again")
         return
+    if not known:
+        try:
+            claude("marketplace", "add", str(root))
+        except subprocess.CalledProcessError:
+            known = checked_markets(root, name)
+            if not known:
+                raise
     if known:
         claude("marketplace", "update", name)
-    else:
-        claude("marketplace", "add", str(root))
     user_installed = any(p["id"] == key and p.get("scope") == "user" for p in plugins)
     claude("update" if user_installed else "install", key)
     if not managed:

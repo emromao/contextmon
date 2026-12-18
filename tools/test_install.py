@@ -1,6 +1,7 @@
-# Version: 2
+# Version: 3
 # Last Changed: 2026-12-18 UTC
 
+import fcntl
 import json
 import multiprocessing
 import os
@@ -56,9 +57,14 @@ if args == ["plugin", "marketplace", "list", "--json"]:
             pass
         except BlockingIOError:
             markets = os.environ["LOCKED_MARKETS"]
+    if os.path.exists(os.environ["CALLS"] + ".added"):
+        markets = os.environ["AFTER_ADD_MARKETS"]
     print(markets)
 elif args == ["plugin", "list", "--json"]:
     print(os.environ["PLUGINS"])
+elif args[1:3] == ["marketplace", "add"] and "AFTER_ADD_MARKETS" in os.environ:
+    open(os.environ["CALLS"] + ".added", "a").close()
+    sys.exit(1)
 elif args[1] == os.environ["FAIL"]:
     sys.exit(1)
 ''', encoding="utf-8")
@@ -139,6 +145,28 @@ elif args[1] == os.environ["FAIL"]:
         self.install()
         self.assertIn(["plugin", "marketplace", "update", NAME], self.calls())
         self.assertNotIn(["plugin", "marketplace", "add", str(self.market)], self.calls())
+
+    def test_concurrent_marketplace_add_recovers_as_update(self):
+        self.env['AFTER_ADD_MARKETS'] = json.dumps([{"name": NAME, "path": str(self.market)}])
+        self.install()
+        self.assertEqual(self.calls()[-4:], [["plugin", "marketplace", "add", str(self.market)],
+                         ["plugin", "marketplace", "list", "--json"], ["plugin", "marketplace", "update", NAME],
+                         ["plugin", "install", KEY]])
+        self.assertTrue(self.manifest.exists())
+
+    def test_held_install_lock_times_out_without_changes(self):
+        self.market.mkdir()
+        path = self.market / ".contextmon-install.lock"
+        with path.open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result = subprocess.run([sys.executable, "-c", "import install; install.LOCK_WAIT_S = 1; install.main()",
+                                     "--marketplace-dir", self.market, "--marketplace-name", NAME],
+                                    cwd=SCRIPT.parent, env=self.env, check=False, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{path} is held by another installer", result.stderr)
+        self.assertEqual(list(self.market.iterdir()), [path])
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(self.calls(), [["plugin", "marketplace", "list", "--json"]])
 
     def test_rerun_one_entry(self):
         self.install()
