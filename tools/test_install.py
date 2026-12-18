@@ -1,4 +1,4 @@
-# Version: 1
+# Version: 2
 # Last Changed: 2026-12-18 UTC
 
 import json
@@ -27,7 +27,7 @@ class InstallTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tmp.name).resolve()
         self.market = root / "market"
         self.cfg = root / "config"
         self.cfg.mkdir()
@@ -46,7 +46,17 @@ args = sys.argv[1:]
 with open(os.environ["CALLS"], "a") as f:
     print(json.dumps(args), file=f)
 if args == ["plugin", "marketplace", "list", "--json"]:
-    print(os.environ["MARKETS"])
+    markets = os.environ["MARKETS"]
+    if "LOCKED_MARKETS" in os.environ:
+        import fcntl
+        try:
+            with open(os.environ["INSTALL_LOCK"]) as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            pass
+        except BlockingIOError:
+            markets = os.environ["LOCKED_MARKETS"]
+    print(markets)
 elif args == ["plugin", "list", "--json"]:
     print(os.environ["PLUGINS"])
 elif args[1] == os.environ["FAIL"]:
@@ -118,6 +128,18 @@ elif args[1] == os.environ["FAIL"]:
         self.assertIn(["plugin", "install", KEY], self.calls())
         self.assertFalse(self.settings.exists())
 
+    def test_managed_only_key_installs_at_user_scope(self):
+        self.env['PLUGINS'] = json.dumps([{"id": KEY, "scope": "managed"}])
+        self.install()
+        self.assertIn(["plugin", "install", KEY], self.calls())
+
+    def test_registration_uses_locked_listing(self):
+        self.env.update(LOCKED_MARKETS=json.dumps([{"name": NAME, "path": str(self.market)}]),
+                        INSTALL_LOCK=str(self.market / ".contextmon-install.lock"))
+        self.install()
+        self.assertIn(["plugin", "marketplace", "update", NAME], self.calls())
+        self.assertNotIn(["plugin", "marketplace", "add", str(self.market)], self.calls())
+
     def test_rerun_one_entry(self):
         self.install()
         self.env.update(MARKETS=json.dumps([{"name": NAME, "path": str(self.market)}]),
@@ -150,7 +172,15 @@ elif args[1] == os.environ["FAIL"]:
         self.install()
         self.assertEqual(json.loads(self.settings.read_bytes()), {"prependPlugins": [KEY], "appendPlugins": ["a@x"]})
 
+    def test_failed_first_install_leaves_no_manifest(self):
+        self.env['FAIL'] = 'install'
+        self.install(code=1)
+        self.assertFalse(self.manifest.exists())
+
     def test_failed_install_restores_old_copy(self):
+        raw = b'{"name":"mods-test","plugins":[{"name":"other","source":"./other"}]}'
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_bytes(raw)
         target = self.market / "contextmon"
         target.mkdir(parents=True)
         (target / ".installed-copy").touch()
@@ -158,6 +188,7 @@ elif args[1] == os.environ["FAIL"]:
         self.env['FAIL'] = 'install'
         self.install(code=1)
         self.assertIn(["plugin", "install", KEY], self.calls())
+        self.assertEqual(self.manifest.read_bytes(), raw)
         self.assertEqual({p.name for p in target.iterdir()}, {".installed-copy", "previous"})
         self.assertFalse(self.settings.exists())
 

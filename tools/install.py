@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Install this checkout into a local directory marketplace.
-# Version: 1
+# Version: 2
 # Last Changed: 2026-12-18 UTC
 
 import argparse
@@ -55,7 +55,8 @@ def read(path):
         return None
 
 
-def upsert_entry(dir: Path, name: str, plugin: str) -> None:
+@contextmanager
+def marketplace_entry(dir: Path, name: str, plugin: str):
     validate_name(name)
     validate_name(plugin)
     if not dir.is_absolute():
@@ -74,6 +75,22 @@ def upsert_entry(dir: Path, name: str, plugin: str) -> None:
             if raw is not None:
                 shutil.copymode(path, temp)
             os.replace(temp, path)
+        # Keep other marketplace writers out until registration commits or rolls back.
+        try:
+            yield
+        except BaseException:
+            if raw is None:
+                path.unlink()
+            else:
+                with staged(path, raw) as temp:
+                    shutil.copymode(path, temp)
+                    os.replace(temp, path)
+            raise
+
+
+def upsert_entry(dir: Path, name: str, plugin: str) -> None:
+    with marketplace_entry(dir, name, plugin):
+        pass
 
 
 def append_plugin(settings: Path, plugin_id: str, old_id: str | None) -> None:
@@ -152,7 +169,8 @@ def register(root, name, known):
         claude("marketplace", "update", name)
     else:
         claude("marketplace", "add", str(root))
-    claude("update" if any(p["id"] == key for p in plugins) else "install", key)
+    user_installed = any(p["id"] == key and p.get("scope") == "user" for p in plugins)
+    claude("update" if user_installed else "install", key)
     if not managed:
         config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         append_plugin(config / "settings.json", key, "contextmon@contextmon" if name != PLUGIN else None)
@@ -163,6 +181,15 @@ def check_target(target):
         raise ValueError(f"refusing to replace unowned target {target}")
 
 
+def checked_markets(root, name):
+    markets = [m for m in listing("marketplace") if m["name"] == name]
+    for market in markets:
+        bound = market.get("path")
+        if not isinstance(bound, str) or Path(bound).resolve() != root:
+            raise ValueError(f"{name} is bound to {bound}, not {root}")
+    return markets
+
+
 def install(root, name):
     validate_name(name)
     root = root.resolve()
@@ -170,14 +197,11 @@ def install(root, name):
         raise ValueError("marketplace dir cannot be inside the plugin source")
     target = root / PLUGIN
     check_target(target)
-    markets = [m for m in listing("marketplace") if m["name"] == name]
-    for market in markets:
-        bound = market.get("path")
-        if not isinstance(bound, str) or Path(bound).resolve() != root:
-            raise ValueError(f"{name} is bound to {bound}, not {root}")
+    checked_markets(root, name)
     new = root / f"contextmon.new-{os.getpid()}"
     old = root / f"contextmon.old-{os.getpid()}"
     with lock(root / ".contextmon-install.lock"):
+        markets = checked_markets(root, name)
         check_target(target)
         if os.path.lexists(old):
             raise ValueError(f"previous backup exists: {old}")
@@ -195,8 +219,8 @@ def install(root, name):
                 target.rename(old)
             try:
                 new.rename(target)
-                upsert_entry(root, name, PLUGIN)
-                register(root, name, markets)
+                with marketplace_entry(root, name, PLUGIN):
+                    register(root, name, markets)
             except BaseException:
                 if target.exists():
                     target.rename(new)
