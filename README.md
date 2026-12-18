@@ -6,12 +6,19 @@ contextmon reminds Claude to offer compaction when context use passes a threshol
 
 ## Install
 
-For a repository URL, use `<this repo>#release` to follow the release branch or `<this repo>#v<version>` to pin a tag. For a local checkout, check out the release branch or tag first, then pass the plain path without a ref suffix.
+From a checkout of the release branch or a version tag, run:
 
 ```sh
-claude plugin marketplace add <this repo>#release
-claude plugin install contextmon@contextmon
+python3 tools/install.py
 ```
+
+The installer requires Python 3.11+ and the `claude` CLI. It copies the plugin into a directory marketplace and installs `contextmon@claude-plugins`. The default marketplace is `$XDG_DATA_HOME/claude-plugins`, or `~/.local/share/claude-plugins` when `XDG_DATA_HOME` is unset. To use an existing shared directory, pass both flags:
+
+```sh
+python3 tools/install.py --marketplace-dir /absolute/path/to/marketplace --marketplace-name mods-test
+```
+
+If contextmon is already installed from another marketplace, the installer prepares the new folder but does not enable a second copy. Follow its instructions to uninstall the old user copy and rerun, or to switch the managed settings and start a new session. Without managed settings, the installer updates the user seat (see [Seat](#seat)); with managed settings, it prints the entries for the administrator instead of editing settings.
 
 Requirements: Claude Code 2.1.337 or newer on Linux. macOS is untested, with 2 known gaps: its `ln` has no `-T`, so `scratchpadAlias` makes no alias, and its `/tmp` is a link, so the loop handoff count takes a redirect to the real temp path, such as `/private/tmp/`, for a write. Builds that enforce the engine range leave this version off below 2.1.337, the version the checks run on. To install on an older Claude Code, pin the last tag whose range holds it: `<this repo>#v0.6.46` for 2.1.334 to 2.1.336. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy). There, session start shows 1 toast and registers no `/contextmon` command, and the settings read as off, as with a broken `config.json`: no automatic prune, no compact suggestion. On a platform the engine cannot name, session start warns once and the settings stay as they are.
 
@@ -150,7 +157,7 @@ A user settings file that seats contextmon:
 
 ```json
 {
-  "appendPlugins": ["contextmon@contextmon"]
+  "appendPlugins": ["contextmon@claude-plugins"]
 }
 ```
 
@@ -380,18 +387,15 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 ## Update
 
-```sh
-claude plugin marketplace update contextmon
-claude plugin update contextmon@contextmon
-```
+Update the checkout to the desired release, then rerun `python3 tools/install.py` with the same marketplace flags (or no flags for the default).
 
 Then restart Claude Code: a session that runs keeps the version it loaded.
 
 ## Uninstall
 
 1. In each open session that was pruned, run `/contextmon prune release`, then `/compact` if the conversation is long. Without the mod, the engine sends the full stored conversation, which can exceed the context window.
-2. Run `claude plugin uninstall contextmon@contextmon`.
+2. Run `claude plugin uninstall contextmon@claude-plugins` (substitute the chosen marketplace name).
 3. Delete `<claude config dir>/contextmon` to remove the settings and all stored tool output.
 4. Remove the contextmon seat from `appendPlugins` or `prependPlugins` in your settings; keep other entries.
-5. The marketplace entry remains. To remove it, run `claude plugin marketplace remove contextmon`.
+5. The marketplace remains registered. Only if no other plugin uses it, run `claude plugin marketplace remove claude-plugins` (substitute the chosen name).
 6. Scratchpad alias links under `<temp>/s<uid>/` remain until the temporary directory is cleared.
