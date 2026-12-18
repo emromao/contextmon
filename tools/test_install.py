@@ -1,4 +1,4 @@
-# Version: 4
+# Version: 5
 # Last Changed: 2026-12-18 UTC
 
 import fcntl
@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 
 from install import upsert_entry
@@ -235,6 +236,15 @@ elif args[1] == os.environ["FAIL"]:
         for path in (str(self.market), other):
             self.assertIn(path, text)
         self.assertFalse(self.market.exists())
+
+    def test_empty_binding_refused_when_market_is_cwd(self):
+        self.market.mkdir()
+        self.env['MARKETS'] = json.dumps([{"name": NAME, "path": ""}])
+        with chdir(self.market):
+            self.install(code=1)
+        self.assertEqual(list(self.market.iterdir()), [])
+        self.assertEqual(list(self.cfg.iterdir()), [])
+        self.assertEqual(self.calls(), [["plugin", "marketplace", "list", "--json"]])
 
     def assert_refused(self, raw):
         self.manifest.parent.mkdir(parents=True)

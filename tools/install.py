@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Install this checkout into a local directory marketplace.
-# Version: 4
+# Version: 5
 # Last Changed: 2026-12-18 UTC
 
 import argparse
@@ -219,7 +219,7 @@ def checked_markets(root, name):
     markets = [m for m in listing("marketplace") if m["name"] == name]
     for market in markets:
         bound = market.get("path")
-        if not isinstance(bound, str) or Path(bound).resolve() != root:
+        if not isinstance(bound, str) or not bound.strip() or Path(bound).resolve() != root:
             raise ValueError(f"{name} is bound to {bound}, not {root}")
     return markets
 
