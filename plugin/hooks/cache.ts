@@ -1,5 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
+import { tailKey } from './body'
 import { claudeDir, RUN } from './config'
 import { logError, logEvent } from './events'
 import { noteMainStep, noteSubStep } from './handoff/hook'
@@ -40,16 +41,26 @@ let last: number | undefined
 /** What the fetch hook measured of 1 sent request, in estimated tokens; ceiling: of a compaction the session with no prune made at this request, else 0; readback: the request only reads removed text back. */
 export type Sent = { left: number; removed: number; over: number; ceiling: number; readback: boolean; start?: { base: number; block: number; sections: number; fresh: boolean } }
 // kept: the gate's estimate of the sent body from the jump's first changed message.
-type Step = { messageCount: number; jumped: boolean; grown?: number; kept?: number; sent?: Sent }
+// tail: the step's tailKey, read while no request with the request line was seen.
+type Step = { messageCount: number; jumped: boolean; grown?: number; kept?: number; sent?: Sent; tail?: string }
 const steps = new Set<Step>()
+// A route that keeps the request line needs no step key.
+let requestLine = false
+
+export function noteRequestLine(): void { requestLine = true }
+
+/** A main-loop step in flight has this tailKey. */
+export function isStepTail(tail: string | undefined): boolean {
+  return tail !== undefined && [...steps].some(step => step.tail === tail)
+}
 
 export function lastRequestMs(): number | undefined {
   return last
 }
 
 /** A step of the main loop starts; the returned function ends it and returns its jump and fetch measurements. */
-export function enterMainStep(messageCount: number): () => Step {
-  const step: Step = { messageCount, jumped: false }
+export function enterMainStep(messageCount: number, tail?: string): () => Step {
+  const step: Step = { messageCount, jumped: false, ...(tail === undefined ? {} : { tail }) }
   steps.add(step)
   return () => (steps.delete(step), step)
 }
@@ -216,7 +227,7 @@ export function ratio(agent?: string): number { return ratios.get(agent ?? 'main
 export function seedMain(atMs: number): void { streams.set('main', { prefix: 0, atMs, misses: 0 }) }
 
 /** Forgets the misses and the last request time: after a swap they say nothing of the new conversation. */
-export function resetCache(): void { streams.clear(); ratios.clear(); models.clear(); last = undefined }
+export function resetCache(): void { streams.clear(); ratios.clear(); models.clear(); last = undefined; requestLine = false }
 
 export function registerCache(on: On): void {
   on('turn.step', async function* ($, step, next) {
@@ -239,7 +250,15 @@ export function registerCache(on: On): void {
       return result
     }
     // The cache lifetime counts from the main loop's last model request.
-    const leave = enterMainStep(step.messageCount)
+    let tail: string | undefined
+    if (!requestLine) {
+      try {
+        tail = tailKey(await $.session.messages({ as: 'api' }))
+      } catch (error) {
+        logError($, `contextmon: step messages: ${error}`)
+      }
+    }
+    const leave = enterMainStep(step.messageCount, tail)
     try {
       void at.then(t => { if (Number.isFinite(t)) last = t })
       const result = yield* next(step)

@@ -28,6 +28,17 @@ export function bodyKind(body: Body, agent?: string): 'main' | 'other' | 'unknow
   return line.includes('cc_turn_origin=') ? 'main' : 'unknown'
 }
 
+/** A main-loop step's key: its assistant message count, and its last user message by tool result ids, or else by the text outside reminders. The engine moves reminders to system messages on the wire, so both are left out. A side request adds its own user message, so it never has a step's key. Undefined before the first answer. */
+export function tailKey(messages: readonly { role: string; content: unknown }[]): string | undefined {
+  const assistants = messages.filter(message => message.role === 'assistant').length
+  const user = messages.filter(message => message.role === 'user').at(-1)
+  if (!assistants || !user) return undefined
+  const blocks: unknown[] = typeof user.content === 'string' ? [{ type: 'text', text: user.content }] : Array.isArray(user.content) ? user.content : []
+  const ids = blocks.flatMap(block => isObject(block) && block.type === 'tool_result' ? [String(block.tool_use_id)] : [])
+  const text = blocks.flatMap(block => isObject(block) && block.type === 'text' && typeof block.text === 'string' && !block.text.startsWith('<system-reminder>') ? [block.text] : [])
+  return JSON.stringify([assistants, ids, ids.length ? [] : text])
+}
+
 /** A subagent's own model request; a compaction body carries `fallbacks`. */
 export function isSubagent(body: Body, agent?: string): boolean {
   return bodyKind(body, agent) === 'other' && !Object.hasOwn(body, 'fallbacks')

@@ -25,7 +25,7 @@ export function fake(o?: { files?: Record<string, string>; id?: string; writeFai
       set: async (...args: unknown[]) => { kept.push(args); return { isSet: true, version: kept.length } },
     },
     env: { get: async (name: string) => name === 'HOME' ? '/h' : o?.env?.[name] },
-    session: { id: async () => s.id, info: async () => o?.info ?? {} },
+    session: { id: async () => s.id, info: async () => o?.info ?? {}, messages: async () => [] },
     clock: { now: async () => clock.ms },
     fs: {
       exists: async (path: string) => files.has(path) || [...files.keys()].some(file => file.startsWith(path + '/')),

@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, hasResults, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, turnsOf, type Body, type BodyMessage, type Span } from './body'
-import { dropJump, mainStep, noteJump, noteModel, noteSent, noteSubJump, ratio, streamPrice } from './cache'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, hasResults, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { dropJump, isStepTail, mainStep, noteJump, noteRequestLine, noteModel, noteSent, noteSubJump, ratio, streamPrice } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
 import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planCuts, storeImages } from './cuts'
@@ -475,7 +475,11 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
       const dryOnly = !state.runs.length && !state.cuts?.length && !state.flag && !config.pruneEnabled
       let body = parseBody(text)
-      const kind = body && bodyKind(body, agent)
+      const lineKind = body && bodyKind(body, agent)
+      if (lineKind === 'main') noteRequestLine()
+      // With no request line (another base URL), only the request of a main-loop step in flight counts as main.
+      const byStep = !!body && lineKind === 'unknown' && isStepTail(tailKey(body.messages))
+      const kind = byStep ? 'main' : lineKind
       if (body && typeof body.model === 'string' && (agent !== undefined || kind === 'main')) noteModel(agent, body.model)
       if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       if (!body) {
@@ -728,7 +732,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         if (config.pruneEnabled && config.pruneRepeatParts) messages = dedupeSections(messages)
       }
       const rewritten = messages !== before || stored.notes.size || newFirst !== undefined || mark !== undefined ? JSON.stringify({ ...body, messages }) : undefined
-      logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
+      logError($, `contextmon: prune fetch: messages=${body.messages.length} stored=${stored.notes.size}/${state.runs.length} jump=${jump} waiting=${waiting} mark=${mark ?? '-'}${ahead === undefined ? '' : '+' + ahead} marks=${marks} main=${main.inFlight} gate=${kind}${byStep ? '/step' : ''} step=${main.messageCount ?? '-'} why=${why} rule=${rule} chars=${text.length}/${rewritten?.length ?? text.length} wait=${started - queued} ms=${Date.now() - started}`)
       if (rewritten === undefined) return readback ? { readback: true as const } : undefined
       const first = unsent === newFirst || (unsent === earlier && unacknowledgedAt !== Infinity) ? unsent : undefined
       const pruned = messages !== before || carriedPrune
@@ -1027,7 +1031,7 @@ export async function catchFetch<E extends { url: string; init?: Record<string, 
 
 export const NO_SEAT_TEXT = 'contextmon: the prune saw no model request in this session, so it does nothing: it has no seat, or this API route is not one it reads. See “Seat” in the repository README. pruneEnabled off stops this message.'
 
-export const NO_LINE_TEXT = 'contextmon: the prune checked model requests in this session but found no main-loop request, so it does nothing. A likely cause: the first system block has no request line (for example with CLAUDE_CODE_ATTRIBUTION_HEADER=0 or a gateway that drops it). See “Seat” in the repository README. pruneEnabled off stops this message.'
+export const NO_LINE_TEXT = 'contextmon: the prune checked model requests in this session but found no main-loop request, so it does nothing. A likely cause: the first system block has no request line (for example with CLAUDE_CODE_ATTRIBUTION_HEADER=0), and no request matched the messages of a main-loop step. See “Seat” in the repository README. pruneEnabled off stops this message.'
 
 export function registerFetch(on: On): void {
   on('http.fetch', ($, e, next) => handleFetch($, e, next.origin, next)).catch(catchFetch)
