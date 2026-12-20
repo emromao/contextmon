@@ -12,7 +12,7 @@ function fixture(toastFails = false, lifetime = '1h', causes?: string[]) {
   let now = 0
   const rows: string[] = [], toasts: string[] = [], debug: string[] = []
   const $ = {
-    clock: { now: async () => now }, session: { id: async () => 's', usage: async () => ({ promptCache: causes && { lastMissCauses: causes } }) }, env: { get: async () => '/h' },
+    clock: { now: async () => now }, session: { id: async () => 's', messages: async () => [], usage: async () => ({ promptCache: causes && { lastMissCauses: causes } }) }, env: { get: async () => '/h' },
     process: { run: async (args: string[]) => {
       if (args[0] !== 'mkdir' && args.at(-1) !== 's') rows.push(args.at(-1)!)
       return { exitCode: 0, stdout: `"ephemeral_${lifetime}_input_tokens":500` }
