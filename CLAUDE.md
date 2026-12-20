@@ -22,4 +22,4 @@ CI (`checks / checks`, `.gitea/workflows/checks.yaml`) runs both checks on every
 1. Bump `version` in `plugin/.claude-plugin/plugin.json` and open a PR.
 2. Merge after `checks / checks` passes. On a forge that does not run the workflow, confirm both checks locally first.
 3. Tag the merge commit `v<version>`, and move the branch `release` to that commit. Then run `tools/release-check.sh`: it exits 0 when the tag, plugin.json, release and a local `origin/release`, if one exists, agree. With no local `release` branch, it checks `origin/release`. A machine whose marketplace entry follows `release` takes the version at its next marketplace update.
-4. Push to the public copy only when the owner says so.
+4. Push `main` and the new tag to the public copy at every release. A machine whose marketplace follows the public copy gets the version only that way.
