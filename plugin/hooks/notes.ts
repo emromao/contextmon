@@ -1,4 +1,4 @@
-import { blocksOf, estimate, hasResults, isRider, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
+import { blocksOf, estimate, hasResults, isRider, keepsCall, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
 
 export const archiveLines = (text: string): string[] => text.split(/\r\n|[\r\n]/).map(line => '| ' + line)
 
@@ -73,7 +73,6 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
   const images = o.images ?? new Map<Block, string>()
   let calls = 0
   let tokens = 0
-  const firstAssistant = messages.findIndex(m => m.role === 'assistant')
   const lastPlain = new Map<string, number>()
   messages.forEach((m, i) => {
     if (m.role === 'system' && Object.keys(m).length === 2 && !blocksOf(m).some(b => b && Object.hasOwn(b, 'cache_control'))) {
@@ -138,7 +137,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     }
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
     const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
-    const kept = run.start === firstAssistant && hasResults(messages, run.start)
+    const kept = keepsCall(messages, run.start)
     return { first: first ?? '', last, note: wrapNote([heading, ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
   })
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
