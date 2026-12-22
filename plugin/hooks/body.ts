@@ -69,6 +69,18 @@ export function hasResults(messages: readonly BodyMessage[], at: number): boolea
     && blocksOf(messages[at]!).every(b => b?.type !== 'tool_use' || blocksOf(next).some(r => r?.type === 'tool_result' && r.tool_use_id === b.id))
 }
 
+// A system message written again costs its size times the write price less the read price (1.9); a kept call costs its size times the read price (0.1) on each of about 50 later requests.
+const KEEP_CALL_RATIO = 3
+
+/** The run that starts at `at` keeps its first call, with the note in the result: the first call of the body, or a call behind system messages much larger than it, such as the files and skills a compaction restores. A user note must stand before those messages, so each jump would write them again. */
+export function keepsCall(messages: readonly BodyMessage[], at: number): boolean {
+  if (!hasResults(messages, at)) return false
+  if (messages.findIndex(m => m.role === 'assistant') === at) return true
+  let lead = at
+  while (lead > 0 && messages[lead - 1]!.role === 'system') lead--
+  return lead < at && estimate(messages, { start: lead, end: at }) >= KEEP_CALL_RATIO * estimate(messages, { start: at, end: at + 1 })
+}
+
 export function isRider(m: BodyMessage): boolean {
   if (m.role === 'system') return true
   if (m.role !== 'user') return false

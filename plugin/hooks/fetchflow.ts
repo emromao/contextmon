@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, hasResults, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, keepsCall, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, isStepTail, mainStep, noteJump, noteRequestLine, noteModel, noteSent, noteSubJump, ratio, streamPrice } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
@@ -73,9 +73,9 @@ async function readSettings($: EngineInterface, at: number): Promise<Config> {
 /** The API finds a cache entry about 20 blocks before a mark, and no farther. */
 const LOOK_BACK = 15
 
-/** A system message is no place for a mark: the API can miss the entry there once the message after it changes. A first call with its results in 1 message stays, so the mark before it stands; any other first run gets a user note before those system messages. */
+/** A system message is no place for a mark: the API can miss the entry there once the message after it changes. A call that the jump keeps stays, so the mark before it stands; any other first run gets a user note before those system messages. */
 function settled(messages: readonly BodyMessage[], at: number): number {
-  if (messages.findIndex(m => m.role === 'assistant') === at + 1 && hasResults(messages, at + 1)) return at
+  if (keepsCall(messages, at + 1)) return at
   while (at > 0 && messages[at]?.role === 'system') at--
   return at
 }

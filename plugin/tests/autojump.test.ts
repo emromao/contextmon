@@ -313,6 +313,26 @@ fetchTest('a 2nd jump inside 1 turn reads the cache up to the note of the 1st ju
   expect(marked()[0]).toBeGreaterThanOrEqual(first)
 })
 
+fetchTest('a large system message after a compaction stays in place at every jump inside the turn', async f => {
+  config(f)
+  const restored = sys('restored skill text '.repeat(1000))
+  const head = [u('summary'), a('answer'), u('prompt'), restored, sys('rider')]
+  const messages = (): BodyMessage[] => out().messages
+  await send(f, bodyOf([...head, ...stage(0, false)]))
+  const one = messages()
+  // The cache mark stands on the last message before the kept call, so the restored text is read from the cache.
+  expect(blocksOf(one[4]!).some(b => 'cache_control' in b)).toBe(true)
+  await send(f, bodyOf([...head, ...stage(0, false), ...stage(1, false)]))
+  const two = messages()
+  expect(f.rows.map(row => row.reason)).toEqual(['inside', 'inside'])
+  for (const body of [one, two]) {
+    expect(body.slice(0, 5).map(normalized)).toEqual(head.map(normalized))
+    expect(blocksOf(body[5]!)[0]).toMatchObject({ type: 'tool_use', id: 't1' })
+    expect(JSON.stringify(body[6])).toContain('contextmon prune')
+  }
+  expect(two.slice(0, 7).map(normalized)).toEqual(one.slice(0, 7).map(normalized))
+})
+
 const stage = (k: number, riders: boolean): BodyMessage[] => [
   tool('t' + (5 * k + 1)), big('t' + (5 * k + 1)), ...(riders ? [sys('rider ' + k)] : []),
   tool('t' + (5 * k + 2)), big('t' + (5 * k + 2)), tool('t' + (5 * k + 3)), big('t' + (5 * k + 3)),

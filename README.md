@@ -122,7 +122,7 @@ A request makes 1 jump at most. The order is: `/contextmon prune`, idle, turn en
 
 “Kept whole” applies to the turn-end and idle jumps; the inside-turn jump can also prune tool messages in the kept turns. With the inside-turn jump off, each turn-end jump writes the kept turn again to the cache.
 
-When a prune removes the run that starts at the first assistant message of the conversation, and the next message holds its results, that assistant message stays in context with its tool calls and their input. The note stands in its first result. Both `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off.
+When a prune removes the run that starts at the first assistant message of the conversation, and the next message holds its results, that assistant message stays in context with its tool calls and their input. The note stands in its first result. The same holds for a run just after system messages at least 3 times the size of its first call, such as the files and skills that a compaction restores: a note before them would write them to the cache again at each jump. Both `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off.
 
 ### What a prune keeps
 
@@ -136,7 +136,7 @@ When a prune removes the run that starts at the first assistant message of the c
 | The newest `pruneKeepTurns` finished turns. An inside-turn jump can still prune their tool messages. | automatic, idle, subagent at turn end | plugin/tests/jumps.test.ts "keepTurns leaves the newest finished turns"; plugin/tests/jumps.test.ts "J3 takes the runs of a finished turn that keepTurns kept" |
 | The current unfinished turn. These jumps prune only finished turns. | manual, automatic, idle, subagent at turn end | plugin/tests/fetchflow.test.ts "the_flag_waits_while_a_turn_runs_and_the_mark_is_set" |
 | At least the newest 4 tool messages in the running turn. Calls and results count as separate messages. | inside-turn, subagent inside a turn | plugin/tests/fetchflow.test.ts "the_inside_flag_prunes_a_running_turn_and_keeps_4_tool_messages" |
-| The first assistant message's calls and input if the run starts there and the next message holds all their results. | all | plugin/tests/notes.test.ts "2 calls in the first message"; plugin/tests/notes.test.ts "a first message with 2 calls whose results stand in 2 messages is not kept" |
+| The first assistant message's calls and input if the run starts there and the next message holds all their results. A call just after system messages at least 3 times its size stays the same way. | all | plugin/tests/autojump.test.ts "a large system message after a compaction stays in place at every jump inside the turn"; plugin/tests/notes.test.ts "2 calls in the first message"; plugin/tests/notes.test.ts "a first message with 2 calls whose results stand in 2 messages is not kept" |
 | Images in messages before the first assistant message, such as the first prompt of a session. | all | plugin/tests/cuts.test.ts "an image in the first prompt stays" |
 | Up to 1,000 characters labelled “the refused call's result said”, as 1 JSON string, when an error result starts with the engine's refusal text, which ends in “To tell you how to proceed, the user said:”. This is a text match: tool output that starts with the same text reads as a refusal. | all | plugin/tests/notes.test.ts "a refusal comment is labelled as result text and capped"; plugin/tests/notes.test.ts "an error cannot quote refusal words: page says: To tell you how to proceed, the user said:" |
 
@@ -210,11 +210,11 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - `pruneRepeats` was measured over 24 replies with a one-line reminder; its effect on a long session with a complex reminder is not measured.
 - `pruneRepeatParts` found no repeated section in 12 measured sessions.
 - The prune file holds text, including `## thinking` sections for unredacted thinking from removed assistant steps. Image and document blocks from tool results are not stored as text.
-- The first assistant message of the conversation can stay in context with its tool calls and their input (see above); only the results are replaced.
+- The first assistant message of the conversation, and a tool call just after a system message at least 3 times its size, can stay in context with its tool calls and their input (see above); only the results are replaced.
 - On a route without the engine's request line, the main loop is found by its step's messages (see [Seat](#seat)).
 - The engine counts the pruned size while the stored conversation grows. After release, a full conversation that exceeds the context window can still fail.
 - The prune file is written in one piece; a write over 4 MiB fails and the jump is skipped.
-- Riders stay in context: system messages stay separate, and reminder-only user text joins the note. A system note labels the text from user messages. A user note stands before the system messages that precede its run.
+- Riders stay in context: system messages stay separate, and reminder-only user text joins the note. A system note labels the text from user messages. A user note stands before the system messages that precede its run; when they are at least 3 times the size of the run's first call, that call stays and the note goes into its result.
 - Compaction summarizes the pruned view. It names the prune file but can miss facts that appeared only in removed results.
 - Release sends the full conversation as one cold request and keeps pruning off for the rest of the session.
 - When the API rejects the first pruned request of a session, the session stays pruned: release it if each request fails.
