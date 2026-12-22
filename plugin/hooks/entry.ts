@@ -23,12 +23,15 @@ export function skillStubs(text: string): string {
   return out.length < text.length ? out : text
 }
 
+/** Ends each copy the count keeps. The engine can ask a stored row again, when another plugin joins or at a reload: the mark tells it from a new copy, so its answer stays and the cache holds. */
+export const KEPT = '\n[contextmon: 1 of 10 copies kept]'
+
 // Copies seen per session, loop and text: `<session>\0<agentId or main>\0<text>`. Memory only.
 const counts = new Map<string, number>()
 // Sessions whose start this module instance saw, so every row it is asked is new: a resume, a reload or an update asks the stored rows again.
 const counting = new Set<string>()
 // Sessions it passed a main row for while not counting: the first main turn end after that starts the count. A subagent ask arms nothing.
-// shortcut: another plugin that joins the chain while this instance stays can ask stored rows again; stamp the kept copy's text when that shows.
+// shortcut: a row that passed while not counting has no KEPT, so a later second ask can drop it; store the passed rows when that shows.
 const asked = new Set<string>()
 
 /** Undefined: pass; null: drop; a string: the new text. */
@@ -51,11 +54,12 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
     if (e.agentId === undefined) asked.add(id)
     return undefined
   }
+  if (e.text.endsWith(KEPT)) return undefined
   // Read and count with no await between: the engine asks for several rows at overlapping times.
   const key = `${id}\0${e.agentId ?? 'main'}\0${e.text}`
   const seen = counts.get(key) ?? 0
   counts.set(key, seen + 1)
-  if (seen % 10 === 0) return undefined
+  if (seen % 10 === 0) return e.text + KEPT
   const tokens = estimateChars(e.text.length)
   void addBy($, 'entryRepeats', tokens)
   void logEvent($, 'entry-cut', tokens, `style ${e.text.length}`, e.agentId)
