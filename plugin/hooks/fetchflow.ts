@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, keepsCall, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, keepsCall, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, settled, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, isStepTail, mainStep, noteJump, noteRequestLine, noteModel, noteSent, noteSubJump, ratio, streamPrice } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
@@ -8,7 +8,7 @@ import { agentCutChars, applyCuts, cutEvents, dedupeSections, imageWriter, planC
 import { logError, logEvent } from './events'
 import { addBy, addSaved, isGpt, priceOf, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
-import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
+import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, inReach, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
 import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
@@ -37,6 +37,9 @@ let settings: { config: Config; at: number; refreshing?: boolean } | undefined
 let settingsRead = 0
 let sharedRefused = false, subStartRefused = false, noMark = false
 let lastMainAt: number | undefined
+// The main-loop requests of 1 GPT model that can still give a cache read: OpenAI saves a copy at the end of each. The key tells a rewind or a compaction from the same messages.
+let copiesAt: { model: string; at: { n: number; key: string }[] } | undefined
+const copyKey = (m: BodyMessage) => JSON.stringify(blocksOf(m).map(b => b?.tool_use_id ?? b?.text ?? b?.type))
 let session: string | undefined
 const emptyCounts = () => ({ all: 0, checked: 0, main: 0 })
 let counts = emptyCounts()
@@ -72,13 +75,6 @@ async function readSettings($: EngineInterface, at: number): Promise<Config> {
 
 /** The API finds a cache entry about 20 blocks before a mark, and no farther. */
 const LOOK_BACK = 15
-
-/** A system message is no place for a mark: the API can miss the entry there once the message after it changes. A call that the jump keeps stays, so the mark before it stands; any other first run gets a user note before those system messages. */
-function settled(messages: readonly BodyMessage[], at: number): number {
-  if (keepsCall(messages, at + 1)) return at
-  while (at > 0 && messages[at]?.role === 'system') at--
-  return at
-}
 
 /** The start of the first run that waits for a jump: the next jump reads the cache up to the message before it. */
 function firstWaiting(messages: readonly BodyMessage[], isNote: (m: BodyMessage) => boolean, excluded?: ReadonlySet<string>): number {
@@ -121,7 +117,7 @@ export function resetFetch(): void {
   resetSwitches()
   resetGuard()
   dropSettings()
-  lastMainAt = session = sub = undefined
+  lastMainAt = copiesAt = session = sub = undefined
   counts = emptyCounts()
   durationsMs.length = 0
   firstTurnDone = false
@@ -444,7 +440,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       const id = await $.session.id()
       if (session !== id) {
         session = id
-        lastMainAt = undefined
+        lastMainAt = copiesAt = undefined
         batchRuled.clear()
         sharedRefused = subStartRefused = noMark = false
         counts = emptyCounts()
@@ -508,6 +504,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       }
       let messages = stored.messages
       let cuts = state.cuts ?? []
+      let ends = copiesAt?.model === body.model ? copiesAt!.at : []
+      const gone = ends.findIndex(({ n, key }) => n > messages.length || copyKey(messages[n - 1]!) !== key)
+      if (gone >= 0) ends = ends.slice(0, gone)
       const earlier = unsent
       let unacknowledgedAt = Infinity
       const main = mainStep()
@@ -584,21 +583,26 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             rule = 'keep' in flag ? 'manual' : 'inside'
           }
         }
+        const gpt = isGpt(typeof body.model === 'string' ? body.model : undefined)
         const automatic = !runs && activeMain && config.pruneEnabled && state.stopped === undefined
         let idleGap = false
         if (automatic) {
-          const ttl = isGpt(typeof body.model === 'string' ? body.model : undefined) ? '30m'
+          const ttl = gpt ? '30m'
             : stamp && typeof stamp === 'object' && 'ttl' in stamp && stamp.ttl === '1h' ? '1h' : '5m'
           idleGap = lastMainAt !== undefined && now - lastMainAt > TTL_MS[ttl] + 60_000
+          if (idleGap) ends = []
           const rules = jumpRules(config)
-          let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap, excluded)
+          // An expired copy is no reason to keep text.
+          const price = priceOf(typeof body.model === 'string' ? body.model : undefined)
+          const reach = gpt && !idleGap ? (all: Span[]) => inReach(messages, all, ends.map(c => c.n), price) : undefined
+          let picked: AutoPick | 'off' = autoPick(messages, turns, notes, rules, idleGap, excluded, reach)
           if (typeof picked !== 'string' && canMark) {   // a body with 4 marks cannot jump: it does not wait for the settings file
             config = await readSettings($, now)
             const updated = jumpRules(config)
             if (!config.pruneEnabled) picked = 'off'
             else if (updated.thresholdTokens !== rules.thresholdTokens || updated.keepTurns !== rules.keepTurns
               || updated.idle !== rules.idle || updated.insideTurn !== rules.insideTurn) {
-              picked = autoPick(messages, turns, notes, updated, idleGap, excluded)
+              picked = autoPick(messages, turns, notes, updated, idleGap, excluded, reach)
             }
           }
           if (typeof picked === 'string') why = picked
@@ -653,7 +657,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
             const turnStart = turns.find(t => t.end > runs[0]!.start)!.start
             // Below this request's mark a new cut would make the API write every later message again; on an expired cache it costs nothing.
-            const cutStart = idleGap ? turnStart : Math.max(turnStart, markAt)
+            // On GPT the text before the first run holds the saved copy.
+            const cutStart = idleGap ? turnStart : Math.max(turnStart, markAt, gpt && automatic ? runs[0]!.start : 0)
             const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
             if (plan) {
               copies += sumCopies(plan.runs)
@@ -661,6 +666,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
               const done = plan.done
               cuts = plan.cuts
               if (plan.firstCut < firstChange) markAt = settled(messages, plan.firstCut - 1)
+              const changed = Math.min(settled(messages, runs[0]!.start - 1) + 1, plan.firstCut)
+              ends = ends.filter(c => c.n <= changed)
               messages = done.messages
               const at = firstWaiting(messages, m => stored.notes.has(m) || done.notes.has(m), excluded) - 1
               if (at !== Infinity && messages.slice(markAt + 1, at + 1).reduce((n, m) => n + blocksOf(m).length, 0) > LOOK_BACK) {
@@ -692,7 +699,11 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         why = 'failed'
       }
 
-      if (activeMain) lastMainAt = now
+      if (activeMain) {
+        lastMainAt = now
+        const last = messages.at(-1)
+        copiesAt = last && typeof body.model === 'string' && isGpt(body.model) ? { model: body.model, at: [...ends, { n: messages.length, key: copyKey(last) }] } : undefined
+      }
       let agentTokens = 0
       const before = messages
       let carriedPrune = stored.replaced.length > 0 || newFirst !== undefined

@@ -1,4 +1,4 @@
-import { blocksOf, estimate, isFresh, isRider, isToolMessage, runsIn, startsWithThinking, type BodyMessage, type Span } from './body'
+import { blocksOf, estimate, isFresh, isRider, isToolMessage, runsIn, settled, startsWithThinking, type BodyMessage, type Span } from './body'
 import type { Flag } from './prunestate'
 import { isPruneRead } from './reads'
 import { PRICE } from './saved'
@@ -68,17 +68,51 @@ function heldRead(messages: readonly BodyMessage[], last: Span): number {
   return tools.slice(-READ_HOLD).find(i => messages[i]!.role === 'assistant' && blocksOf(messages[i]!).some(b => b?.type === 'tool_use' && isPruneRead(b.input))) ?? Infinity
 }
 
+/** OpenAI looks for a saved copy at the 20 newest message endings of a request, and saves 1 copy per request, at its end. */
+const GPT_LOOK_BACK = 20
+
+/** The endings of 1 message: its tool results and its text go to OpenAI as separate items. */
+function endings(m: BodyMessage): number {
+  if (m.role !== 'user') return 0
+  return blocksOf(m).filter((b, i, all) => i === 0 || (b?.type === 'tool_result') !== (all[i - 1]?.type === 'tool_result')).length
+}
+
+/** The part of the runs that a GPT request can cut and still find a saved copy. A cut leaves only the copies before it, and each cut adds a note, so in a long turn the newest copy falls out of the look-back and the API writes the whole prompt again. Then the text up to the next copy stays: the runs start after it. A full cut stands when the reads of the text that would stay cost more than that write. `copies`: the message counts of earlier requests whose messages still open this one, oldest first. */
+export function inReach(messages: readonly BodyMessage[], runs: Span[], copies: readonly number[], price: typeof PRICE = PRICE): Span[] {
+  let left = runs
+  while (left.length) {
+    const from = settled(messages, left[0]!.start - 1) + 1
+    const copy = copies.findLast(n => n <= from)
+    // No known copy before the cut, as after a reload: nothing tells how far the newest one is.
+    if (copy === undefined) return runs
+    const count = messages.reduce((n, m, i) => i < copy || left.some(r => i >= r.start && i < r.end) ? n : n + endings(m), left.length)
+    if (count <= GPT_LOOK_BACK) break
+    const next = copies.find(n => n > from)
+    left = next === undefined ? [] : left.flatMap(({ start, end }) => {
+      if (start < next!) start = next!
+      while (start < end && messages[start]!.role !== 'assistant') start++
+      return start < end ? [{ start, end }] : []
+    })
+  }
+  if (left === runs) return runs
+  const inside = (spans: Span[], i: number) => spans.some(r => i >= r.start && i < r.end)
+  const size = (pick: (i: number) => boolean) => estimate(messages.filter((_, i) => pick(i)), { start: 0, end: messages.length })
+  const stays = size(i => inside(runs, i) && !inside(left, i))
+  const again = size(i => i < (left[0]?.start ?? Infinity) && !inside(runs, i))
+  return paysBack(stays, again, price) ? runs : left
+}
+
 export type JumpRules = { thresholdTokens: number; keepTurns: number; idle: boolean; insideTurn: boolean }
 export type AutoPick = { runs: Span[]; reason: 'idle' | 'turn-end' | 'inside' | 'silent' } | 'turn' | 'few' | 'under' | 'thinking' | 'norun'
 
-export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean, excluded?: ReadonlySet<string>): AutoPick {
+export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[], notes: ReadonlySet<number>, rules: JumpRules, idleGap: boolean, excluded?: ReadonlySet<string>, reach = (runs: Span[]) => runs): AutoPick {
   const last = turns.at(-1)
   if (!last) return 'turn'
   const finished = turns.slice(0, -1).filter(t => t.finished)
   const tokens = (part: readonly BodyMessage[]) => estimate(part, { start: 0, end: part.length })
   const runTokens = (runs: Span[]) => tokens(runs.flatMap(run => messages.slice(run.start, run.end).filter(m => !isRider(m))))
   if (isFresh(messages, last)) {
-    const runs = finished.slice(0, Math.max(0, finished.length - rules.keepTurns)).flatMap(t => t.runs)
+    const runs = reach(finished.slice(0, Math.max(0, finished.length - rules.keepTurns)).flatMap(t => t.runs))
     if (!runs.length) return 'norun'
     const w = runTokens(runs)
     if (rules.idle && idleGap && w >= 1000) return { runs, reason: 'idle' }
@@ -88,7 +122,7 @@ export function autoPick(messages: readonly BodyMessage[], turns: readonly Turn[
   if (!rules.insideTurn) return 'turn'
   const kept = keptStart(messages, last, heldRead(messages, last))
   if (typeof kept !== 'number') return kept
-  const runs = [...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes, excluded)]
+  const runs = reach([...finished.flatMap(t => t.runs), ...runsIn(messages, { start: last.start, end: kept }, notes, excluded)])
   if (!runs.length) return 'norun'
   const w = runTokens(runs)
   const s = tokens(messages.slice(kept, last.end).filter(isToolMessage))

@@ -120,6 +120,8 @@ With `pruneEnabled` on:
 
 A request makes 1 jump at most. The order is: `/contextmon prune`, idle, turn end, inside turn. A request that already holds 4 cache marks makes no jump.
 
+On a GPT model, OpenAI saves a copy only at the end of each request, and finds it again only within the 20 newest message endings. A jump on a live cache that would leave the newest saved copy farther back starts after a later request end, so the text before that point stays in context. The full jump runs when the reads of that text would cost more than the write. After a plugin reload the saved copies are unknown, and the jump runs in full.
+
 “Kept whole” applies to the turn-end and idle jumps; the inside-turn jump can also prune tool messages in the kept turns. With the inside-turn jump off, each turn-end jump writes the kept turn again to the cache.
 
 When a prune removes the run that starts at the first assistant message of the conversation, and the next message holds its results, that assistant message stays in context with its tool calls and their input. The note stands in its first result. The same holds for a run just after system messages at least 3 times the size of its first call, such as the files and skills that a compaction restores: a note before them would write them to the cache again at each jump. Both `/contextmon prune [n]` and `/contextmon prune inside` work with `pruneEnabled` off.

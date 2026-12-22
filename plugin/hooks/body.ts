@@ -81,6 +81,13 @@ export function keepsCall(messages: readonly BodyMessage[], at: number): boolean
   return lead < at && estimate(messages, { start: lead, end: at }) >= KEEP_CALL_RATIO * estimate(messages, { start: at, end: at + 1 })
 }
 
+/** A system message is no place for a mark: the API can miss the entry there once the message after it changes. A call that the jump keeps stays, so the mark before it stands; any other first run gets a user note before those system messages. */
+export function settled(messages: readonly BodyMessage[], at: number): number {
+  if (keepsCall(messages, at + 1)) return at
+  while (at > 0 && messages[at]?.role === 'system') at--
+  return at
+}
+
 export function isRider(m: BodyMessage): boolean {
   if (m.role === 'system') return true
   if (m.role !== 'user') return false

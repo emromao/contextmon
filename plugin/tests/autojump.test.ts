@@ -339,6 +339,40 @@ const stage = (k: number, riders: boolean): BodyMessage[] => [
   tool('t' + (5 * k + 4)), res('t' + (5 * k + 4)), tool('t' + (5 * k + 5)), res('t' + (5 * k + 5)),
 ]
 
+/** The places where OpenAI can end a saved copy, counted apart from the hook. */
+const endings = (messages: BodyMessage[]) => messages.filter(m => m.role === 'user').reduce((n, m) => n + blocksOf(m).filter((b, i, all) => i === 0 || (b.type === 'tool_result') !== (all[i - 1]!.type === 'tool_result')).length, 0)
+
+for (const [model, reached] of [['gw/gpt-6.2-astra@account', true], ['claude-opus-5-5', false]] as const) {
+  fetchTest('a long turn on ' + model + (reached ? ' keeps a saved copy within 20 message endings at every jump' : ' prunes every run, whatever its number of endings'), async f => {
+    config(f)
+    const body = [u('p0'), a('answer'), u('prompt')], copies: string[][] = []
+    let far = 0, whole = 0
+    const request = async () => {
+      await send(f, JSON.stringify({ ...JSON.parse(bodyOf(body)), model }))
+      const messages: BodyMessage[] = out().messages, now = messages.map(m => JSON.stringify(normalized(m)))
+      const copy = copies.filter(c => c.every((m, i) => m === now[i])).reduce((n, c) => Math.max(n, c.length), 0)
+      far = Math.max(far, endings(messages.slice(copy)))
+      whole = messages.filter(m => m.role === 'user' && JSON.stringify(m).includes('xxxxxxxx')).length
+      copies.push(now)
+    }
+    await request()
+    for (let k = 0; k < 40; k++) for (let i = 0, step = stage(k, false); i < step.length; i += 2) {
+      body.push(step[i]!, step[i + 1]!)
+      await request()
+    }
+    const jumps = f.rows.filter(row => row.event === 'prune').length
+    expect(jumps).toBeGreaterThan(30)
+    if (reached) {
+      expect(far).toBeLessThanOrEqual(20)
+      // Some jumps leave the results before a copy in place, not most of them.
+      expect(whole).toBeLessThan(jumps / 2)
+    } else {
+      expect(far).toBeGreaterThan(20)
+      expect(whole).toBeLessThanOrEqual(3)
+    }
+  })
+}
+
 // A mark turns string content into one text block; the API reads both forms as the same text.
 const normalized = (m: BodyMessage) => strip({ ...m, content: blocksOf(m) })
 
