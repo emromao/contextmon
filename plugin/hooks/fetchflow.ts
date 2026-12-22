@@ -654,12 +654,15 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const finished = turns.slice(0, -1).filter(t => t.finished)
             const keep = !automatic && flag && 'keep' in flag ? flag.keep : config.pruneKeepTurns
             const kept = finished[Math.max(0, finished.length - keep)] ?? turns.at(-1)!
-            const cutEnd = config.pruneEnabled && kind === 'main' && rule !== 'inside' ? messages[kept.start] : undefined
+            // Inside a turn only a subagent result in the replaced part goes: a skill or an image there can still be in use.
+            const inside = rule === 'inside'
+            const cutEnd = config.pruneEnabled && kind === 'main' ? messages[inside ? runs.at(-1)!.end : kept.start] : undefined
+            const cutConfig = inside ? { ...config, pruneSkills: false, pruneImages: false, pruneRepeats: false } : config
             const turnStart = turns.find(t => t.end > runs[0]!.start)!.start
             // Below this request's mark a new cut would make the API write every later message again; on an expired cache it costs nothing.
             // On GPT the text before the first run holds the saved copy.
-            const cutStart = idleGap ? turnStart : Math.max(turnStart, markAt, gpt && automatic ? runs[0]!.start : 0)
-            const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, config, cutStart, cutEnd)
+            const cutStart = idleGap ? turnStart : Math.max(turnStart, markAt, gpt && automatic ? settled(messages, runs[0]!.start - 1) + 1 : 0)
+            const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, cutConfig, cutStart, cutEnd)
             if (plan) {
               copies += sumCopies(plan.runs)
               newFirst = plan.runs[0]!.first

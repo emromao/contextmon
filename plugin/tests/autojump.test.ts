@@ -8,7 +8,7 @@ import * as flow from '../hooks/fetchflow'
 import { unwrapNote } from '../hooks/notes'
 import { callHash } from '../hooks/reads'
 import { settle, type Fake } from './fake'
-import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, out, P1, plainBodyOf, res, sent, STATE, strip, subBodyOf, sys, u } from './fetchhelp'
+import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, ORIGIN, out, P1, plainBodyOf, res, sent, STATE, strip, subBodyOf, sys, u } from './fetchhelp'
 
 const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
 const on = { pruneEnabled: true, pruneThreshold: 1000, pruneKeepTurns: 0 }
@@ -541,4 +541,67 @@ fetchTest('G4 a jump with the gate off logs why it was not gated', async f => {
   config(f, { pruneBreakEven: false })
   await send(f, bodyOf(costlyEnd))
   expect(f.diag.filter(row => row.event === 'prune-gate').map(row => [row.tokens, row.reason])).toEqual([[0, 'turn-end off']])
+})
+
+const report = (id: string) => u('<system-reminder>\nA background task ended.\n<task-notification>\n<summary>Agent ' + id + ' completed</summary>\n<result>' + ('report ' + id + ' ').repeat(300) + '</result>\n</task-notification>\n</system-reminder>')
+const pairs = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => [tool('c' + (from + i)), big('c' + (from + i))]).flat()
+
+fetchTest('a jump inside a turn moves an old subagent result to the prune file, and a later request keeps the cut', async f => {
+  config(f, { pruneAgentOutput: true, pruneBreakEven: false, pruneInsideTurn: true })
+  const run = [u('p'), ...pairs(1, 10), report('one'), ...pairs(11, 20), report('two'), ...pairs(21, 21)]
+  await send(f, bodyOf(run))
+  const one: BodyMessage[] = out().messages
+  expect(f.rows.map(row => row.reason)).toContain('inside')
+  expect(JSON.stringify(one)).not.toContain('report one report one')
+  expect(JSON.stringify(one)).toContain('the result left the context; read ')
+  // The newest result stands behind the replaced part.
+  expect(JSON.stringify(one)).toContain('report two report two')
+  expect(f.files.get(P1)).toContain('report one report one')
+  await send(f, bodyOf([...run, ...pairs(22, 22)]))
+  expect((out().messages as BodyMessage[]).slice(1, 3).map(strip)).toEqual(one.slice(1, 3).map(strip))
+})
+
+fetchTest('a jump inside a turn leaves a subagent result whole with pruneAgentOutput off', async f => {
+  config(f, { pruneAgentOutput: false, pruneBreakEven: false, pruneInsideTurn: true })
+  await send(f, bodyOf([u('p'), ...pairs(1, 10), report('one'), ...pairs(11, 21)]))
+  expect(f.events).toContain('prune')
+  expect(JSON.stringify(out().messages)).toContain('report one report one')
+})
+
+fetchTest('a stored run that ends at a prompt after a rewind leaves no system message before that prompt', async f => {
+  config(f, { pruneBreakEven: false, pruneInsideTurn: true })
+  const head = [u('p'), ...pairs(1, 1), sys('hook'), ...pairs(2, 18)]
+  await send(f, bodyOf([...head, ...pairs(19, 20)]))
+  expect(f.events).toContain('prune')
+  await send(f, bodyOf([...head, u('again')]))
+  const messages: BodyMessage[] = out().messages
+  expect(JSON.stringify(messages)).toContain('contextmon prune:')
+  expect(messages.filter((m, i) => m.role === 'system' && messages[i + 1]?.role === 'user')).toEqual([])
+  expect(messages.at(-1)).toMatchObject({ role: 'system' })
+})
+
+fetchTest('Esc after the state save and before the reply keeps the prune, and the next request sends it', async f => {
+  config(f, { pruneBreakEven: false })
+  const leave = enterMainStep(1)
+  let failure: unknown
+  try {
+    await flow.handleFetch(f.$, eventOf(bodyOf(fresh)), ORIGIN, async () => { throw new Error('aborted by the user') })
+  } catch (err) { failure = err } finally { leave() }
+  await settle()
+  expect(String(failure)).toContain('aborted by the user')
+  await send(f, bodyOf([...fresh, u('again')]))
+  expect(JSON.stringify(out().messages)).toContain('contextmon prune:')
+  expect(JSON.parse(f.files.get(STATE)!)).toMatchObject({ fails: 0 })
+  expect(JSON.parse(f.files.get(STATE)!).off).toBeUndefined()
+})
+
+fetchTest('a body over 4 MiB, more than 1M tokens, is pruned within the 10 s hook budget', async f => {
+  config(f)
+  const text = bodyOf([u('p'), ...pairs(1, 1400), a('done'), u('next')])
+  expect(text.length).toBeGreaterThan(4 * 2 ** 20)
+  const started = Date.now()
+  await send(f, text)
+  expect(Date.now() - started).toBeLessThan(10_000)
+  expect(f.events).toContain('prune')
+  expect((sent.at(-1)!.init.body as string).length).toBeLessThan(200_000)
 })
