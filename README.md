@@ -66,7 +66,7 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneSubSilent` | bool | false | Experimental. on: a subagent that writes no checkpoint in the 3 messages after the request jumps too; needs `pruneSubagents` |
 | `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
-| `pruneAgentOutput` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; needs `pruneEnabled` |
+| `pruneAgentOutput` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; a jump inside a turn does this for a result in the part it removes; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
 | `pruneRepeats` | bool | false | on: a jump removes the older copies of a repeated reminder; the newest copy stays, and a part of a system message under 40 chars stays; needs `pruneEnabled` |
 | `pruneRestored` | bool | false | on: the first request after a compaction gets a note in place of the file text that the engine restored; needs `pruneEnabled` |
@@ -202,6 +202,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - The API's context editing (`clear_tool_uses`) removes old tool results too. Where a request uses it, the prune and the edit remove the same text, so their savings do not add, and the Saved table does not account for the edit.
 - 2 processes that run the same session ID share 1 state file: the last writer wins.
 - shortcut: a stored run that does not fit a request shifts the scan order, so a cut can land on a newer copy. After a rewind, a pasted identical image may be replaced by its note.
+- A jump inside a turn makes no new cut of a skill body, an image or a repeated reminder, because the turn can still use them.
 - A skill body or an image inside a run that an inside-turn jump removed earlier stays until release.
 - The skill block that the engine attaches after a compaction ("invoked EARLIER") is not cut.
 - A route must not reuse tool call IDs within a session: the prune matches stored runs by ID. A new compaction summary retires runs no longer present and cuts from earlier requests.
