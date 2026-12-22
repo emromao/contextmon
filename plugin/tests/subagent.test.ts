@@ -6,7 +6,7 @@ import { blocksOf, type BodyMessage } from '../hooks/body'
 import { configPath } from '../hooks/config'
 import { FETCH_TEXT, requestRelease } from '../hooks/fetchflow'
 import { settle, type Fake } from './fake'
-import { answers, call, dispatch, eventOf, fetchTest, out, P1, res, sent, STATE, strip, subBodyOf, u } from './fetchhelp'
+import { answers, call, dispatch, eventOf, fetchTest, out, P1, picture, res, sent, shot, STATE, strip, subBodyOf, toolCall, u } from './fetchhelp'
 
 const CONFIG = configPath(STATE.split('/contextmon/')[0]!)
 const config = (f: Fake, keys = {}) => f.files.set(CONFIG, JSON.stringify({ pruneEnabled: true, pruneSubagents: true, ...keys }))
@@ -116,6 +116,21 @@ fetchTest('the warning is stable across the checkpoint jump and later limited re
   expect(out().messages.slice(0, -1).map(strip)).toEqual(other)
   expect(reasons(f)).toEqual([warn, jump, limit])
 })
+
+for (const keepPictures of [true, false]) {
+  fetchTest('inside a subagent turn a run with a remembered picture stays whole only with keepPictures on: ' + keepPictures, async f => {
+    config(f, { keepPictures: true, keepPictureTools: 'mcp__shots__*' })
+    await toolCall(f, { result: [picture(1)] })
+    config(f, { keepPictures, keepPictureTools: 'mcp__shots__*' })
+    const messages = run('a')
+    messages[6] = shot('a3', 1)
+    await send(f, messages)
+    messages.push(...checked('a'))
+    await send(f, messages)
+    expect(reasons(f)).toEqual(keepPictures ? [] : [warn, jump])
+    expect(JSON.stringify(out()).includes(picture(1).source.data)).toBe(keepPictures)
+  })
+}
 
 fetchTest('three short replies end the wait without another warning or a later jump', async f => {
   config(f)

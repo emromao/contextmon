@@ -65,6 +65,8 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `pruneBreakEven` | bool | true | on: a turn-end jump or a jump inside a turn on a live cache runs only when the reads it saves in the next 49 requests cover the text it writes again: the kept text after its first run is at most 50/49 (`plan`) or 50/19 (`list`) times the removed text. A refused jump waits: a later jump with more removed text, or the idle jump, takes its runs. The idle jump, a manual prune and a subagent jump stay as they are |
 | `pruneSubagents` | bool | false | on: the prune also runs on subagent requests; needs `pruneEnabled` |
 | `pruneSubSilent` | bool | false | Experimental. on: a subagent that writes no checkpoint in the 3 messages after the request jumps too; needs `pruneSubagents` |
+| `keepPictures` | bool | false | on: a run of tool calls that holds a screenshot from a tool in `keepPictureTools` stays whole, in the main session and in subagents, while the request holds fewer than 40 of them; no level sets it; needs `pruneEnabled` |
+| `keepPictureTools` | string | empty | the MCP tool names for `keepPictures`, separated by spaces, such as `mcp__shots__take`; a name that ends with `*` matches every tool that starts so; no level sets it |
 | `pruneImages` | bool | false | on: a jump stores an old image as a file and leaves a note with its path; an image in the first prompt stays; needs `pruneEnabled` |
 | `pruneAgentOutput` | bool | false | on: a jump moves an old subagent result to the prune file, with the notification text after it, when both hold 1000 chars or more together; a jump inside a turn does this for a result in the part it removes; needs `pruneEnabled` |
 | `pruneSkills` | bool | false | on: a jump moves an old skill body to the prune file; needs `pruneEnabled` |
@@ -121,6 +123,8 @@ With `pruneEnabled` on:
 A request makes 1 jump at most. The order is: `/contextmon prune`, idle, turn end, inside turn. A request that already holds 4 cache marks makes no jump.
 
 On a GPT model, OpenAI saves a copy only at the end of each request, and finds it again only within the 20 newest message endings. A jump on a live cache that would leave the newest saved copy farther back starts after a later request end, so the text before that point stays in context. The full jump runs when the reads of that text would cost more than the write. After a plugin reload the saved copies are unknown, and the jump runs in full.
+
+**Kept screenshots.** With `keepPictures` on, contextmon remembers each picture that a tool in `keepPictureTools` returns, also when a script made the call. A run with such a picture stays whole, with all its other tool output, and `pruneImages` skips the picture; the other runs prune as before. When a request holds 40 or more, none is exempt: the next jump prunes them by the normal rules, its note asks for a new screenshot, and the count starts again. The pictures are remembered in memory: after a restart or a plugin reload, older screenshots prune like any other image.
 
 “Kept whole” applies to the turn-end and idle jumps; the inside-turn jump can also prune tool messages in the kept turns. With the inside-turn jump off, each turn-end jump writes the kept turn again to the cache.
 
@@ -359,7 +363,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 ## Stable interface
 
-- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `scratchpadAlias`, `showAdvanced`.
+- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `keepPictures`, `keepPictureTools`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `scratchpadAlias`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from a prompt attachment.
 - `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.

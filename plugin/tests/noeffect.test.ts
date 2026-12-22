@@ -22,6 +22,14 @@ test('only enabled cache settings warn, and only when caching is off', async () 
   ])
 })
 
+test('keepPictures with no listed tool warns while the prune is on', async () => {
+  const { $ } = fake()
+  const cfg = { ...DEFAULTS, keepPictures: true, keepPictureTools: ' ' }
+  expect(await notInEffect($, cfg)).toEqual(['keepPictures: no tools listed'])
+  expect(await notInEffect($, { ...cfg, keepPictureTools: 'mcp__a__*' })).toEqual([])
+  expect(await notInEffect($, { ...cfg, pruneEnabled: false })).toEqual([])
+})
+
 test('warns only when enabled and the effective threshold reaches auto-compact', async () => {
   const { $ } = fake()
   const breakdown = { isAutoCompactEnabled: true, autoCompactThreshold: 90000 }

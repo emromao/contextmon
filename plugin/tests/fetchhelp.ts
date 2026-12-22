@@ -1,8 +1,10 @@
+import type { HookFor, On } from 'claude-code'
 import { test } from 'claude-code/testing'
 
 import type { Block, BodyMessage } from '../hooks/body'
 import { enterMainStep } from '../hooks/cache'
 import { handleFetch, resetFetch } from '../hooks/fetchflow'
+import { registerPictures } from '../hooks/pictures'
 import { dropMemory } from '../hooks/prunestate'
 import { fake, settle, type Fake } from './fake'
 
@@ -12,6 +14,8 @@ export const call = (id: string, say = ''): BodyMessage => ({ role: 'assistant',
 export const res = (id: string, own = ''): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'out ' + id }] }, ...(own ? [{ type: 'text', text: own }] : [])] })
 export const sys = (text = 'note'): BodyMessage => ({ role: 'system', content: text })
 export const tcall = (id: string): BodyMessage => ({ role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, ...call(id).content] as Block[] })
+export const picture = (n: number) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'QUJD'.repeat(50) + String(1000 + n) } })
+export const shot = (id: string, n: number): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [picture(n)] }] })
 export const MARK = { type: 'ephemeral', ttl: '1h' }
 export const DIR = '/h/.claude/contextmon/prune/ca-1'
 export const STATE = DIR + '/state.json'
@@ -57,6 +61,13 @@ export async function send(f: Fake, messages: BodyMessage[], o: { main: boolean;
   } finally {
     leave?.()
   }
+}
+
+/** Raises the picture hook for a call of `tool` that answers `result`. */
+export async function toolCall(f: Fake, result: unknown, tool = 'mcp__shots__take'): Promise<unknown> {
+  let hook!: HookFor<'tool.call'>
+  registerPictures(((_event: string, _match: unknown, fn: never) => { hook = fn }) as unknown as On)
+  return hook(f.$, { tool, tool_use_id: 't' } as never, (async () => result) as never)
 }
 
 export const out = () => JSON.parse(sent.at(-1)!.init.body as string)

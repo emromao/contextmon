@@ -60,6 +60,8 @@ export const ABOUT: Record<SettingKey, string> = {
   pruneBreakEven: 'Skip a prune that saves too little',
   pruneSubagents: 'Prune also subagent requests',
   pruneSubSilent: 'Subagent jump with no checkpoint',
+  keepPictures: 'Keep screenshots of the MCP tools below',
+  keepPictureTools: 'Tool names; * at the end: all that start so',
   pruneImages: 'Old images become files with notes',
   pruneAgentOutput: 'File old subagent results',
   pruneSkills: 'File old skill bodies',
@@ -86,7 +88,7 @@ const EXPERIMENTAL_FG = '#c678dd'
 
 export const GROUPS: readonly { title: string; keys: readonly SettingKey[] }[] = [
   { title: 'Compact suggestion', keys: ['cpcEnabled', 'cpcThresholdTokens', 'cpcTimeoutMin', 'cpcOnTimeout', 'cpcRemindTokens', 'cpcUrgencyTokens', 'cpcWorkflowTokens'] },
-  { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneBreakEven', 'pruneSubagents', 'pruneSubSilent'] },
+  { title: 'Prune', keys: ['pruneEnabled', 'pruneThreshold', 'pruneKeepTurns', 'pruneIdle', 'pruneInsideTurn', 'pruneBreakEven', 'pruneSubagents', 'pruneSubSilent', 'keepPictures', 'keepPictureTools'] },
   { title: 'Cuts (need pruneEnabled)', keys: CUT_KEYS },
   { title: 'Entry', keys: ['entryRepeats', 'entrySkills'] },
   { title: 'Subagent', keys: ['subBatchRule'] },
@@ -273,7 +275,7 @@ export function registerPanel(on: On): void {
     const changed = (key: keyof Config) => v.cfg[key] !== DEFAULTS[key]
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
-      if (key === 'loopHandoffWrites') return <Input key={key + '-other'} value={String(value)} placeholder="command names" submitLabel="save" onSubmit={text => fire(save($, key, text))} />
+      if (key === 'loopHandoffWrites' || key === 'keepPictureTools') return <Input key={key + '-other'} value={String(value)} placeholder={key === 'keepPictureTools' ? 'tool names' : 'command names'} submitLabel="save" onSubmit={text => fire(save($, key, text))} />
       if (typeof value === 'boolean') {
         return framed(
           <Button key={key} plain label="On | Off" onPress={() => fire(save($, key, !value))}>

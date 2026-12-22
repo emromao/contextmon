@@ -10,6 +10,7 @@ import { addBy, addSaved, isGpt, priceOf, bodyTokens, COMPACT_AT, compactions, s
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, inReach, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
 import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
+import { forgetPictures, isKeptPicture, keptCalls } from './pictures'
 import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
 import { replace, replaceStored } from './replace'
@@ -122,6 +123,7 @@ export function resetFetch(): void {
   durationsMs.length = 0
   firstTurnDone = false
   resetReads()
+  forgetPictures()
 }
 
 export function isEngineMessages(origin: { plugin: string }, e: { url: string; init?: { method?: string } }): boolean {
@@ -168,17 +170,17 @@ function sumCopies(runs: readonly StoredRun[]): number {
   return runs.reduce((sum, { copies: c }) => sum + (typeof c === 'number' && Number.isFinite(c) && c > 0 ? c : 0), 0)
 }
 
-async function saveJump($: EngineInterface, state: PruneState, original: readonly BodyMessage[], messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, cutEnd?: BodyMessage) {
+async function saveJump($: EngineInterface, state: PruneState, original: readonly BodyMessage[], messages: BodyMessage[], runs: Span[], automatic: boolean, epoch: boolean, config: Config, cutStart: number, keepsPictures: boolean, cutEnd?: BodyMessage) {
   let file: string | undefined
   try {
     const next = await claimNext($, await ensureDir($))
     file = next.file
     const image = imageWriter($, file)
     const { images, imageChars } = await storeImages(messages, runs, image)
-    const plan = planJump(messages, runs, { ...next, images, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
+    const plan = planJump(messages, runs, { ...next, images, isPicture: isKeptPicture, sessionId: await $.session.id(), iso: new Date(await $.clock.now()).toISOString() })
     copyTokens(original, state.runs, messages, runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
     const done = replace(messages, runs.map((span, i) => ({ span, run: plan.runs[i]! })))
-    const archive = { file, fileText: plan.fileText, image, origin: original }
+    const archive = { file, fileText: plan.fileText, image, origin: original, ...(keepsPictures ? { keeps: isKeptPicture } : {}) }
     const added = cutEnd && (config.pruneSkills || config.pruneImages || config.pruneAgentOutput || config.pruneRepeats)
       ? await planCuts(done.messages, config, state.cuts ?? [], { start: cutStart, end: done.messages.indexOf(cutEnd) }, archive) : undefined
     const cuts = [...state.cuts ?? [], ...(added?.cuts ?? []).map(c => ({ ...c, run: plan.runs[0]!.first }))]
@@ -255,8 +257,9 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
     if (reruns.length && !readback) void addSaved($, { rerun: streamPrice(agent).write5m * reruns.reduce((n, { tokens }) => n + tokens, 0) }, true)
   }
   const earlier = [...state.runs, ...pool.runs]
-  const excluded = excludedTools(body)
   const stored = replaceStored(body.messages, earlier)
+  const pictureCalls = config.keepPictures ? keptCalls(stored.messages) : undefined
+  const excluded = new Set([...excludedTools(body) ?? [], ...pictureCalls ?? []])
   let copies = sumCopies(stored.replaced)
   let messages = stored.messages
   const textOf = (m: BodyMessage) => blocksOf(m).filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('').trim()
@@ -360,7 +363,7 @@ async function rewriteSub($: EngineInterface, id: string, state: PruneState, bod
       const next = await claimNext($, await ensureDir($))
       file = next.file
       const { images } = await storeImages(messages, picked.runs, imageWriter($, file))
-      const plan = planJump(messages, picked.runs, { ...next, images, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
+      const plan = planJump(messages, picked.runs, { ...next, images, isPicture: isKeptPicture, sessionId: id, iso: new Date(await $.clock.now()).toISOString() })
       copyTokens(body.messages, earlier, messages, picked.runs).forEach((n, i) => { if (n > 0) plan.runs[i]!.copies = n })
       await $.fs.write(file, plan.fileText)
       const done = replace(messages, picked.runs.map((span, i) => ({ span, run: plan.runs[i]! })))
@@ -495,8 +498,10 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           if (done !== 'off') return done
         }
       }
-      const excluded = excludedTools(body)
       const stored = replaceStored(body.messages, state.runs)
+      // A picture that a stored cut removes is not counted.
+      const pictureCalls = config.keepPictures ? keptCalls(applyCuts(stored.messages, state.cuts ?? [], body.messages)) : undefined
+      const excluded = new Set([...excludedTools(body) ?? [], ...pictureCalls ?? []])
       let copies = sumCopies(stored.replaced)
       if (stored.missed > 0 && skipped !== id) {
         skipped = id
@@ -615,7 +620,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const measuredGrowth = gated ? growth(id, agent, text) : undefined
             const grown = gated ? measuredGrowth ?? 0 : undefined
             if (grown !== undefined) {
-              const dryPlan = planJump(messages, runs, { file: shownPrunePath((await pruneDir($)) + '/p0.md'), name: 'p0', sessionId: id, iso: '' })
+              const dryPlan = planJump(messages, runs, { file: shownPrunePath((await pruneDir($)) + '/p0.md'), name: 'p0', isPicture: isKeptPicture, sessionId: id, iso: '' })
               // Measured on the body the jump sends, from its first changed message: the notes and the text a run keeps are written again.
               const after = replace(messages, runs.map((span, i) => ({ span, run: dryPlan.runs[i]! }))).messages
               let same = 0
@@ -662,7 +667,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             // Below this request's mark a new cut would make the API write every later message again; on an expired cache it costs nothing.
             // On GPT the text before the first run holds the saved copy.
             const cutStart = idleGap ? turnStart : Math.max(turnStart, markAt, gpt && automatic ? settled(messages, runs[0]!.start - 1) + 1 : 0)
-            const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, cutConfig, cutStart, cutEnd)
+            const plan = await saveJump($, state, body.messages, messages, runs, automatic, stored.notes.size === 0, cutConfig, cutStart, pictureCalls !== undefined, cutEnd)
             if (plan) {
               copies += sumCopies(plan.runs)
               newFirst = plan.runs[0]!.first
