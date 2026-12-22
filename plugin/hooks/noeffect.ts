@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Config } from './config'
 import { thresholdOf } from './flow'
+import { toolNames } from './pictures'
 import { tokenK } from './rules'
 
 const keys = ['shareStartCache', 'shareStartParts', 'shareSubStart'] as const
@@ -19,6 +20,7 @@ export async function ineffectiveHints($: EngineInterface, config: Config): Prom
       }
     } catch { /* No usage summary, no auto-compact hint. */ }
   }
+  if (config.pruneEnabled && config.keepPictures && !toolNames(config.keepPictureTools).length) hints.keepPictures = 'no tools listed'
   const enabled = keys.filter(key => config[key])
   if (!enabled.length) return hints
   // shortcut: only the base DISABLE_PROMPT_CACHING name; the per-model names (DISABLE_PROMPT_CACHING_OPUS and others) also turn caching off, add them when a user sets one.

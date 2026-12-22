@@ -7,6 +7,7 @@ export const wrapNote = (text: string): string => `<system-reminder>\n${text}\n<
 export const CHECK_TEXT = '[contextmon: this conversation is long, and old tool output leaves the context soon. In your next message, in the same message as your next tool call, write a checkpoint as plain text: the state of the task, the facts, decisions and file paths with line numbers that you still need, and what is left to do. The checkpoint stays in the context; the old output moves to a file. Do not stop for it: go on with the task in that same message.]'
 export const BATCH_TEXT = '[contextmon: each message you send reads this whole conversation again, so a task costs less with fewer messages. When you need several reads, searches or other read-only commands that do not depend on each other, send all of them as tool calls in 1 message. Wait for a result only when the next call needs it.]'
 export const STUB_TEXT = '[contextmon prune: removed, see the note in the first result of this message]'
+export const PICTURES_TEXT = 'Screenshots left with it: take a new screenshot to see the present; read the file only to see the past.'
 export const SAID_LEAD = 'To tell you how to proceed, the user said:'
 export const REFUSAL_LEAD = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). " + SAID_LEAD
 
@@ -68,7 +69,7 @@ function resultText(block: Block, images?: ReadonlyMap<Block, string>): string {
   }).join('\n')
 }
 
-export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string> }): JumpPlan {
+export function planJump(messages: readonly BodyMessage[], runs: readonly Span[], o: { file: string; name: string; sessionId: string; iso: string; images?: ReadonlyMap<Block, string>; isPicture?: (block: Block) => boolean }): JumpPlan {
   const lines = [`# contextmon prune ${o.name} · session ${o.sessionId} · ${o.iso}`, '']
   const images = o.images ?? new Map<Block, string>()
   let calls = 0
@@ -93,7 +94,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     tokens += estimate(toolMessages, { start: 0, end: toolMessages.length })
     const results = new Map<string, string>()
     const failed = new Set<string>()
-    let last = ''
+    let last = '', pictures = false
     for (const m of core) {
       if (m.role !== 'user') continue
       for (const b of blocksOf(m)) {
@@ -101,6 +102,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
         last = b.tool_use_id
         results.set(last, resultText(b, images))
         if (b.is_error === true) failed.add(last)
+        if (o.isPicture && Array.isArray(b.content) && b.content.some(o.isPicture)) pictures = true
       }
     }
 
@@ -138,7 +140,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
     const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
     const kept = keepsCall(messages, run.start)
-    return { first: first ?? '', last, note: wrapNote([heading, ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
+    return { first: first ?? '', last, note: wrapNote([heading, ...(pictures ? [PICTURES_TEXT] : []), ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
   })
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }

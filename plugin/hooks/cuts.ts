@@ -13,7 +13,7 @@ const skillStart = 'Base directory for this skill:'
 const MAX_IMAGE_CHARS = 16 * 2 ** 20 // base64 chars, about 12 MiB of image
 const setting = { image: 'pruneImages', agent: 'pruneAgentOutput', skill: 'pruneSkills', file: 'pruneRestored', repeat: 'pruneRepeats' } as const
 
-function imageOf(block: Block) {
+export function imageOf(block: Block) {
   const source = block?.source as { type?: unknown; data?: unknown; media_type?: unknown } | null
   if (block?.type !== 'image' || source?.type !== 'base64' || typeof source.data !== 'string') return
   const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' } as Record<string, string>)[String(source.media_type)]
@@ -44,7 +44,7 @@ function candidate(block: Block) {
 
 // The key of an image holds its length and both ends; the sum adds about 4096 chars spread over all of it.
 // shortcut: 2 images of 1 length that differ in fewer chars than the step between 2 samples still match; hash the whole text when a note names the wrong image.
-function imageSum(text: string): string {
+export function imageSum(text: string): string {
   const step = Math.max(1, Math.ceil(text.length / 4096))
   let sample = ''
   for (let i = 0; i < text.length; i += step) sample += text[i]
@@ -209,7 +209,7 @@ export async function storeImages(messages: readonly BodyMessage[], runs: readon
   return { images, imageChars }
 }
 
-export async function planCuts(messages: BodyMessage[], config: Config, prior: StoredCut[], range: Span, jump?: { file: string; fileText: string; image: ReturnType<typeof imageWriter>; origin: readonly BodyMessage[] }) {
+export async function planCuts(messages: BodyMessage[], config: Config, prior: StoredCut[], range: Span, jump?: { file: string; fileText: string; image: ReturnType<typeof imageWriter>; origin: readonly BodyMessage[]; keeps?: (block: Block) => boolean }) {
   const cuts: StoredCut[] = [], stats = new Map<StoredCut['kind'], { count: number; chars: number }>()
   let section = 0, line = jump?.fileText.split('\n').length ?? 0
   const all = candidates(messages)
@@ -227,7 +227,7 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
   for (const c of all) {
     const { key, nth, kind } = c
     // An image in the first prompt sits before the start context: a cut there rebuilds all of it.
-    if (kind === 'image' && !messages.slice(0, c.i).some(m => m.role === 'assistant')) continue
+    if (kind === 'image' && (jump?.keeps?.(c.block) || !messages.slice(0, c.i).some(m => m.role === 'assistant'))) continue
     if (c.i < range.start || c.i >= range.end || !config[setting[kind]] || (kind === 'file') === !!jump || prior.some(x => x.key === key && x.nth === nth)) continue
     let note: string | undefined
     if (kind === 'repeat') {

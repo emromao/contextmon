@@ -77,6 +77,9 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await ui.input({ key: 'loopHandoffWrites-other', text: 'deploy wrap' })
   await settle()
   expect(JSON.parse(b.writes.at(-1)!).loopHandoffWrites).toBe('deploy wrap')
+  await ui.input({ key: 'keepPictureTools-other', text: 'mcp__a__*' })
+  await settle()
+  expect(JSON.parse(b.writes.at(-1)!).keepPictureTools).toBe('mcp__a__*')
   expect(b.toasts[0]!.startsWith('contextmon: cpcThresholdTokens stays 300000: "500"')).toBe(true)
 })
 

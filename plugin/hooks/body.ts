@@ -149,7 +149,8 @@ function isPairedRun(messages: readonly BodyMessage[], span: Span, excluded?: Re
       if (m.role === 'assistant') {
         if (isThinking(b?.type)) continue
         if (b?.type !== 'tool_use' || typeof b.id !== 'string') return false
-        if (typeof b.name === 'string' && excluded?.has(b.name)) return false
+        // A tool name, or the id of a call whose result stays.
+        if ((typeof b.name === 'string' && excluded?.has(b.name)) || excluded?.has(b.id)) return false
         calls.add(b.id)
       } else {
         if (b?.type !== 'tool_result' || typeof b.tool_use_id !== 'string') return false

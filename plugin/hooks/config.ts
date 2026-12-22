@@ -13,6 +13,7 @@ export type Level = typeof LEVELS[number]
 export type Config = Record<typeof CUT_KEYS[number], boolean> & {
   cpcEnabled: boolean; cpcThresholdTokens: number; cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindTokens: number; cpcUrgencyTokens: number; cpcWorkflowTokens: number
   pruneEnabled: boolean; pruneThreshold: number; pruneKeepTurns: number; pruneIdle: boolean; pruneInsideTurn: boolean; pruneBreakEven: boolean; pruneSubagents: boolean; pruneSubSilent: boolean
+  keepPictures: boolean; keepPictureTools: string
   entryRepeats: boolean; entrySkills: boolean; subBatchRule: boolean
   priceWeights: 'plan' | 'list'
   shareStartCache: boolean; shareStartParts: boolean; shareSubStart: boolean
@@ -27,6 +28,7 @@ export const DEFAULTS: Config = {
   pruneImages: false, pruneAgentOutput: false, pruneSkills: false, pruneRepeats: false, pruneRestored: false, pruneRepeatParts: false,
   cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000,
   pruneEnabled: true, pruneThreshold: 5000, pruneKeepTurns: 0, pruneIdle: true, pruneInsideTurn: true, pruneBreakEven: true, pruneSubagents: false, pruneSubSilent: false,
+  keepPictures: false, keepPictureTools: '',
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   priceWeights: 'plan', shareStartCache: false, shareStartParts: false, shareSubStart: false,
   coldGuard: false, coldGuardMinTokens: 100000,
@@ -77,7 +79,7 @@ export const RUN = { cwd: '/', timeoutMs: 5000 }
 export function checked<K extends keyof Config>(key: K, raw: unknown): Config[K] | undefined {
   const value = ((): unknown => {
     if (typeof DEFAULTS[key] === 'boolean') return typeof raw === 'boolean' ? raw : undefined
-    if (key === 'loopHandoffWrites') return typeof raw === 'string' ? raw : undefined
+    if (key === 'loopHandoffWrites' || key === 'keepPictureTools') return typeof raw === 'string' ? raw : undefined
     if (key === 'priceWeights') return raw === 'plan' || raw === 'list' ? raw : undefined
     if (key === 'cpcOnTimeout') return raw === 'nothing' || raw === 'compact' ? raw : undefined
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined

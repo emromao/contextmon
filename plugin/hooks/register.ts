@@ -8,6 +8,7 @@ import { registerFetch } from './fetchflow'
 import { registerFlow } from './flow'
 import { registerLoopHandoff } from './handoff/hook'
 import { registerPanel } from './panel'
+import { registerPictures } from './pictures'
 
 export const register: Register = on => {
   registerColdGuard(on)
@@ -16,6 +17,7 @@ export const register: Register = on => {
   registerFetch(on)
   registerEntry(on)
   registerAlias(on)
+  registerPictures(on)
   registerLoopHandoff(on)
   registerPanel(on)
 }
