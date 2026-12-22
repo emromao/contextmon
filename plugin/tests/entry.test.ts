@@ -4,7 +4,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { HookFor, On } from 'claude-code'
 
 import type { Config } from '../hooks/config'
-import { NOTE, registerEntry, skillStubs } from '../hooks/entry'
+import { KEPT, NOTE, registerEntry, skillStubs } from '../hooks/entry'
 import { registerFlow } from '../hooks/flow'
 import { engine, turnEnd } from './engine'
 import { fake, settle } from './fake'
@@ -59,10 +59,19 @@ test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async (
   await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   const out = await ask($, style(), 12)
   expect(out.map((t, i) => (t === null ? i + 1 : 0)).filter(Boolean)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 12])
-  expect(out[0]).toBe(STYLE)
-  expect(out[10]).toBe(STYLE)
+  expect(out[0]).toBe(STYLE + KEPT)
+  expect(out[10]).toBe(STYLE + KEPT)
   await settle()
   expect(b.events.filter(n => n === 'entry-cut').length).toBe(10)
+})
+
+test('entryRepeats: a kept copy asked again from its stored row stays unchanged and does not count', async ($, on) => {
+  setup(on, { entryRepeats: true })
+  await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
+  const kept = (await ask($, style(), 11)).filter(t => t !== null)
+  expect(kept).toEqual([STYLE + KEPT, STYLE + KEPT])
+  for (const text of kept) expect(await ask($, style(text!), 2)).toEqual([text, text])
+  expect(await ask($, style(), 10)).toEqual([...Array(9).fill(null), STYLE + KEPT])
 })
 
 test('entryRepeats: overlapping asks still pass only 1 copy', async ($, on) => {
@@ -76,8 +85,8 @@ test('entryRepeats: a new text, another type or a subagent count apart', async (
   setup(on, { entryRepeats: true })
   await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   await ask($, style(), 2)
-  expect((await $.prompt.attachment(style('Other Mill output style is active.'))).text).toBe('Other Mill output style is active.')
-  expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBe(STYLE)
+  expect((await $.prompt.attachment(style('Other Mill output style is active.'))).text).toBe('Other Mill output style is active.' + KEPT)
+  expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBe(STYLE + KEPT)
   expect((await $.prompt.attachment(style(STYLE, 'a1'))).text).toBeNull()
   const other = { type: 'todo_reminder', text: STYLE, origin: { kind: 'engine' } } as never
   expect(await ask($, other, 3)).toEqual([STYLE, STYLE, STYLE])
@@ -90,7 +99,7 @@ test('entryRepeats: a compaction resets the counters', async ($, on) => {
   await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   await ask($, style(), 3)
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user' as const, text: 'before', toolUses: [] }] })
-  expect(await ask($, style(), 2)).toEqual([STYLE, null])
+  expect(await ask($, style(), 2)).toEqual([STYLE + KEPT, null])
 })
 
 test("entryRepeats: the plugin's own compaction resets the counters", async ($, on) => {
@@ -104,7 +113,7 @@ test("entryRepeats: the plugin's own compaction resets the counters", async ($, 
   await $.turn.complete(turnEnd())
   await clock.settle()
   expect(b.compacts.length).toBe(1)
-  expect(await ask($, style(), 2)).toEqual([STYLE, null])
+  expect(await ask($, style(), 2)).toEqual([STYLE + KEPT, null])
 })
 
 test('entryRepeats: a resumed session passes every row until its first turn ends', async ($, on) => {
@@ -112,14 +121,14 @@ test('entryRepeats: a resumed session passes every row until its first turn ends
   await $.classic.SessionStart({ source: 'resume', session_id: 'ca-1' })
   expect(await ask($, style(), 4)).toEqual([STYLE, STYLE, STYLE, STYLE])
   await $.turn.complete(turnEnd())
-  expect(await ask($, style(), 2)).toEqual([STYLE, null])
+  expect(await ask($, style(), 2)).toEqual([STYLE + KEPT, null])
 })
 
 test('entryRepeats: an instance that saw no SessionStart passes every row until a main turn that asked one ends', async ($, on) => {
   setup(on, { entryRepeats: true })
   expect(await ask($, style(), 12)).toEqual(Array(12).fill(STYLE))
   await $.turn.complete(turnEnd())
-  expect(await ask($, style(), 10)).toEqual([STYLE, ...Array(9).fill(null)])
+  expect(await ask($, style(), 10)).toEqual([STYLE + KEPT, ...Array(9).fill(null)])
 })
 
 test('entryRepeats: a subagent ask before a main turn end starts no count', async ($, on) => {
@@ -183,10 +192,10 @@ test('entryRepeats: a landed swap lets the next copy pass, a skipped swap keeps 
   const copy = async () => (await attach(f.$, style('Swap Mill output style is active.'), (async (e: { text: string }) => ({ text: e.text })) as never) as { text: string | null }).text
   const swap = (result: object) => load(f.$, { messages: [] } as never, (async () => result) as never)
   await start(f.$, { source: 'startup', session_id: 'ca-1' } as never, (async (e: unknown) => e) as never)
-  expect([await copy(), await copy()]).toEqual(['Swap Mill output style is active.', null])
+  expect([await copy(), await copy()]).toEqual(['Swap Mill output style is active.' + KEPT, null])
   expect((await readSaved(f.$))?.[0]?.by.entryRepeats).toBe(f.rows[0]!.tokens)
   await swap({ skip: 'veto' })
   expect(await copy()).toBe(null)
   await swap({ id: 'ca-2' })
-  expect(await copy()).toBe('Swap Mill output style is active.')
+  expect(await copy()).toBe('Swap Mill output style is active.' + KEPT)
 })
