@@ -2,7 +2,7 @@
 name: scout
 description: Runs read-only checks and tests from a brief; returns facts with evidence. For a long read-only loop.
 model: haiku
-effort: high
+effort: medium
 disallowedTools: Agent, Edit, Write, NotebookEdit
 omitClaudeMd: true
 ---
