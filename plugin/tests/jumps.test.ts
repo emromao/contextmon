@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { blocksOf, estimate, isFinished, runsIn, turnsOf, type BodyMessage } from '../hooks/body'
-import { autoPick, paysBack, READ_HOLD, type JumpRules } from '../hooks/jumps'
+import { autoPick, inReach, paysBack, READ_HOLD, type JumpRules } from '../hooks/jumps'
 import { a, call, P1, res, sys, tcall, u } from './fetchhelp'
 
 import { PRICE, priceOf, usePrices } from '../hooks/saved'
@@ -137,4 +137,27 @@ test('paysBack: a jump on a live cache pays back up to 50 tokens written again f
   // The exact break-even point passes, whatever the float rounding of the 2 sides.
   expect(paysBack(49, 50)).toBe(true)
   expect(paysBack(49, 51)).toBe(false)
+})
+
+test('inReach leaves the text before the next saved copy when the newest one is over 20 endings back', () => {
+  // The prompt's copy ends at 1. Older notes, then 2 calls to cut, then 4 that stay.
+  const body = (notes: number, first = 100) => [u('prompt'), ...Array.from({ length: notes }, () => [a('x'.repeat(600)), u('note')]).flat(),
+    ...sizedPair('r0', first), ...['r1', 'k0', 'k1', 'k2', 'k3'].flatMap(pair)]
+  const cut = (notes: number, first?: number, known = true) => {
+    const at = 1 + 2 * notes
+    return [at, inReach(body(notes, first), [{ start: at, end: at + 4 }], known ? [1, at + 2, at + 4, at + 6] : [], priceOf('gpt-6.2-astra'))] as const
+  }
+  const near = cut(15), far = cut(16), large = cut(16, 50_000), unknown = cut(16, 100, false)
+  expect(near[1]).toEqual([{ start: near[0], end: near[0] + 4 }])
+  expect(far[1]).toEqual([{ start: far[0] + 2, end: far[0] + 4 }])
+  // To carry this text costs more than the write; with no known copy nothing tells the distance.
+  expect(large[1]).toEqual([{ start: large[0], end: large[0] + 4 }])
+  expect(unknown[1]).toEqual([{ start: unknown[0], end: unknown[0] + 4 }])
+})
+
+test('inReach cuts nothing past 20 kept results until the cut pays for the whole write', () => {
+  const cut = (first: number) => inReach([u('prompt'), ...sizedPair('r0', first), ...Array.from({ length: 21 }, (_, i) => pair('k' + i)).flat()],
+    [{ start: 1, end: 3 }], [1, 3, 5], priceOf('gpt-6.2-astra'))
+  expect(cut(100)).toEqual([])
+  expect(cut(50_000)).toEqual([{ start: 1, end: 3 }])
 })
