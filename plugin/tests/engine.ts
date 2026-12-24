@@ -53,6 +53,7 @@ export function engine(
   const compacts: { instructions?: string }[] = []
   const prompts: Prompt[] = []
   const events: string[] = []
+  const rows: Record<string, unknown>[] = []
   const writes: string[] = []
   const toasts: string[] = []
   const logs: string[] = []
@@ -65,7 +66,7 @@ export function engine(
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('past your compact threshold'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  const api = { s, open, compacts, prompts, events, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, registered: 0, onSet: undefined as ((mark: string) => void) | undefined }
+  const api = { s, open, compacts, prompts, events, rows, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, registered: 0, onSet: undefined as ((mark: string) => void) | undefined }
   // Transcript lines only: a debug line is not what the user reads.
   on('ui.log', (_, e) => {
     if ((e as { to?: string }).to !== 'debug') logs.push((e as { text: string }).text)
@@ -118,7 +119,11 @@ export function engine(
     const argv = (e as { argv: string[] }).argv
     runs.push(argv)
     const last = argv.at(-1) ?? ''
-    if (last.includes('"event":"')) events.push(String((JSON.parse(last) as { event?: string }).event))
+    if (last.includes('"event":"')) {
+      const row = JSON.parse(last) as Record<string, unknown>
+      rows.push(row)
+      events.push(String(row.event))
+    }
     const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : ''
     return { value: { stdout, stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, interrupted: false } } as never
   })

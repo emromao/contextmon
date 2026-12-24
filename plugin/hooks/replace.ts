@@ -1,6 +1,6 @@
 import { shownInNote } from './alias'
 import { findRun, runIndex, toolIds, type BodyMessage, type Span } from './body'
-import { replacementFor } from './notes'
+import { lastSystems, replacementFor } from './notes'
 import type { StoredRun } from './prunestate'
 
 export type Replacement = { span: Span; run: StoredRun }
@@ -9,6 +9,7 @@ export function replace(messages: BodyMessage[], replacements: Replacement[]) {
   const out: BodyMessage[] = []
   const notes = new Map<BodyMessage, string>()
   let at = 0
+  let last: Map<string, number> | undefined
   // The API refuses a system message before a user message. A run that ends at a prompt, as after a rewind, leaves its system messages there: they go behind the prompt.
   const push = (from: number, to: number) => {
     let next = from
@@ -22,7 +23,7 @@ export function replace(messages: BodyMessage[], replacements: Replacement[]) {
     // A user note stands before the system messages that precede its run: a user message after one is refused, and a mark stands on no system message.
     let lead = out.length
     while (lead > 0 && out[lead - 1]!.role === 'system') lead--
-    const { note, riders } = replacementFor(messages, span, shownInNote(run.note), run.kept === true, run.drop)
+    const { note, riders } = replacementFor(messages, span, shownInNote(run.note), run.kept === true, run.drop, run.drop?.length ? (last ??= lastSystems(messages)) : undefined)
     for (const message of note) notes.set(message, run.first)
     out.push(...note, ...(note[0]!.role === 'user' ? out.splice(lead) : []), ...riders)
     at = span.end

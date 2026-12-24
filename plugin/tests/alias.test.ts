@@ -7,7 +7,7 @@ import { addSaved, PRICE, readSaved } from '../hooks/saved'
 import { replaceStored } from '../hooks/replace'
 import { call, res } from './fetchhelp'
 import { aliasLine, shownPrunePath, registerAlias } from '../hooks/alias'
-import { fake } from './fake'
+import { fake, settle } from './fake'
 
 type Node = { type: 'd' | 'l'; perms: string; uid: string; linkTo?: string }
 const UID = '1000'
@@ -96,6 +96,22 @@ test('subagent_start_names_the_same_alias_to_the_subagent', async () => {
   await aliasLine(t.$, start(), false)
   expect(await aliasLine(t.$, start(), true)).toBe(SUBAGENT_TEXT)
   expect(t.links()).toEqual(['/tmp/s1000/0a1b'])
+})
+
+test('a_subagent_start_after_the_session_start_runs_4_processes_and_still_checks_the_owner', async () => {
+  const t = setup()
+  await aliasLine(t.$, start(), false)
+  await settle()
+  const before = t.runs.length
+  expect(await aliasLine(t.$, start(), true)).toBe(SUBAGENT_TEXT)
+  expect(t.runs.slice(before).map(argv => argv[0]).filter(name => name !== 'rename').sort()).toEqual(['id', 'ls', 'ls', 'readlink'])
+  for (const [path, node] of [['/tmp/s1000', dir('rwx------', '1001')], ['/tmp/claude-1000', dir('rwxrwxrwx')], ['/tmp/s1000/0a1b', undefined]] as const) {
+    const u = setup()
+    await aliasLine(u.$, start(), false)
+    if (node) u.w.set(path, node)
+    else u.w.delete(path)
+    expect(await aliasLine(u.$, start(), true)).toBe(node ? undefined : SUBAGENT_TEXT)
+  }
 })
 
 test('a_resumed_session_finds_its_link_again', async () => {

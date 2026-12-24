@@ -28,6 +28,9 @@ export const KEPT = '\n[contextmon: 1 of 10 copies kept]'
 
 // Copies seen per session, loop and text: `<session>\0<agentId or main>\0<text>`. Memory only.
 const counts = new Map<string, number>()
+// The characters of the reminder copies dropped since the last turn end, by loop: 1 event row per turn, because a row per copy crowds out the log.
+// shortcut: a process that ends inside a turn loses that turn's row; the saved totals have it.
+const cutChars = new Map<string | undefined, number>()
 // Sessions whose start this module instance saw, so every row it is asked is new: a resume, a reload or an update asks the stored rows again.
 const counting = new Set<string>()
 // Sessions it passed a main row for while not counting: the first main turn end after that starts the count. A subagent ask arms nothing.
@@ -62,7 +65,7 @@ async function decide($: EngineInterface, e: { type: string; text: string; origi
   if (seen % 10 === 0) return e.text + KEPT
   const tokens = estimateChars(e.text.length)
   void addBy($, 'entryRepeats', tokens)
-  void logEvent($, 'entry-cut', tokens, `style ${e.text.length}`, e.agentId)
+  cutChars.set(e.agentId, (cutChars.get(e.agentId) ?? 0) + e.text.length)
   return null
 }
 
@@ -85,6 +88,8 @@ export function registerEntry(on: On): void {
   })
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     const r = await next(e)
+    for (const [agent, chars] of cutChars) void logEvent($, 'entry-cut', estimateChars(chars), `style ${chars}`, agent)
+    cutChars.clear()
     if (e.agentId === undefined) await $.session.id().then(id => { if (asked.delete(id)) counting.add(id) }, (err: unknown) => logError($, `contextmon: the entry rules' turn end: ${err}`))
     return r
   })

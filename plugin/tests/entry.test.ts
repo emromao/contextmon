@@ -3,6 +3,7 @@ import { readSaved } from '../hooks/saved'
 import { expect, mock, test } from 'claude-code/testing'
 import type { HookFor, On } from 'claude-code'
 
+import { estimateChars } from '../hooks/body'
 import type { Config } from '../hooks/config'
 import { KEPT, NOTE, registerEntry, skillStubs } from '../hooks/entry'
 import { registerFlow } from '../hooks/flow'
@@ -54,7 +55,7 @@ test('on Windows the settings read as off: an entry rule that is on does nothing
   expect(b.events).toEqual([])
 })
 
-test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async ($, on) => {
+test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, 1 log row per turn', async ($, on) => {
   const b = setup(on, { entryRepeats: true })
   await $.classic.SessionStart({ source: 'startup', session_id: 'ca-1' })
   const out = await ask($, style(), 12)
@@ -62,7 +63,14 @@ test('entryRepeats: copy 1 and 11 pass, 2 to 10 drop, each drop logged', async (
   expect(out[0]).toBe(STYLE + KEPT)
   expect(out[10]).toBe(STYLE + KEPT)
   await settle()
-  expect(b.events.filter(n => n === 'entry-cut').length).toBe(10)
+  expect(b.events).toEqual([])
+  await $.turn.complete(turnEnd())
+  await settle()
+  const cuts = b.rows.filter(r => r.event === 'entry-cut')
+  expect(cuts.map(r => [r.tokens, r.reason])).toEqual([[estimateChars(10 * STYLE.length), `style ${10 * STYLE.length}`]])
+  await $.turn.complete(turnEnd())
+  await settle()
+  expect(b.events.filter(n => n === 'entry-cut').length).toBe(1)
 })
 
 test('entryRepeats: a kept copy asked again from its stored row stays unchanged and does not count', async ($, on) => {
@@ -193,7 +201,7 @@ test('entryRepeats: a landed swap lets the next copy pass, a skipped swap keeps 
   const swap = (result: object) => load(f.$, { messages: [] } as never, (async () => result) as never)
   await start(f.$, { source: 'startup', session_id: 'ca-1' } as never, (async (e: unknown) => e) as never)
   expect([await copy(), await copy()]).toEqual(['Swap Mill output style is active.' + KEPT, null])
-  expect((await readSaved(f.$))?.[0]?.by.entryRepeats).toBe(f.rows[0]!.tokens)
+  expect((await readSaved(f.$))?.[0]?.by.entryRepeats).toBe(estimateChars('Swap Mill output style is active.'.length))
   await swap({ skip: 'veto' })
   expect(await copy()).toBe(null)
   await swap({ id: 'ca-2' })
