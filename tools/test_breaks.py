@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Check cache break classes against a temporary transcript.
-# Version: 3
-# Last Changed: 2026-12-12 UTC
+# Version: 4
+# Last Changed: 2026-12-24 UTC
 
 import json
 import os
@@ -43,7 +43,8 @@ class BreaksTest(unittest.TestCase):
         for tool in ("audit.py", "breaks.py"):
             result = subprocess.run([sys.executable, "-c", "import runpy, sys; sys.version_info = (3, 10); "
                                      "runpy.run_path(sys.argv.pop(), run_name='__main__')",
-                                     str(Path(__file__).with_name(tool))], capture_output=True, text=True)
+                                     str(Path(__file__).with_name(tool))], cwd=Path(__file__).parent,
+                                    capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("Python 3.11+", result.stderr)
 

@@ -1,5 +1,5 @@
-# Version: 5
-# Last Changed: 2026-12-18 UTC
+# Version: 6
+# Last Changed: 2026-12-24 UTC
 
 import fcntl
 import json
@@ -200,6 +200,55 @@ elif args[1] == os.environ["FAIL"]:
         self.settings.write_text(json.dumps({"prependPlugins": [KEY], "appendPlugins": [OLD, "a@x"]}))
         self.install()
         self.assertEqual(json.loads(self.settings.read_bytes()), {"prependPlugins": [KEY], "appendPlugins": ["a@x"]})
+
+    def test_other_ids_replaced_in_place(self):
+        for before, after in (
+            ({"appendPlugins": ["a@x", "contextmon@one", "b@x", OLD, KEY]}, {"appendPlugins": ["a@x", KEY, "b@x"]}),
+            ({"prependPlugins": ["contextmon@one", "a@x"], "appendPlugins": ["b@x", OLD, "contextmon-x@one"]},
+             {"prependPlugins": [KEY, "a@x"], "appendPlugins": ["b@x", "contextmon-x@one"]}),
+        ):
+            with self.subTest(before=before):
+                self.settings.write_text(json.dumps(before))
+                self.install()
+                self.assertEqual(json.loads(self.settings.read_bytes()), after)
+
+    def test_bad_settings_refused_before_any_cli_call(self):
+        for raw in (b'{bad', b'[]', b'{"appendPlugins":"a@x"}', b'{"prependPlugins":null}'):
+            with self.subTest(raw=raw):
+                self.settings.write_bytes(raw)
+                self.assertIn("settings.json", self.install(code=1))
+                self.assertEqual(self.settings.read_bytes(), raw)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.market.exists())
+
+    def test_failed_settings_write_keeps_the_install(self):
+        # A directory in the lock's place makes only the settings step fail.
+        (self.cfg / ".append-plugins.lock").mkdir()
+        text = self.install(code=1)
+        self.assertIn(f'add "{KEY}" to "appendPlugins"', text)
+        self.assertIn(str(self.settings), text)
+        self.assertIn(["plugin", "install", KEY], self.calls())
+        self.assertTrue((self.market / "contextmon/.installed-copy").is_file())
+        self.assertTrue(self.manifest.exists())
+        self.assertFalse(self.settings.exists())
+
+    def test_stale_backups_removed_after_success_only(self):
+        self.market.mkdir()
+        elsewhere = self.market.with_name("elsewhere")
+        names = ("contextmon.old-1", "contextmon.old-2", "contextmon.old-x")
+        for path in (elsewhere, *(self.market / n for n in names)):
+            path.mkdir()
+            (path / ".installed-copy").touch()
+        (self.market / "contextmon.old-2/.installed-copy").unlink()
+        (self.market / "contextmon.old-3").symlink_to(elsewhere)
+        self.env['FAIL'] = 'install'
+        self.install(code=1)
+        self.assertTrue((self.market / "contextmon.old-1").exists())
+        self.env['FAIL'] = ''
+        self.install()
+        self.assertEqual({p.name for p in self.market.glob("contextmon.old-*")},
+                         {"contextmon.old-2", "contextmon.old-3", "contextmon.old-x"})
+        self.assertTrue((elsewhere / ".installed-copy").exists())
 
     def test_failed_first_install_leaves_no_manifest(self):
         self.env['FAIL'] = 'install'

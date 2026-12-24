@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Check the local run audit against temporary transcripts.
-# Version: 5
-# Last Changed: 2026-12-12 UTC
+# Version: 6
+# Last Changed: 2026-12-24 UTC
 
 import getpass
 import json
@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import audit
+from breaks import WEIGHTS
 
 
 class AuditTest(unittest.TestCase):
@@ -198,6 +199,36 @@ class AuditTest(unittest.TestCase):
         self.load()
         self.assertFalse(audit.c5(self.runs, self.ev))
 
+    def test_cost_weights(self):
+        config = self.cfg / "contextmon" / "config.json"
+        config.parent.mkdir()
+        self.req("before", 1000)
+        self.api("a")
+        self.api("b", "a")
+        for raw, ttl, saved, cost in (
+            ({}, "5m", 16, 1000),
+            ({"priceWeights": "other"}, "1h", 16, 1000),
+            ({"priceWeights": "list"}, "1h", 40, 1000),
+            ({"priceWeights": "list"}, "5m", 40, 625),
+            ({"priceWeights": "list"}, None, 40, 1000),
+        ):
+            with self.subTest(raw=raw, ttl=ttl):
+                config.write_text(json.dumps(raw))
+                creation = {f"ephemeral_{ttl}_input_tokens": 500} if ttl else {}
+                usage = {"input_tokens": 100, "cache_creation_input_tokens": 500, "cache_creation": creation}
+                self.msg("assistant", [], id="after", usage=usage)
+                self.load()
+                self.lines.pop()
+                row = audit.c5(self.runs, self.ev)[0]
+                self.assertEqual((row["saved"], row["cost"]), (saved, cost))
+
+    def test_weights_match_the_mod(self):
+        text = (Path(audit.__file__).resolve().parents[1] / "plugin/hooks/saved.ts").read_text()
+        plan, listed = WEIGHTS["plan"], WEIGHTS["list"]
+        self.assertIn("const plan = { " + ", ".join(f"{k}: {v}" for k, v in plan.items()) + ",", text)
+        changed = {k: v for k, v in listed.items() if v != plan[k]}
+        self.assertIn("const list = { ...plan, " + ", ".join(f"{k}: {v}" for k, v in changed.items()) + " }", text)
+
     def test_recovery(self):
         self.read("ordinary")
         self.load()
@@ -248,6 +279,46 @@ class AuditTest(unittest.TestCase):
         run = self.load()
         self.assertEqual((len(run["turns"]), run["jumps"]), (1, []))
         self.assertEqual(self.info["parse_errors"], 1)
+
+    def test_bad_usage_and_message(self):
+        self.req("good")
+        for usage in (
+            {"input_tokens": None},
+            {"cache_read_input_tokens": "5"},
+            {"cache_creation_input_tokens": True},
+            {"cache_creation": {"ephemeral_1h_input_tokens": None}},
+            {"cache_creation": "bad"},
+        ):
+            self.msg("assistant", [], id="bad", usage=usage)
+        for message in ("text", None, []):
+            self.add("user", message=message)
+        self.assertEqual(len(self.load()["requests"]), 1)
+        self.assertEqual(self.info["parse_errors"], 8)
+
+    def test_session_parses_only_its_files(self):
+        self.read("contextmon/prune/session/key")
+        self.event("prune-off")
+        self.events.append(dict(self.events[0], session="other", event="prune"))
+        self.load()
+        self.path.with_name("other.jsonl").write_text("{bad\n")
+        sub = self.path.parent / "session" / "subagents" / "agent-a.jsonl"
+        sub.parent.mkdir(parents=True)
+        sub.write_text(self.path.read_text())
+
+        def header(*args):
+            return json.loads(self.cli("--json", "--session", "session", *args).stdout)
+
+        narrow = header("--check", "C3")
+        self.assertEqual([s["check"] for s in narrow["summary"]], ["C3"])
+        self.assertEqual(len(narrow["rows"]["C3"]), 2)
+        head = narrow["header"]
+        self.assertEqual(head["scope"], "totals cover 1 session")
+        self.assertEqual((head["main"], head["subagent"], head["parse_errors"], head["reasons"]), (1, 1, 0, {}))
+        for args in ((), ("--check", "C1"), ("--check", "C4")):
+            full = header(*args)
+            self.assertNotIn("scope", full["header"])
+            self.assertEqual((full["header"]["main"], full["header"]["parse_errors"]), (2, 1))
+            self.assertEqual(len(full["summary"]), 9)
 
     def test_no_config_dir(self):
         self.cfg = self.cfg / "absent"
@@ -392,6 +463,27 @@ class AuditTest(unittest.TestCase):
         lines = history.read_text().splitlines()
         self.assertEqual((len(lines), lines[2]), (4, '{"torn'))
         self.assertIn("summary", json.loads(lines[3]))
+
+    def test_save_compares_c5_by_weights(self):
+        self.load()
+        history = self.cfg / "contextmon" / "audit-history.jsonl"
+
+        def saved(hits, **fields):
+            return json.dumps(dict(summary=[dict(check=c, runs=0, hits=hits, tokens=0) for c in ("C1", "C5")], **fields))
+
+        history.write_text("\n".join([saved(7, weights="plan"), saved(8, weights="list"), saved(9)]) + "\n")
+        text = self.cli("--save").stdout
+        self.assertIn("C1 runs 0 -> 0, hits 9 -> 0", text)
+        self.assertIn("C5 runs 0 -> 0, hits 7 -> 0", text)
+        self.assertEqual(json.loads(history.read_text().splitlines()[-1])["weights"], "plan")
+        history.write_text(saved(9) + "\n")
+        self.assertIn("C5 runs - -> 0, hits - -> 0", self.cli("--save").stdout)
+
+    def test_save_refuses_session(self):
+        self.load()
+        result = self.cli("--save", "--session", "session")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse((self.cfg / "contextmon" / "audit-history.jsonl").exists())
 
     def test_cli(self):
         self.loop()
