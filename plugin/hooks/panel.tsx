@@ -311,7 +311,11 @@ export function registerPanel(on: On): void {
           <Input key={key + '-other'} placeholder={`other, ${min}-${max}`} submitLabel="save" onSubmit={text => {
             const typed = typedValue(range, text)
             if (typed === undefined) $.ui.toast(`contextmon: ${key} stays ${current}: "${text}" is no whole number in ${min}-${max}.`)
-            else fire(toggleList($, key).then(() => save($, key, typed)))
+            else {
+              // The save removes this field, and the engine sends no ui.focus for a removed element.
+              inField = false
+              fire(toggleList($, key).then(() => save($, key, typed)))
+            }
           }} />
         </Box>
       )]

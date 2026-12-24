@@ -78,7 +78,13 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `subBatchRule` | bool | false | on: the first prompt of a subagent that starts carries a rule to send independent read-only tool calls in 1 message; independent of `cpcEnabled` and `pruneEnabled` |
 | `shareStartCache` | bool | false | on: the last unscoped system cache mark of a main request moves to the instruction block at the start of the first message, so a new session with the same instruction files reads that block from the cache; a request that the API refuses with status 400, 413 or 422 goes again 1 time with the mark in its old place. If that succeeds, the mark stays there for the session; independent of `cpcEnabled` and `pruneEnabled` |
 | `shareStartParts` | bool | false | on: the output style, language, agent list and skill list sections leave the system message immediately after the opening user message of a main request and become the last system block, before the moved mark, so a new session reads them from the cache too; the MCP instructions stay in that message; with an output style that has a level-1 heading of its own, every section stays in place; needs `shareStartCache` |
-| `shareSubStart` | bool | false | Experimental. on: a subagent request gets 1 more cache mark, on the last instruction block at the start of its first message, so the next run with the same instructions, model and account reads those blocks from the cache inside the cache lifetime; no text moves and every other mark stays; a request that already holds 4 marks, or has no task text after the instruction blocks, stays as it is; a request that the API refuses with status 400, 401, 403, 413 or 422 goes again 1 time without the mark, and if that succeeds no subagent request of the session gets it; no Pruning level turns it on; independent of `cpcEnabled` and `pruneEnabled` |
+| `shareSubStart` | bool | false | Experimental. on: a subagent request gets 1 more cache mark, on the last instruction block at the start of its first message, so the next run with the same instructions, model and account reads those blocks from the cache inside the cache lifetime; no text moves and every other mark stays; a request that already holds 4 marks, or has no task text after the instruction blocks, stays as it is; a request that the API refuses with status 400, 401, 403, 413 or 422 goes again 1 time without the mark, and if that succeeds no subagent request of the session gets it; independent of `cpcEnabled` and `pruneEnabled` |
+| `loopHandoff` | bool | false | on: a long read-only loop of the main session goes to `contextmon:scout` (see Loop handoff above); independent of `cpcEnabled` and `pruneEnabled` |
+| `loopHandoffCalls` | int | 8 | 1-100: the requests with reads after which the next read carries a reminder; no level sets it |
+| `loopHandoffStop` | int | 20 | 1-100: the requests with reads after which more reads are refused, never below `loopHandoffCalls`; no level sets it |
+| `loopHandoffWrites` | string | empty | command names, separated by spaces, that always count as writes; no level sets it |
+| `coldGuard` | bool | false | on: a dialog asks before an idle prompt re-caches an expired context |
+| `coldGuardMinTokens` | int | 100000 | 10000-1000000: the smallest context the dialog asks about; no level sets it |
 | `scratchpadAlias` | bool | false | Experimental. on: at a session or subagent start in bypassPermissions mode, a symlink `<temp>/s<uid>/<4 to 8 hex>` points to the session's scratchpad and 1 context line asks the model to write it in place of the long path; independent of `cpcEnabled` and `pruneEnabled` |
 | `showAdvanced` | bool | false | the state of the settings pane: on shows the settings below the levels; no level sets it |
 
@@ -102,13 +108,13 @@ The pane matches each row against its current settings. The defaults are Pruning
 
 **Compact suggestion**
 
-| Level | Enabled | Threshold (tokens) | Timeout (min) | On timeout | Remind every (tokens) | Urgency step (tokens) | Workflow wait (tokens) |
-|---|---|---:|---:|---|---:|---:|---:|
-| off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 |
-| low | on | 300000 | 10 | nothing | 50000 | 100000 | 15000 |
-| medium | on | 250000 | 5 | compact | 50000 | 100000 | 15000 |
-| high | on | 200000 | 5 | compact | 50000 | 100000 | 25000 |
-| max | on | 200000 | 2 | compact | 25000 | 50000 | 50000 |
+| Level | Enabled | Threshold (tokens) | Timeout (min) | On timeout | Remind every (tokens) | Urgency step (tokens) | Workflow wait (tokens) | Cold cache dialog |
+|---|---|---:|---:|---|---:|---:|---:|---|
+| off | off | unchanged | unchanged | nothing | unchanged | unchanged | 0 | off |
+| low | on | 300000 | 10 | nothing | 50000 | 100000 | 15000 | off |
+| medium | on | 250000 | 5 | compact | 50000 | 100000 | 15000 | off |
+| high | on | 200000 | 5 | compact | 50000 | 100000 | 25000 | off |
+| max | on | 200000 | 2 | compact | 25000 | 50000 | 50000 | on |
 
 ## Prune
 
@@ -366,7 +372,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 ## Stable interface
 
-- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `keepPictures`, `keepPictureTools`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `scratchpadAlias`, `showAdvanced`.
+- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `keepPictures`, `keepPictureTools`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `loopHandoff`, `loopHandoffCalls`, `loopHandoffStop`, `loopHandoffWrites`, `coldGuard`, `coldGuardMinTokens`, `scratchpadAlias`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from a prompt attachment.
 - `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.
@@ -388,7 +394,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
     Malformed transcript rows are skipped; stderr reports their count per file. A break's cause comes from the request diff, never from the engine's latest miss cause.
   - `prune-off`: `shape`, `write`, or `error` when new jumps stop, or `status <n>` when a refused jump is undone and new jumps stop, with the status of each retry (`undone <n>`: without the new jump, `full <n>`: the full conversation), or pruning is disabled for the session after a rejected request succeeds unpruned. A reason that starts with `sub` (`sub status <n>` or `sub write`) leaves only subagent requests whole.
   - `prune-read`: the tool name when its input holds the text `/contextmon/prune/`. `tokens` is the size of the call's result in the request, 1 token for each 2.6 characters, as for a removed call: the text that the read brought back into the context. A `REPL` call returns only a receipt, `(dispatched #N)`, so its event is logged when a later `Poll` result of the same agent holds the `repl-eval` event of eval N, and `tokens` is the size of that event.
-  - `prune-rerun`: the tool name when the same tool and input as a removed call are used again. Only the calls in the request body count. A call that a tool makes inside its own script is not in the body, so where the model runs its tools through such a script, a rerun needs the same script text again, and this event and the pane row "Tokens fetched again" read low. `prune-read` still shows each read of a prune file.
+  - `prune-rerun`: the tool name when the same tool and input as a removed call are used again. Only the calls in the request body count. A call that a tool makes inside its own script is not in the body, so where the model runs its tools through such a script, a rerun needs the same script text again, and this event and the pane row "Fetched again" read low. `prune-read` still shows each read of a prune file.
   - `prune-release`: the cause listed in Guard for an automatic release, no reason for a manual release; `tokens` is 0.
   - `prune-adopt`: the number of adopted runs; `tokens` is 0.
 - Prune state: a stored run’s optional `drop` lists the zero-based system rider numbers omitted from its replacement. The value `off: 'released'` means pruning is off for this session.

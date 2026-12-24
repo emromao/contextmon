@@ -1,10 +1,19 @@
-// Run the production event writer against a real shell in the runner's scratch directory.
+// Run the production event writer and the cold guard's transcript read against a real shell in the runner's scratch directory.
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
-const { readFileSync, statSync, writeFileSync } = require('node:fs')
+const { mkdirSync, readFileSync, statSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { logEvent } = require(join(process.argv[2], 'hooks/events.js'))
+const { SCRIPT } = require(join(process.argv[2], 'hooks/coldguard.js'))
 const dir = join(process.argv[2], 'config with spaces')
+
+// Only the last real model reply of the main session dates the cache.
+const project = join(dir, 'projects/p')
+mkdirSync(project, { recursive: true })
+const transcriptRow = (type, second, model, isSidechain = false) => JSON.stringify({ isSidechain, message: { model }, type, timestamp: `2026-01-01T00:00:0${second}.000Z` }) + '\n'
+writeFileSync(join(project, 'one.jsonl'), transcriptRow('user', 0) + transcriptRow('assistant', 1, 'claude') + transcriptRow('assistant', 2, 'claude', true) + transcriptRow('assistant', 3, '<synthetic>') + transcriptRow('system', 4))
+assert.equal(execFileSync('sh', ['-c', SCRIPT, 'sh', dir, 'one']).toString().trim(), '2026-01-01T00:00:01.000Z')
+
 const reason = "apostrophe ' and newline\n"
 const $ = {
   clock: { now: async () => 1000 }, session: { id: async () => 'test' },

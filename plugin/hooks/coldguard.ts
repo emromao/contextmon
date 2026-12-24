@@ -5,7 +5,8 @@ import { claudeDir, readConfig, RUN } from './config'
 import { logError, logEvent } from './events'
 import { TTL_MS } from './rules'
 
-const SCRIPT = 'f=$(ls -t -- "$1"/projects/*/"$2".jsonl 2>/dev/null | head -n 1); [ -n "$f" ] || exit 0; tail -c 8388608 -- "$f" | grep \'"isSidechain":false\' | grep -o \'"timestamp":"[^" ]*"\' | tail -n 1 | cut -d \'"\' -f 4'
+// Only a model reply warms the cache: a command or a notice after a resume writes a newer row, and an API error is a <synthetic> reply.
+export const SCRIPT = 'f=$(ls -t -- "$1"/projects/*/"$2".jsonl 2>/dev/null | head -n 1); [ -n "$f" ] || exit 0; tail -c 8388608 -- "$f" | grep \'"isSidechain":false\' | grep \'"type":"assistant"\' | grep -v \'"model":"<synthetic>"\' | grep -o \'"timestamp":"[^" ]*"\' | tail -n 1 | cut -d \'"\' -f 4'
 
 export async function coldGuard($: EngineInterface, e: PromptSubmitInput, lastMs: number | undefined) {
   if (e.origin.kind !== 'composer' || e.command !== undefined || e.isMeta || e.turnId !== undefined) return
