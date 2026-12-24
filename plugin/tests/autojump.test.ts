@@ -561,6 +561,21 @@ fetchTest('a jump inside a turn moves an old subagent result to the prune file, 
   expect((out().messages as BodyMessage[]).slice(1, 3).map(strip)).toEqual(one.slice(1, 3).map(strip))
 })
 
+fetchTest('a jump inside a turn moves a subagent result that came in a system message', async f => {
+  config(f, { pruneAgentOutput: true, pruneBreakEven: false, pruneInsideTurn: true })
+  const row = (id: string): BodyMessage => ({ role: 'system', content: [{ type: 'text', text: 'hook before\n\n' + String(blocksOf(report(id))[0]!.text).split('\n').slice(1, -1).join('\n') + '\n\nhook after' }] })
+  const run = [u('p'), ...pairs(1, 10), row('one'), ...pairs(11, 20), row('two'), ...pairs(21, 21)]
+  await send(f, bodyOf(run))
+  const one: BodyMessage[] = out().messages
+  expect(JSON.stringify(one)).not.toContain('report one report one')
+  const moved = one.find(m => m.role === 'system' && JSON.stringify(m).includes('Agent one completed'))
+  expect(String(blocksOf(moved!)[0]!.text)).toMatch(/^hook before\n\n[\s\S]*the result left the context; read [\s\S]*<\/task-notification>\n\nhook after$/)
+  expect(JSON.stringify(one)).toContain('report two report two')
+  expect(f.files.get(P1)).toContain('report one report one')
+  await send(f, bodyOf([...run, ...pairs(22, 22)]))
+  expect(strip((out().messages as BodyMessage[]).find(m => m.role === 'system')!)).toEqual(strip(moved!))
+})
+
 fetchTest('a jump inside a turn leaves a subagent result whole with pruneAgentOutput off', async f => {
   config(f, { pruneAgentOutput: false, pruneBreakEven: false, pruneInsideTurn: true })
   await send(f, bodyOf([u('p'), ...pairs(1, 10), report('one'), ...pairs(11, 21)]))

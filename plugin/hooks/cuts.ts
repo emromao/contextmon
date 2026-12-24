@@ -19,22 +19,27 @@ export function imageOf(block: Block) {
   const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' } as Record<string, string>)[String(source.media_type)]
   if (typeof ext === 'string') return { data: source.data, ext }
 }
-function candidate(block: Block) {
-  const image = imageOf(block)
+function candidate(block: Block, system: boolean) {
+  const image = system ? undefined : imageOf(block)
   if (image) return { kind: 'image' as const, text: image.data, label: '', start: 0, end: image.data.length }
   if (block?.type !== 'text' || typeof block.text !== 'string') return
   const text = block.text, trimmed = text.trimStart()
   let kind: StoredCut['kind'], label = '', start = 0, end = text.length
   const open = '<task-notification>'
-  if (trimmed.startsWith(open) || (trimmed.startsWith('<system-reminder>') && text.includes('\n' + open))) {
+  // A result that arrives while the model works stands in a system message, among other reminders and with no reminder tag.
+  if (trimmed.startsWith(open) || ((system || trimmed.startsWith('<system-reminder>')) && text.includes('\n' + open))) {
+    const from = text.indexOf(open)
     // The result element comes after the summary; a summary can quote the tag.
-    start = text.indexOf('<result>', Math.max(0, text.indexOf('</summary>'))) + 8
+    start = text.indexOf('<result>', Math.max(from, text.indexOf('</summary>', from))) + 8
     // The cut runs to the end of the notification: the diagnostics and usage after the result go with it.
     end = text.lastIndexOf('</task-notification>')
     // A block with 2 notifications stays whole: 1 cut cannot name which result it took.
     if (start < 8 || end - start < 1000 || text.indexOf(open) !== text.lastIndexOf(open)) return
-    kind = 'agent'; label = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? ''
-  } else if (text.startsWith(skillStart)) {
+    kind = 'agent'; label = /<summary>([\s\S]*?)<\/summary>/.exec(text.slice(from))?.[1] ?? ''
+    // The engine can add other text to a system message later, so its key holds the notification alone.
+    if (system) return { kind, text, label, start, end, id: text.slice(from, end) }
+  } else if (system) return
+  else if (text.startsWith(skillStart)) {
     kind = 'skill'; label = text.split('\n', 1)[0]!.slice(skillStart.length).trim()
   } else if (text.startsWith(fileStart)) kind = 'file'
   else if (trimmed.startsWith('<system-reminder>') && !trimmed.startsWith('<system-reminder>\n[contextmon prune:')) kind = 'repeat'
@@ -53,11 +58,12 @@ export function imageSum(text: string): string {
 
 export function candidates(messages: readonly BodyMessage[]) {
   const counts = new Map<string, number>()
-  return messages.flatMap((m, i) => m.role !== 'user' ? [] : blocksOf(m).flatMap((block, j) => {
-    const c = candidate(block)
+  return messages.flatMap((m, i) => m.role !== 'user' && m.role !== 'system' ? [] : blocksOf(m).flatMap((block, j) => {
+    const c = candidate(block, m.role === 'system')
     if (!c) return []
-    const hash = hashText(c.kind === 'image' ? c.text.slice(0, 2048) + c.text.slice(-2048) : c.text)
-    const key = c.kind + ':' + c.text.length + ':' + hash, nth = counts.get(key) ?? 0
+    const id = c.id ?? c.text
+    const hash = hashText(c.kind === 'image' ? id.slice(0, 2048) + id.slice(-2048) : id)
+    const key = c.kind + ':' + id.length + ':' + hash, nth = counts.get(key) ?? 0
     counts.set(key, nth + 1)
     return [{ ...c, key, nth, i, j, block }]
   }))
@@ -134,7 +140,7 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[], origin: re
   if (!cuts.length) return messages
   let out = messages
   // Work backwards so deleting a block keeps earlier block indexes valid.
-  const all = candidates(messages)
+  const all = candidates(messages), moved = new Set<number>()
   for (const c of all.slice().reverse()) {
     const cut = cuts.find(x => x.key === c.key && x.nth === c.nth)
     // A cut from a version before the sum has none: its key decides alone.
@@ -151,9 +157,11 @@ export function applyCuts(messages: BodyMessage[], cuts: StoredCut[], origin: re
     }
     if (out === messages) out = messages.slice()
     out[c.i] = { ...m, content: typeof m.content === 'string' ? String(blocks[0]!.text) : blocks }
+    moved.add(c.i)
   }
   if (cuts.some(c => c.key.startsWith(SEGMENT))) {
-    const changes = systemRepeats(messages, origin, (_, c) => cuts.some(x => x.key === c.key && x.nth === c.nth))
+    // shortcut: a system message with a moved result keeps its repeated parts; cut both when those parts cost.
+    const changes = systemRepeats(messages, origin, (i, c) => !moved.has(i) && cuts.some(x => x.key === c.key && x.nth === c.nth))
     if (changes.length && out === messages) out = messages.slice()
     for (const { i, message } of changes.reverse()) out.splice(i, 1, ...(message ? [message] : []))
   }
@@ -216,7 +224,8 @@ export async function planCuts(messages: BodyMessage[], config: Config, prior: S
   const remaining = messages.map(m => blocksOf(m).length)
   let firstChange = Infinity
   if (jump && config.pruneRepeats) {
-    const changes = systemRepeats(messages, jump.origin, (i, c) => i >= range.start && i < range.end && !prior.some(x => x.key === c.key && x.nth === c.nth))
+    const moved = new Set(all.filter(c => c.kind === 'agent' && (config.pruneAgentOutput || prior.some(x => x.key === c.key && x.nth === c.nth))).map(c => c.i))
+    const changes = systemRepeats(messages, jump.origin, (i, c) => i >= range.start && i < range.end && !moved.has(i) && !prior.some(x => x.key === c.key && x.nth === c.nth))
     const stat = { count: 0, chars: 0 }
     for (const { i, removed } of changes) {
       firstChange = Math.min(firstChange, i)
