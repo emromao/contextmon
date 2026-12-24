@@ -145,15 +145,22 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }
 
+/** The index of the last copy of each system message, by its JSON text. */
+export function lastSystems(messages: readonly BodyMessage[]): Map<string, number> {
+  const last = new Map<string, number>()
+  messages.forEach((m, i) => { if (m.role === 'system') last.set(JSON.stringify(m), i) })
+  return last
+}
+
 /** A user rider's text joins the note: a user message after a system message is refused. */
-export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, kept: boolean, drop: readonly number[] = []): { note: BodyMessage[]; riders: BodyMessage[] } {
+export function replacementFor(messages: readonly BodyMessage[], run: Span, wrapped: string, kept: boolean, drop: readonly number[] = [], last: ReadonlyMap<string, number> = drop.length ? lastSystems(messages) : new Map()): { note: BodyMessage[]; riders: BodyMessage[] } {
   const removed = messages.slice(run.start, run.end)
   const riders = removed.filter(isRider)
   const userText = riders.filter(m => m.role === 'user').flatMap(m => blocksOf(m).map(b => ({ type: 'text', text: b.text })))
   // shortcut: drop holds positions, so a rider that leaves an old run shifts them; store a content hash when that happens.
   // A dropped rider stays out only while its later copy is still in the body: a rewind can remove that copy.
-  const copyAfter = (m: BodyMessage) => messages.slice(messages.indexOf(m) + 1).some(x => x.role === 'system' && JSON.stringify(x) === JSON.stringify(m))
-  const system = riders.filter(m => m.role === 'system').filter((m, i) => !drop.includes(i) || !copyAfter(m))
+  const system = removed.flatMap((m, i) => m.role === 'system' && isRider(m) ? [{ m, at: run.start + i }] : [])
+    .filter(({ m, at }, i) => !drop.includes(i) || last.get(JSON.stringify(m))! <= at).map(({ m }) => m)
   const words: Block[] = []
   for (const m of removed) {
     for (const b of blocksOf(m)) {

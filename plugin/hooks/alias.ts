@@ -39,8 +39,13 @@ async function defaultMode($: EngineInterface): Promise<string> {
   }
 }
 
+type Folder = { type: string; perms: string; owner: string }
+
+/** A real folder of the user's own, closed to everyone else when `closed`. */
+const isOwn = (f: Folder | undefined, uid: string, closed: boolean) => f?.type === 'd' && f.owner === uid && (!closed || f.perms.slice(3) === '------')
+
 /** The folder's type, permission string and owner, read without following a link; undefined when ls fails. */
-async function folder($: EngineInterface, path: string): Promise<{ type: string; perms: string; owner: string } | undefined> {
+async function folder($: EngineInterface, path: string): Promise<Folder | undefined> {
   const r = await run($, ['ls', '-ldn', '--', path])
   const m = r?.exitCode === 0 ? LS.exec(r.stdout.split('\n')[0]!) : null
   return m ? { type: m[1]!, perms: m[2]!, owner: m[3]! } : undefined
@@ -60,8 +65,7 @@ async function keepsEntries($: EngineInterface, temp: string, uid: string): Prom
 /** Makes path as a 0700 folder; true when what is there is a real folder of the user's own, closed to everyone else when `closed`. */
 async function ownDir($: EngineInterface, path: string, uid: string, closed: boolean): Promise<boolean> {
   await run($, ['mkdir', '-m', '700', '--', path])
-  const f = await folder($, path)
-  return f?.type === 'd' && f.owner === uid && (!closed || f.perms.slice(3) === '------')
+  return isOwn(await folder($, path), uid, closed)
 }
 
 let pruneLink: { dir: string; alias: string } | undefined
@@ -134,6 +138,17 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
   const temp = segs.slice(0, -4).join('/')
   const base = `${temp}/claude-${uid}`
   const root = `${temp}/s${uid}`
+  const said = (alias: string) => {
+    const line = aliasText(alias, forSubagent)
+    void addSaved($, { aliasLine: estimateChars(line.length) * (forSubagent ? PRICE.write5m : PRICE.write1h) }, forSubagent)
+    return line
+  }
+  // This process checked every step at the session's start. While both 0700 folders are still the user's own, no other user can change what is in them.
+  const made = forSubagent ? aliases.get(sid)?.path : undefined
+  if (made !== undefined) {
+    const [b, r, to] = await Promise.all([folder($, base), folder($, root), linkTarget($, made)])
+    if (isOwn(b, uid, true) && isOwn(r, uid, true) && to === target) return said(made)
+  }
   if (!(await keepsEntries($, temp, uid)) || !(await ownDir($, base, uid, true)) || !(await ownDir($, root, uid, true))) return undefined
   let path = base
   for (const seg of segs.slice(-3)) {
@@ -151,9 +166,7 @@ export async function aliasLine($: EngineInterface, e: { session_id: string; per
       if (!aliases.has(sid) && aliases.size >= 200) aliases.delete(aliases.keys().next().value!)
       aliases.set(sid, { path: alias, savedChars: target.length - alias.length })
       if (!forSubagent) await pruneLinks($, root, uid, sid).catch((err: unknown) => logError($, `contextmon: prune links: ${err}`))
-      const line = aliasText(alias, forSubagent)
-      void addSaved($, { aliasLine: estimateChars(line.length) * (forSubagent ? PRICE.write5m : PRICE.write1h) }, forSubagent)
-      return line
+      return said(alias)
     }
   }
   return undefined

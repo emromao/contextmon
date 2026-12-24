@@ -269,7 +269,7 @@ The events log keeps its newest 8 to 16 MiB, so event-based numbers can cover le
 
 ## Entry rules
 
-The entry rules change a row the engine adds before it is stored, so the row stays changed in later requests. They apply to subagent rows too and log an `entry-cut` event per change.
+The entry rules change a row the engine adds before it is stored, so the row stays changed in later requests. They apply to subagent rows too. The skills rule logs an `entry-cut` event per change; the reminder rule logs 1 per turn and loop, with the total.
 - `subBatchRule` adds 1 text block to the end of the first prompt of a subagent, on each of its requests: send the read-only tool calls that do not depend on each other in 1 message. A subagent keeps what it got at its first request, so the switch acts on the subagents that start after it changes, and the start of a subagent that runs stays the same. The list of the subagents with the rule is in memory: a subagent that goes on after a restart goes on without the rule. A fork gets no rule.
 - `entryRepeats` counts the copies of each output style reminder text per session and subagent, in memory. A compaction starts the count again. A plugin instance that did not see the session start (a resume, a fork, a reload or an update) passes every row until the first main turn that asked one has ended, so the stored rows the engine asks again keep their answer. A kept copy ends in `[contextmon: 1 of 10 copies kept]`: when another plugin joins and the engine asks the stored rows again, a row with that mark passes unchanged and does not count. A copy that passed before the count started has no mark, so such a second ask can drop it. Limit: with 9 of 10 copies gone, the output style can drift.
 - `entrySkills` replaces each skill's text with a note to load it again. Limit: the model gets a skill's rules back only with a Skill call.
@@ -353,7 +353,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | `prune-gate` | The break-even gate's numbers | Normal: no action. |
 | `compact-avoided` | 1 compaction credit in Saved | Normal: no action. |
 | `cold-ask` | `send`, `cancel` or `error` | A dialog error allows the send; cancel returns the prompt text. |
-| `entry-cut` | `skills <chars>` or `style <chars>` | An entry rule shortened an attachment; no action. |
+| `entry-cut` | `skills <chars>` or `style <chars>` | The entry rules shortened attachments; no action. |
 | `prune-skip` | `break-even` | Estimated cache costs outweighed the saving; no action. |
 | `prune-skip` | `mark-refused <n>` | Automatic jumps stop in this session; manual jumps still run. |
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
@@ -374,7 +374,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 - Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `keepPictures`, `keepPictureTools`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `loopHandoff`, `loopHandoffCalls`, `loopHandoffStop`, `loopHandoffWrites`, `coldGuard`, `coldGuardMinTokens`, `scratchpadAlias`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
-- `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from a prompt attachment.
+- `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from prompt attachments: 1 row per skills block, and 1 row per turn and loop for the output style reminders.
 - `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.
 - `handoff-stop` records a stopped read-only loop; `handoff-yield` records when reads resume after 3 refused requests; `handoff-brief` records a refused incomplete scout brief. `scout-return` records the scout’s model, calls and token usage. Only `handoff-stop` has a reason: the tool name, or for Bash the program and the read subcommand of its first command, such as `kubectl logs`, never an argument.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped` (no reason, `compacted` or `swap`: a yes that did not compact, or a continue prompt not sent). `other` is a typed answer, which goes to Claude and compacts nothing.
