@@ -230,7 +230,10 @@ export function withBatchRule(text: string, agent: string | undefined, on: boole
   const [first, ...rest] = body.messages
   if (first?.role !== 'user') return undefined
   // A fork starts with the replies of its parent, so it never counts as a start.
-  if (on && !body.messages.some(m => m.role === 'assistant')) batchRuled.add(agent)
+  if (on && !body.messages.some(m => m.role === 'assistant')) {
+    if (batchRuled.size >= 1000) batchRuled.delete(batchRuled.values().next().value!)
+    batchRuled.add(agent)
+  }
   if (!batchRuled.has(agent)) return undefined
   return JSON.stringify({ ...body, messages: [{ ...first, content: [...blocksOf(first), { type: 'text', text: wrapNote(BATCH_TEXT) }] }, ...rest] })
 }

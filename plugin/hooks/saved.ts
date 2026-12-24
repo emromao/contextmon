@@ -1,5 +1,5 @@
 // The measured saving: each session adds what each model request sent and what the prune removed from it
-// to 1 file per day, so the pane can sum the last 7 days. The file of a day and a session has 1 writer.
+// to 1 file per day, so the pane can sum the last 7 days. Each write reads the file of the day and the session first.
 import type { EngineInterface } from 'claude-code'
 
 import type { Saved, SavedFile, SavedSpan } from '../types'
@@ -100,7 +100,6 @@ const addTo = (sum: Saved, add: Partial<Saved>) => { for (const k of FIELDS) sum
 const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
 // A file of a day that ended over SETTLE_MS ago no longer changes.
 const past = new Map<string, SavedFile>()
-const held = new Map<string, SavedFile>()
 let chain: Promise<void> = Promise.resolve()
 
 /** Adds to this session's file of today, after the calls before it; never rejects. `sub`: a subagent's request, added to the subagents' part too. */
@@ -133,17 +132,11 @@ function updateSaved($: EngineInterface, update: (totals: SavedFile) => void): P
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return
       const dir = `${await claudeDir($)}/contextmon`
       const path = `${dir}/saved-${dayOf(await at)}-${id}.json`
-      let totals = held.get(path)
-      if (!totals) {
-        // A reload starts the module over: the file holds what this session added before it.
-        if (await $.fs.exists(path)) totals = parseSaved(await $.fs.read(path))
-        else {
-          await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], RUN)
-          totals = zero()
-        }
-        if (held.size >= 50) held.clear()
-        held.set(path, totals)
-      }
+      let totals = zero() as SavedFile
+      // Read at each write: a second process can run the same session.
+      // shortcut: 2 processes that write in the same few milliseconds can lose 1 count, take a lock as config.ts does when that matters.
+      if (await $.fs.exists(path)) totals = parseSaved(await $.fs.read(path))
+      else await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], RUN)
       totals.v = 4
       update(totals)
       const temp = path + '.' + crypto.randomUUID() + '.tmp'

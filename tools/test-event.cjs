@@ -1,7 +1,7 @@
 // Run the production event writer and the cold guard's transcript read against a real shell in the runner's scratch directory.
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
-const { mkdirSync, readFileSync, statSync, writeFileSync } = require('node:fs')
+const { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { logEvent } = require(join(process.argv[2], 'hooks/events.js'))
 const { SCRIPT } = require(join(process.argv[2], 'hooks/coldguard.js'))
@@ -33,4 +33,14 @@ logEvent($, 'refused', 1, reason).then(() => {
   assert.ok(size > 7 * 1024 * 1024 && size <= 8 * 1024 * 1024, `size after the cut: ${size}`)
   const rows = readFileSync(log, 'utf8').trimEnd().split('\n').map(row => JSON.parse(row))
   assert.equal(rows.at(-1).tokens, 2)
+  // A tail that fails half way must not replace the log with its part.
+  const bin = join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'tail'), '#!/bin/sh\nprintf "cut\\npart\\n"\nexit 1\n', { mode: 0o755 })
+  process.env.PATH = bin + ':' + process.env.PATH
+  writeFileSync(log, ('x'.repeat(1023) + '\n').repeat(16 * 1024 + 1))
+  return logEvent($, 'refused', 3)
+}).then(() => {
+  assert.ok(statSync(log).size > 16 * 1024 * 1024, 'a failed cut keeps the log')
+  assert.deepEqual(readdirSync(join(dir, 'contextmon')), ['events.jsonl'])
 })

@@ -246,9 +246,34 @@ export async function configBroken($: EngineInterface): Promise<boolean> {
   return (await configObject($)) === undefined
 }
 
+/** A save takes milliseconds: an older lock is from a process that died. */
+const LOCK_OLD_MS = 10_000
+const LOCK_TRIES = 40
+
+/** Runs `work` while no other session holds the lock file of `path`. */
+async function locked($: EngineInterface, path: string, work: () => Promise<void>): Promise<void> {
+  const lock = path + '.lock'
+  for (let i = 0; !(await $.fs.write(lock, '', { ifVersion: 0 })).isSet; i++) {
+    if (i >= LOCK_TRIES) throw new Error('contextmon: another session is saving the settings; try again')
+    const held = await $.fs.stat(lock).catch(() => undefined)
+    // ifVersion: of 2 sessions that find the old lock, 1 removes it, and a new lock stays.
+    if (held?.version !== undefined && await $.clock.now() - held.mtimeMs > LOCK_OLD_MS) await $.fs.remove(lock, { ifVersion: held.version }).catch(() => undefined)
+    else await $.clock.sleep(50)
+  }
+  try {
+    await work()
+  } finally {
+    await $.fs.remove(lock).catch(() => undefined)
+  }
+}
+
 async function writeNow($: EngineInterface, values: Partial<Config>): Promise<void> {
   const valid = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, requiredValue(key as keyof Config, value)]))
   const path = configPath(await claudeDir($))
+  await locked($, path, () => replaceConfig($, path, valid))
+}
+
+async function replaceConfig($: EngineInterface, path: string, valid: Record<string, unknown>): Promise<void> {
   // A file that exists but cannot be read rejects here: starting from {} would drop its other keys.
   const text = (await $.fs.exists(path)) ? await $.fs.read(path) : undefined
   // The same for a file that is no JSON object: a hand edit with a syntax error keeps its keys.

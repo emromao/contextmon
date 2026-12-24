@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Check the local run audit against temporary transcripts.
-# Version: 6
+# Version: 7
 # Last Changed: 2026-12-24 UTC
 
 import getpass
@@ -319,6 +319,7 @@ class AuditTest(unittest.TestCase):
             self.assertNotIn("scope", full["header"])
             self.assertEqual((full["header"]["main"], full["header"]["parse_errors"]), (2, 1))
             self.assertEqual(len(full["summary"]), 9)
+            self.assertEqual(list(full["rows"]), [args[1]] if args else [f"C{i}" for i in range(1, 10)])
 
     def test_no_config_dir(self):
         self.cfg = self.cfg / "absent"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Audit local contextmon runs for pruning, recovery, cost and failures.
-# Version: 6
+# Version: 7
 # Last Changed: 2026-12-24 UTC
 
 from __future__ import annotations
@@ -853,6 +853,8 @@ def main():
                 "worst": counts.most_common(1)[0][0] if counts else "-",
             }
         )
+    if args.check:
+        rows = {args.check: rows[args.check]}
     header["seconds"] = round(monotonic() - start, 2)
     if header["parse_errors"]:
         print(redact(f"parse errors: {header['parse_errors']}"), file=sys.stderr)
