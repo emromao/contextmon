@@ -40,6 +40,7 @@ export function engine(
     config?: Partial<Config>
     configText?: string
     cacheLines?: string
+    stopRows?: string
     compactFails?: boolean
     compactSkips?: boolean
     compactUsage?: unknown
@@ -124,7 +125,7 @@ export function engine(
       rows.push(row)
       events.push(String(row.event))
     }
-    const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : ''
+    const stdout = argv.some(a => a.includes('cache_creation')) ? (o.cacheLines ?? '') : argv.some(a => a.startsWith('grep -hE')) ? (o.stopRows ?? '') : ''
     return { value: { stdout, stderr: '', exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, interrupted: false } } as never
   })
   on('state.get', (_, e, next) => {

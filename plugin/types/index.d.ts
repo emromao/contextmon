@@ -3,15 +3,15 @@ export type AskState = 'idle' | 'off' | { armed: number; ended?: true }
 
 export type StoredRun = { first: string; last: string; note: string; copies?: number; kept?: true; drop?: number[] }
 export type Flag = { keep: number } | { inside: true }
-/** stopped: no new jump (replacements go on). off: no replacement at all. */
 export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 'skill' | 'repeat' | 'file'; note?: string; run?: string; sum?: string }
-/** The settings pane's values: the config file and the session's status, as last read. */
 /** sent, removed, over and agent count tokens; cost, gain, loss, rewrite, rerun, shared and avoided count weighted tokens; steps counts priced requests. */
 export type Saved = { held: number; alias: number; aliasLine: number; aliasTokens: number; shared: number; sent: number; removed: number; over: number; agent: number; rewrite: number; rerun: number; avoided: number; cost: number; gain: number; loss: number; steps: number; plain: number; plainCut: number; plainOver: number; handoff: number; handoffBack: number }
 export type SavedFile = Saved & { v?: 4; sub?: Saved; by?: Record<string, number> }
 // main and sub sum only the files with the split; split counts their days.
 export type SavedSpan = { span: number; days: number; plainDays: number; total: Saved; split: number; main: Saved; sub: Saved; by: Record<string, number> }
-export type PanelView = { hints: Record<string, string>; cfg: Record<string, boolean | number | string>; seen: number; off?: string; time: { count: number; p95Ms: number }; open?: string; saved?: SavedSpan[] }
+/** The settings pane's values: the config file and the session's status, as last read. stops: the sessions whose prune stopped by itself in the last 7 days. */
+export type PanelView = { hints: Record<string, string>; cfg: Record<string, boolean | number | string>; seen: number; off?: string; stops?: { sessions: number; reason: string }; time: { count: number; p95Ms: number }; open?: string; saved?: SavedSpan[] }
+/** stopped: no new jump (replacements go on). off: no replacement at all. */
 export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number; flag?: Flag; stopped?: string; off?: string; restored?: string; calls?: Record<string, number> }
 
 declare module 'claude-code' {
