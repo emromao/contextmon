@@ -291,6 +291,32 @@ test('agent: the cut runs from the result to the end of the notification', () =>
     .toEqual([{ type: 'text', text: '<system-reminder>\n<task-notification><summary>done</summary><result>cut</result></task-notification>\n</system-reminder>' }])
 })
 
+test('agent: a result in a system message is cut there, and the text around the notification stays', () => {
+  const hook = 'hook says </summary><result> ' + 'h'.repeat(40)
+  const row = (content: string): BodyMessage => ({ role: 'system', content })
+  const messages = [row(hook + '\n\n' + agent + '\n\nafter'), a('x'), row(hook)]
+  const [c, ...others] = candidates(messages)
+  expect([c?.kind, c?.label, others.length]).toEqual(['agent', 'done', 0])
+  // The key holds the notification alone: a line that the engine adds to the row later keeps the cut.
+  expect(candidates([row('new line\n\n' + agent)])[0]?.key).toBe(c!.key)
+  const repeat = { key: 'repeat:row:' + hook.length + ':' + hashText(hook), nth: 0, kind: 'repeat' as const }
+  // The row with a moved result keeps its repeated parts.
+  expect(applyCuts(messages, [{ key: c!.key, nth: 0, kind: 'agent', note: 'cut' }, repeat], messages))
+    .toEqual([row(hook + '\n\n' + agent.replace('r'.repeat(1000), 'cut') + '\n\nafter'), messages[1], messages[2]])
+  expect(applyCuts(messages, [repeat], messages)[0]).toEqual(row(agent + '\n\nafter'))
+  // Other text in a system message is no block cut.
+  expect(candidates([row(skill), row(reminder), row(restored), row(agent + '\n\n' + agent)])).toEqual([])
+})
+
+test('agent: a jump plans the result of a system row and no repeat cut in that row', async () => {
+  const hook = 'hook success: ' + 'x'.repeat(40)
+  const messages: BodyMessage[] = [u('p'), { role: 'system', content: hook + '\n\n' + agent }, a('x'), { role: 'system', content: hook }]
+  const jump = () => ({ file: '/d/p1.md', fileText: '', image: async () => undefined, origin: messages })
+  const on = { ...DEFAULTS, pruneRepeats: true, pruneAgentOutput: true }
+  expect((await planCuts(messages, on, [], { start: 0, end: 4 }, jump())).cuts.map(c => c.kind)).toEqual(['agent'])
+  expect((await planCuts(messages, { ...on, pruneAgentOutput: false }, [], { start: 0, end: 4 }, jump())).cuts.map(c => c.kind)).toEqual(['repeat'])
+})
+
 // A new cut lands at or after the cache mark of its request, or anywhere on an expired cache.
 const notified: BodyMessage = { role: 'user', content: [{ type: 'text', text: '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n' + agent }] }
 const big = (id: string): BodyMessage => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x'.repeat(3200) }] })
