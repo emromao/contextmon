@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { enterMainStep } from '../hooks/cache'
 import { configPath } from '../hooks/config'
-import { catchFetch, FETCH_TEXT, handleFetch, registerFetch, requestPrune, requestRelease } from '../hooks/fetchflow'
+import { catchFetch, FETCH_TEXT, handleFetch, pruneOff, registerFetch, requestPrune, requestRelease } from '../hooks/fetchflow'
 import { loadState, setMemory } from '../hooks/prunestate'
 import { settle, type Fake } from './fake'
 import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, ORIGIN, res, send, sent, STATE, u, type FetchEvent } from './fetchhelp'
@@ -144,6 +144,38 @@ fetchTest('a_retry_after_the_undo_that_stays_refused_changes_nothing_more', asyn
   expect(f.events).not.toContain('prune-release')
 })
 
+fetchTest('a_jump_stays_when_the_engines_own_body_is_refused_too', async f => {
+  await jump(f)
+  answers.push(400, 400, 400)
+  const later = [...finished('t1'), ...finished('t2'), u('next')]
+  expect(await jump(f, later)).toEqual({ value: { status: 400 } })
+  expect(sent).toHaveLength(4)
+  expect(sent[3]).toBe(given[1])
+  await settle()
+  expect((await loadState(f.$)).stopped).toBeUndefined()
+  expect(JSON.parse(f.files.get(STATE)!).runs).toMatchObject([{ first: 't1' }, { first: 't2' }])
+  expect(JSON.parse(f.files.get(STATE)!).stopped).toBeUndefined()
+  expect(f.events).not.toContain('prune-off')
+  expect(f.rows.filter(row => row.event === 'prune-status').map(row => row.reason)).toEqual(['status 400', 'status 400, undone 400, full 400, jump kept'])
+  expect(f.toasts).toEqual([])
+  await send(f, later)
+  expect(sent[4]!.init.body).toBe(sent[1]!.init.body)
+})
+
+fetchTest('a_kept_first_jump_that_is_at_fault_is_undone_when_the_engines_body_passes', async f => {
+  f.files.set(CONFIG, JSON.stringify({ pruneEnabled: false }))
+  answers.push(400, 400)
+  expect(await jump(f)).toEqual({ value: { status: 400 } })
+  expect(sent).toHaveLength(2)
+  expect((await loadState(f.$)).runs).toHaveLength(1)
+  answers.push(400)
+  expect(await send(f, messages)).toEqual({ value: { status: 200 } })
+  await settle()
+  expect(await loadState(f.$)).toMatchObject({ runs: [], stopped: 'status 400' })
+  expect(f.rows.filter(row => row.event === 'prune-off').map(row => row.reason)).toEqual(['status 400, full 200'])
+  expect(f.toasts).toHaveLength(1)
+})
+
 fetchTest('a_failed_undo_write_drops_the_refused_run_from_disk_and_memory', async f => {
   const rename = f.$.fs.rename
   f.$.fs.rename = async (from, to) => {
@@ -156,20 +188,33 @@ fetchTest('a_failed_undo_write_drops_the_refused_run_from_disk_and_memory', asyn
   expect(await loadState(f.$)).toMatchObject({ runs: [], stopped: 'status 400' })
 })
 
-fetchTest('a refused mark is not retried or added on the next request', async f => {
-  answers.push(400)
+fetchTest('a refusal that the bare body gets too leaves the mark on', async f => {
+  answers.push(400, 400)
   expect((await send(f, messages)).value.status).toBe(400)
-  expect(sent).toHaveLength(1)
-  expect(sent[0]).not.toBe(given[0])
+  expect(sent[1]).toBe(given[0])
+  expect(pruneOff(await loadState(f.$))).toBeUndefined()
   await send(f, messages)
-  expect(sent[1]).toBe(given[1])
+  expect(sent[2]!.init.body).toBe(sent[0]!.init.body)
+})
+
+fetchTest('a refused mark goes again without it, and the next request omits it', async f => {
+  answers.push(400)
+  expect((await send(f, messages)).value.status).toBe(200)
+  expect(sent).toHaveLength(2)
+  expect(sent[0]).not.toBe(given[0])
+  expect(sent[1]).toBe(given[0])
+  expect(pruneOff(await loadState(f.$))).toContain('only manual jumps run')
+  await settle()
+  expect(f.rows.at(-1)).toMatchObject({ event: 'prune-skip', reason: 'mark-refused 400' })
+  await send(f, messages)
+  expect(sent[2]).toBe(given[1])
   expect((await loadState(f.$)).off).toBeUndefined()
   await jump(f)
   expect((await loadState(f.$)).runs).toHaveLength(1)
-  expect((sent[2]!.init.body as string).match(/cache_control/g)).toHaveLength((given[2]!.init.body as string).match(/cache_control/g)!.length)
+  expect((sent[3]!.init.body as string).match(/cache_control/g)).toHaveLength((given[2]!.init.body as string).match(/cache_control/g)!.length)
 })
 
-fetchTest('a_jump_between_the_send_and_a_400_stops_the_resend', async f => {
+fetchTest('a_jump_between_the_send_and_a_400_resends_only_the_engines_body', async f => {
   f.files.set(CONFIG, JSON.stringify({ pruneEnabled: true }))
   let started!: () => void, finish!: (result: { value: { status: number } }) => void
   const sending = new Promise<void>(resolve => { started = resolve })
@@ -188,7 +233,8 @@ fetchTest('a_jump_between_the_send_and_a_400_stops_the_resend', async f => {
     await jump(f)
     finish({ value: { status: 400 } })
     expect(await pending).toEqual({ value: { status: 400 } })
-    expect(requests).toHaveLength(1)
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toBe(event)
     expect(await loadState(f.$)).toMatchObject({ runs: [expect.objectContaining({ first: 't1' })] })
     expect((await loadState(f.$)).off).toBeUndefined()
   } finally {

@@ -6,7 +6,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { sessionTtl } from './cache'
 import { type Config, CUT_KEYS, COMPACT_LEVELS, PRUNE_LEVELS, claudeDir, configBroken, configNotes, configPath, levelOf, onWindows, readConfig, writeKey, WINDOWS_TEXT } from './config'
 import { logError } from './events'
-import { dropSettings, hookTime, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
+import { dropSettings, hookTime, pruneOff, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
 import { thresholdOf } from './flow'
 import { notInEffect } from './noeffect'
 import { clearOff, openPanel } from './panel'
@@ -36,7 +36,7 @@ export function statusText(cfg: Config, tokens: number, ttl: Ttl, window = 0): s
 export const NO_REQUEST_TEXT = ' The hook saw no model request in this session yet: if the next prompt changes nothing, contextmon has no seat (see “Seat” in the repository README).'
 
 export function sessionText(seen: { all: number; checked: number; main: number }, state: PruneState, time = hookTime()): string {
-  const off = state.off ?? state.stopped
+  const off = pruneOff(state)
   return ` This session: ${state.runs.length} runs replaced; ${seen.all} model requests seen; ${seen.main} main-loop bodies of ${seen.checked} checked${off === undefined ? '' : `; prune off: ${off}`}${seen.all && time.count ? `; hook time p95 ${time.p95Ms} ms` : ''}.`
 }
 

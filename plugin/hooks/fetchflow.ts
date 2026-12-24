@@ -929,7 +929,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
       const undone = await queue(async () => {
         const state = await loadState($)
         const i = state.runs.findIndex(run => run.first === r.first)
-        if (i < 0) return false
+        if (i < 0) return undefined
         const gone = new Set(state.runs.slice(i).map(run => run.first))
         const cuts = state.cuts?.filter(c => c.run === undefined || !gone.has(c.run))
         const restored = { ...state, cuts: cuts?.length ? cuts : undefined, runs: state.runs.slice(0, i), flag: undefined, stopped: `status ${status}` }
@@ -938,36 +938,70 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
         await writeState($, restored).catch(() => dropStateFile($))
         if (unsent === r.first) unsent = undefined
         if (i === 0) await dropTags($)
-        void logEvent($, 'prune-off', 0, `status ${status}`)
-        $.ui.toast(`contextmon: the API refused a jump (status ${status}). The jump is undone and the prune makes no new jump in this session.`)
-        return true
+        return { before: state, after: restored }
       })
       if (undone) {
         dropJump()
-        checkAbort()
-        // shortcut: this retry books its cost and no saving of the runs that stay; measure it as a first send when prune-status events show in the log.
-        const retry = await rewrite($, text, agent)
-        if (retry && 'deny' in retry) {
-          await giveUp($, retry.deny, text)
-          checkAbort()
-          return next(e)
+        let tries = `status ${status}`, reported = false
+        const stopJumps = () => {
+          if (reported) return
+          reported = true
+          void logEvent($, 'prune-off', 0, tries)
+          try {
+            $.ui.toast(`contextmon: the API refused a jump (status ${status}). The jump is undone and the prune makes no new jump in this session.`)
+          } catch { /* A toast must not stop the request. */ }
         }
-        checkAbort()
-        const kept = retry && 'body' in retry
-        const again = await next(kept ? withBody(e, retry.body) : e)
-        const second = again.value?.status
-        if (!kept || (second !== 400 && second !== 422) || overflow(again.value)) return again
-        // The runs that stay can carry the fault: the engine's body goes out 1 time, and when it passes the session sends it from now on.
-        checkAbort()
-        let whole: R
+        // The engine's own body was refused too, so the jump was not the cause: it comes back, and jumps go on. A jump that is at fault is undone again as soon as the engine's body passes.
+        const keepJump = () => queue(async () => {
+          const { before, after } = undone
+          const now = await loadState($)
+          if (now.stopped !== after.stopped || now.runs.length !== after.runs.length) return
+          const back = { ...now, runs: before.runs, cuts: before.cuts, stopped: before.stopped }
+          await setMemory($, back)
+          await writeState($, back).catch(() => dropStateFile($))
+          unsent ??= r.first
+          reported = true
+          void logEvent($, 'prune-status', 0, tries + ', jump kept')
+        })
         try {
-          whole = await next(e)
-        } catch {
-          return again
+          checkAbort()
+          // shortcut: this retry books its cost and no saving of the runs that stay; measure it as a first send when prune-status events show in the log.
+          const retry = await rewrite($, text, agent)
+          if (retry && 'deny' in retry) {
+            stopJumps()
+            await giveUp($, retry.deny, text)
+            checkAbort()
+            return next(e)
+          }
+          checkAbort()
+          const kept = retry && 'body' in retry
+          const again = await next(kept ? withBody(e, retry.body) : e)
+          const second = again.value?.status
+          tries += `, ${kept ? 'undone' : 'full'} ${second ?? '-'}`
+          if ((second !== 400 && second !== 422) || overflow(again.value)) return again
+          if (!kept) {
+            await keepJump().catch(() => undefined)
+            return again
+          }
+          // The runs that stay can carry the fault: the engine's body goes out 1 time, and when it passes the session sends it from now on.
+          checkAbort()
+          let whole: R
+          try {
+            whole = await next(e)
+          } catch {
+            return again
+          }
+          const third = whole.value?.status
+          tries += `, full ${third ?? '-'}`
+          if (third === 400 || third === 422) await keepJump().catch(() => undefined)
+          else if (third !== undefined && third < 400) {
+            stopJumps()
+            await releaseRefused(true)
+          }
+          return whole
+        } finally {
+          stopJumps()
         }
-        const third = whole.value?.status
-        if (third !== undefined && third < 400) await releaseRefused(true)
-        return whole
       }
     }
     const id = await $.session.id()
@@ -977,8 +1011,26 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     }
     return res
   }
-  noMark = true
-  return res
+  if (noResend === '1') return res
+  // Only the extra mark differs from the engine's body: that body goes out 1 time, and only when it passes was the mark the cause.
+  checkAbort()
+  let bare: R
+  try {
+    bare = await next(e)
+  } catch {
+    return res
+  }
+  const second = bare.value?.status
+  if (second !== undefined && second < 400) {
+    noMark = true
+    void logEvent($, 'prune-skip', 0, `mark-refused ${status}`)
+  }
+  return bare
+}
+
+/** Why no automatic jump runs in this session, if so. */
+export function pruneOff(state: PruneState): string | undefined {
+  return state.off ?? state.stopped ?? (noMark ? 'the API refused its cache mark, so only manual jumps run' : undefined)
 }
 
 export function requestDry($: EngineInterface): Promise<string> {
