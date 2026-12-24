@@ -193,6 +193,16 @@ test('a subagent turn end leaves the pane alone; a main one refreshes it', async
   expect(b.panesAsked).toBeGreaterThan(0)
 })
 
+test('the pane counts the sessions whose prune stopped by itself in the last 7 days', async ($, on) => {
+  const row = (day: number, session: string, reason?: string) => JSON.stringify({ ts: `2026-12-${day}T00:00:00.000Z`, session, event: 'prune-off', tokens: 0, reason })
+  engine(on, { stopRows: [row(10, 'old', 'shape'), row(19, 'a', 'write'), row(20, 'a', 'status 400'), row(21, 'b', 'mark-refused 400'), row(21, 'by-command'), '{"torn'].join('\n') })
+  on('clock.now', () => ({ value: Date.parse('2026-12-22T00:00:00.000Z') }) as never)
+  await bind($)
+  const ui = await mount($)
+  await settle()
+  expect(await ui.find({ type: 'Text', text: 'Prune stopped by itself in 2 sessions of the last 7 days, latest reason: mark-refused 400.' })).toBeDefined()
+})
+
 test('the pane says why no automatic jump runs in this session', async ($, on) => {
   const b = engine(on)
   dropMemory()

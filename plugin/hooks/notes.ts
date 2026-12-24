@@ -1,4 +1,5 @@
 import { blocksOf, estimate, hasResults, isRider, keepsCall, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
+import type { StoredRun } from '../types'
 
 export const archiveLines = (text: string): string[] => text.split(/\r\n|[\r\n]/).map(line => '| ' + line)
 
@@ -16,8 +17,7 @@ export function unwrapNote(note: string): string {
 }
 
 export type Call = { id: string; tool: string; input: Record<string, unknown>; result: string }
-export type RunPlan = { first: string; last: string; note: string; copies?: number; kept?: true; drop?: number[] }
-export type JumpPlan = { runs: RunPlan[]; fileText: string; calls: number; tokens: number }
+export type JumpPlan = { runs: StoredRun[]; fileText: string; calls: number; tokens: number }
 
 export function shortText({ tool, input, result }: Call): string {
   const collapse = (text: string) => text.replace(/\s+/g, ' ')
@@ -80,7 +80,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
       lastPlain.set(JSON.stringify(m), i)
     }
   })
-  const plans = runs.map((run): RunPlan => {
+  const plans = runs.map((run): StoredRun => {
     const removed = messages.slice(run.start, run.end)
     const drop: number[] = []
     let rider = 0

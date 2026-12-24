@@ -31,6 +31,29 @@ export function logEvent($: EngineInterface, event: EventName, tokens: number, r
   return tail
 }
 
+// The log holds few such rows, but a command reads the file, because it can reach 16 MiB.
+const STOPS = 'grep -hE -- \'"event":"prune-(off|release)"|"reason":"mark-refused \' "$1" | tail -n 500'
+
+/** The sessions whose prune stopped by itself in the last 7 days and the latest reason; undefined for none or a failed read. A release by command has no reason and does not count. */
+export async function recentStops($: EngineInterface): Promise<{ sessions: number; reason: string } | undefined> {
+  try {
+    const since = (await $.clock.now()) - 7 * 86_400_000
+    const { stdout } = await $.process.run(['sh', '-c', STOPS, 'sh', `${await claudeDir($)}/contextmon/events.jsonl`], RUN)
+    const rows = stdout.split('\n').flatMap(line => {
+      try {
+        const row = JSON.parse(line) as { ts?: unknown; session?: unknown; reason?: unknown } | null
+        return typeof row?.ts === 'string' && typeof row.session === 'string' && typeof row.reason === 'string' && Date.parse(row.ts) >= since ? [{ session: row.session, reason: row.reason }] : []
+      } catch {
+        return []
+      }
+    })
+    return rows.length ? { sessions: new Set(rows.map(r => r.session)).size, reason: rows.at(-1)!.reason } : undefined
+  } catch (err) {
+    logError($, `contextmon: the log's prune stops: ${err}`)
+    return undefined
+  }
+}
+
 export function logError($: EngineInterface, text: string): void {
   $.ui.log(text, { to: 'debug' })
 }

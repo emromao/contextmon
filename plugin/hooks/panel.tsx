@@ -5,7 +5,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import type { PanelView, SavedSpan } from '../types'
 import { type Config, PRUNE_LEVELS, COMPACT_LEVELS, levelOf, writeKeys, EXPERIMENTAL, CUT_KEYS, checked, DEFAULTS, RANGES, readConfig, writeKey } from './config'
-import { logError } from './events'
+import { logError, recentStops } from './events'
 import { dropSettings, hookTime, pruneOff, requestsSeen } from './fetchflow'
 import { ineffectiveHints } from './noeffect'
 import { loadState } from './prunestate'
@@ -161,9 +161,9 @@ const message = (err: unknown): string => err instanceof Error ? err.message : S
 
 /** Rereads the file and the session's state into the pane's value, which redraws it; `keepOpen` keeps the open option list. */
 export async function refresh($: EngineInterface, keepOpen = true): Promise<void> {
-  const [cfg, saved, state] = await Promise.all([readConfig($), readSaved($), loadState($)])
+  const [cfg, saved, state, stops] = await Promise.all([readConfig($), readSaved($), loadState($), recentStops($)])
   const off = pruneOff(state)
-  const next: PanelView = { cfg, hints: await ineffectiveHints($, cfg), seen: requestsSeen(await $.session.id()).all, time: hookTime(), ...(saved === undefined ? {} : { saved }), ...(off === undefined ? {} : { off }) }
+  const next: PanelView = { cfg, hints: await ineffectiveHints($, cfg), seen: requestsSeen(await $.session.id()).all, time: hookTime(), ...(saved === undefined ? {} : { saved }), ...(off === undefined ? {} : { off }), ...(stops === undefined ? {} : { stops }) }
   await update($, view, prev => keepOpen && prev?.open !== undefined ? { ...next, open: prev.open } : next)
 }
 
@@ -413,6 +413,7 @@ export function registerPanel(on: On): void {
           {close('close-bottom')}
         </Box>
         {v.off === undefined ? null : <Text color={CHANGED_FG}>{`Prune off in this session: ${v.off}.`}</Text>}
+        {v.stops === undefined ? null : <Text color={CHANGED_FG}>{`Prune stopped by itself in ${v.stops.sessions} session${v.stops.sessions === 1 ? '' : 's'} of the last 7 days, latest reason: ${v.stops.reason}.`}</Text>}
         {v.seen === 0 ? (
           <Box marginTop={1}>
             <Text color={CHANGED_FG}>Prune inactive: no model request seen in this session (see “Seat” in the repository README).</Text>

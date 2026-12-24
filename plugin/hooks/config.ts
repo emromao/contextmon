@@ -138,11 +138,6 @@ export function configNotes(text: string | undefined): string[] {
     : !retired(key) && !(converted && (oldKeys as readonly string[]).includes(key)))
 }
 
-/** The file's text with `key` set to `value`, every other key kept; throws for a value `checked` refuses. */
-export function withKey(text: string | undefined, key: keyof Config, value: unknown): string {
-  return merged(text, { [key]: requiredValue(key, value) })
-}
-
 /** The file's keys plus `valid`; the first token key written carries the converted old level, else the conversion stops, and the old keys go. */
 function merged(text: string | undefined, valid: Record<string, unknown>): string {
   const old = objectOf(text)

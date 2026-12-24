@@ -1,11 +1,18 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, dropConfig, DEFAULTS, EXPERIMENTAL, onWindows, parseConfig, readConfig, withKey, writeKey } from '../hooks/config'
+import { type Config, LEVELS, COMPACT_LEVELS, PRUNE_LEVELS, levelOf, writeKeys, checked, configBroken, configNotes, claudeDir, dropConfig, DEFAULTS, EXPERIMENTAL, onWindows, parseConfig, readConfig, writeKey } from '../hooks/config'
 import { fake } from './fake'
 import { a, call, fetchTest, given, send, sent, u } from './fetchhelp'
 
 const CONFIG = '/h/.claude/contextmon/config.json'
+
+/** The config file's text after 1 key is written over `text`. */
+async function written(text: string | undefined, key: keyof Config, value: unknown): Promise<string> {
+  const t = fake({ files: text === undefined ? {} : { [CONFIG]: text } })
+  await writeKey(t.$, key, value)
+  return t.files.get(CONFIG)!
+}
 
 test('claudeDir: resolves a relative dir against an absolute PWD', async () => {
   for (const [dir, pwd, expected] of [
@@ -133,21 +140,20 @@ test('parseConfig: good values are kept, a bad value reads as its default', () =
   expect(parseConfig('{"cpcThresholdTokens":1e9}').cpcThresholdTokens).toBe(200000)
 })
 
-test('withKey: the first token key on an old level file carries the converted level', () => {
+test('writeKey: the first token key on an old level file carries the converted level', async () => {
   const old = '{"cpcThresholdPct":30,"cpcRemindPts":10,"cpcUrgencyPts":20,"cpcWorkflowPts":3}'
-  const next = withKey(old, 'cpcRemindTokens', 25000)
+  const next = await written(old, 'cpcRemindTokens', 25000)
   expect(parseConfig(next)).toMatchObject({ cpcThresholdTokens: 300000, cpcRemindTokens: 25000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 })
-  expect(JSON.parse(withKey(next, 'cpcRemindTokens', 30000)).cpcThresholdTokens).toBe(300000)
+  expect(JSON.parse(await written(next, 'cpcRemindTokens', 30000)).cpcThresholdTokens).toBe(300000)
   // The old keys go with the write; a file converted before that rule still holds them.
   expect(Object.keys(JSON.parse(next)).filter(key => /Pct$|Pts$/.test(key))).toEqual([])
   expect(configNotes(JSON.stringify({ ...JSON.parse(old), ...JSON.parse(next) }))).toEqual([])
 })
 
-test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses a bad value', () => {
-  expect(JSON.parse(withKey('{"other":1,"cpcThresholdTokens":20000}', 'cpcThresholdTokens', 300000))).toEqual({ other: 1, cpcThresholdTokens: 300000 })
-  expect(withKey(undefined, 'cpcEnabled', false)).toBe('{\n  "cpcEnabled": false\n}\n')
-  expect(JSON.parse(withKey('[]', 'cpcEnabled', true))).toEqual({ cpcEnabled: true })
-  expect(() => withKey('{}', 'cpcThresholdTokens', 0)).toThrow('contextmon: cpcThresholdTokens is not valid')
+test('writeKey: sets 1 key, keeps the others, starts a missing file, refuses a bad value', async () => {
+  expect(JSON.parse(await written('{"other":1,"cpcThresholdTokens":20000}', 'cpcThresholdTokens', 300000))).toEqual({ other: 1, cpcThresholdTokens: 300000 })
+  expect(await written(undefined, 'cpcEnabled', false)).toBe('{\n  "cpcEnabled": false\n}\n')
+  await expect(written('{}', 'cpcThresholdTokens', 0)).rejects.toThrow('contextmon: cpcThresholdTokens is not valid')
 })
 
 test('writeKey: writes a temp file, then renames it over the config file', async () => {
@@ -196,13 +202,13 @@ test('writeKeys validates the batch before writing and keeps unknown keys', asyn
   expect(t.runs).toHaveLength(1)
   expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ future: 2, cpcEnabled: false, cpcThresholdTokens: 300000 })
 })
-test('the keys of the removed tool output shortening read as no setting, with no note, and stay in the file', () => {
+test('the keys of the removed tool output shortening read as no setting, with no note, and stay in the file', async () => {
   const old = { shortenJson: true, shortenJsonTable: true, shortenMinChars: 6000, shortenMinLines: 120, shortenMinGain: 10, ['shorten' + 'Level']: 'high' }
   const text = JSON.stringify({ ...old, future: 1 })
   expect(parseConfig(text)).toEqual(DEFAULTS)
   expect(Object.keys(DEFAULTS).filter(key => key.startsWith('shorten'))).toEqual([])
   expect(configNotes(text)).toEqual(['future'])
-  expect(JSON.parse(withKey(text, 'cpcEnabled', false))).toEqual({ ...old, future: 1, cpcEnabled: false })
+  expect(JSON.parse(await written(text, 'cpcEnabled', false))).toEqual({ ...old, future: 1, cpcEnabled: false })
 })
 
 test('invalid JSON and failed reads turn contextmon off', async () => {
