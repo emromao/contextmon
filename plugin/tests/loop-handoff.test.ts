@@ -100,9 +100,11 @@ test('loop_handoff_refuses: 2 requests pass, the next gives one brief and log wi
   noteMainStep()
   expect(await Promise.all([k.read(), k.read()])).toEqual([DENY, REPEAT])
   await settle()
-  expect(k.logs.map(l => [l.event, l.tool, l.agent, l.calls, l.tokens])).toEqual([['handoff-stop', 'Read', undefined, '3', 50_000]])
+  expect(k.logs.map(l => [l.event, l.reason, l.tool, l.agent, l.calls, l.tokens])).toEqual([['handoff-stop', 'Read', 'Read', undefined, '3', 50_000]])
   noteMainStep()
-  expect(await k.read()).toEqual(DENY)
+  expect(await k.bash('kubectl -n prod logs pod-1 | tail')).toEqual(DENY)
+  await settle()
+  expect(k.logs.at(-1)).toMatchObject({ event: 'handoff-stop', reason: 'kubectl logs', tool: 'Bash' })
 })
 
 test('loop_handoff_nudge: after the target the first read carries 1 note, once per count; a new prompt gives it again', async () => {
@@ -243,6 +245,16 @@ test('loop_handoff_brief: a scout brief without Stop: is refused naming Stop, a 
   expect(k.logs.map(l => [l.event, l.tool])).toEqual([['handoff-brief', 'Agent']])
 })
 
+test('loop_handoff_brief: 1 refusal at most per prompt, also after an edit; a new prompt checks again', async () => {
+  const k = guardEngine()
+  await k.submit()
+  expect(await k.agent('contextmon:scout', 'Goal: x')).toHaveProperty('deny')
+  await k.call({ tool: 'Edit' })
+  expect(await k.agent('contextmon:scout', 'Goal: x')).toEqual(RAN)
+  await k.submit()
+  expect(await k.agent('contextmon:scout', 'Goal: x')).toHaveProperty('deny')
+})
+
 test('loop_handoff_subagent: a subagent\'s reads never count', async () => {
   const k = guardEngine()
   await k.submit()
@@ -348,7 +360,7 @@ test('loop_handoff_stop: unknown Bash runs and Edit resets', async () => {
   await k.submit()
   await k.read(); noteMainStep()
   await k.read(); noteMainStep()
-  expect(await k.bash('npm install')).toEqual(RAN)
+  expect(await k.bash('make')).toEqual(RAN)
   expect(await k.bash('cat f')).toEqual(DENY)
   expect(await k.call({ tool: 'Edit' })).toEqual(RAN)
   expect(await k.read()).toEqual(RAN)

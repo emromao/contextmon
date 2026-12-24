@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { BRIEF_FIELDS, briefGaps, briefText, countable, handoffText, isWrite, provableRead } from '../hooks/handoff/count'
+import { BRIEF_FIELDS, briefGaps, briefText, countable, handoffText, isWrite, provableRead, readReason } from '../hooks/handoff/count'
 import { commands } from '../hooks/handoff/bash-parse'
 
 test('a 1 MB heredoc full of quotes is classed in linear time', () => {
@@ -345,4 +345,118 @@ test('briefGaps: a heading without a colon needs text below it', () => {
   const lines = '## Goal: x\n## Hypothesis: none\n## Known: x\n## Checks, in order\n'
   expect(briefGaps(lines + '## Stop\nx')).toEqual(['Checks'])
   expect(briefGaps(lines + 'read the logs\n## Stop\nx')).toEqual([])
+})
+
+test('briefGaps: labels inside a line, and a brief in a file', () => {
+  expect(briefGaps('Goal: x. Hypothesis: none. Known: y Checks: z Stop: w')).toEqual([])
+  expect(briefGaps('Check the pod. Goal: x Hypothesis: none\nKnown: y Checks:\n- a\nStop: w')).toEqual([])
+  // A field ends at the next label, so an empty one stays a gap.
+  expect(briefGaps('Goal: Hypothesis: none. Known: y Checks: z Stop:')).toEqual(['Goal', 'Stop'])
+  expect(briefGaps('Goal: x\nHypothesis: none\nKnown:\n- Checks: z\nStop: w')).toEqual(['Known'])
+  // Inside a line only a capitalised label with its colon counts.
+  expect(briefGaps('Goal: x hypothesis: none. Known y Checks: z Stop: w')).toEqual(['Hypothesis', 'Known'])
+  for (const prompt of ['Follow the brief in /tmp/x/pod.md.', 'BRIEF: notes/pod.txt', 'Read `/tmp/brief-pod.md`']) expect(briefGaps(prompt)).toEqual([])
+  for (const prompt of ['Follow the brief', 'Read /tmp/x/pod.md', 'The brief is in pod.md5', 'The brief is in pod.md/x']) expect(briefGaps(prompt).length).toBe(5)
+})
+
+// Each line: a program's commands that are provably reads, then those that count as writes.
+const TABLE: [string[], string[]][] = [
+  [
+    ['git log -3', 'git -C "$dir" status', 'git -c k=v diff', 'git --no-pager blame f', 'git tag', 'git tag -l', "git tag -l 'v*'", 'git tag --sort=-creatordate', 'git tag -n3', 'git tag --points-at HEAD', 'git branch --contains "$sha"', 'git branch -vv', 'git branch --sort -committerdate', 'git reflog HEAD -n 5', 'git ls-files', 'git rev-parse HEAD', 'git symbolic-ref --short HEAD', 'git --version'],
+    ['git tag v1', 'git tag -a v1 -m x', 'git tag -d v1', 'git tag -f v1', 'git branch --edit-description', 'git branch -f x HEAD', 'git config --edit', 'git config edit', 'git unknown-verb', 'git $verb x', 'git symbolic-ref HEAD refs/heads/x', 'git reflog drop', 'echo push | xargs git'],
+  ],
+  [
+    ['gh pr view 3', 'gh pr -R o/r list', 'gh run view 5 --log', 'gh issue list', 'gh api repos/o/r/pulls', 'gh api "repos/$r/pulls"', 'gh api -X GET search/issues -f q=x', 'gh auth status'],
+    ['gh pr merge 3', 'gh pr create', 'gh run rerun 5', 'gh release delete v1', 'gh api -X DELETE repos/o/r', 'gh api -XPOST repos/o/r', 'gh api --method=PATCH repos/o/r', 'gh api repos/o/r/issues -f title=x', 'gh api graphql --raw-field=query=x', 'gh api repos/o/r --input f'],
+  ],
+  [
+    ['docker ps -a', 'docker logs c', 'docker -H tcp://h images', 'docker compose -f f.yml ps', 'docker compose --profile p logs web', 'docker container ls', 'docker image inspect i', 'docker volume ls', 'docker network inspect n', 'docker system df', 'docker context ls', 'docker exec c cat /etc/x', 'podman ps', 'podman inspect c', 'podman images'],
+    ['docker compose -f f.yml up -d', 'docker system prune -af', 'docker compose restart', 'docker container rm c', 'docker image prune', 'docker volume rm v', 'docker network create n', 'docker context use c', 'docker tag a b', 'docker cp a c:/b', 'docker update c', 'podman system reset', 'podman pod rm p'],
+  ],
+  [
+    ['kubectl get pods', 'kubectl -n ps get pods', 'kubectl --context "$c" describe pod p', 'kubectl --namespace="$ns" logs p', 'kubectl top pod', 'kubectl explain pod', 'kubectl events', 'kubectl diff -f f', 'kubectl version', 'kubectl api-resources', 'kubectl cluster-info', 'kubectl config view', 'kubectl config get-contexts', 'kubectl config current-context', 'kubectl rollout status deploy/x', 'kubectl rollout -n ns history deploy/x', 'kubectl auth can-i get pods'],
+    ['kubectl rollout restart deploy/x', 'kubectl rollout undo deploy/x', 'kubectl config use-context c', 'kubectl config set-context c', 'kubectl debug p', 'kubectl certificate approve c', 'kubectl auth reconcile -f f', 'kubectl -n get delete pod p'],
+  ],
+  [
+    ['helm list', 'helm -n ns status r', 'helm get values r', 'helm template c', 'helm repo list'],
+    ['helm repo add n u', 'helm push c r', 'helm test r', 'helm dependency update'],
+  ],
+  [
+    ['systemctl', 'systemctl status x', 'systemctl --user show x', 'systemctl cat x', 'systemctl -M m list-units', 'systemctl -H h is-active x', 'systemctl list-timers --all', 'systemctl --failed'],
+    ['systemctl reboot', 'systemctl kill x', 'systemctl -M status reboot', 'systemctl poweroff', 'systemctl edit x', 'systemctl set-property x a=b', 'systemctl reset-failed'],
+  ],
+  [
+    ['aws s3 ls s3://b', 'aws --profile p --region r ec2 describe-instances', 'aws ec2 --region r describe-instances', 'aws iam list-users', 'aws s3api head-object --bucket b', 'aws sts get-caller-identity', 'aws logs tail g', 'aws logs filter-log-events --log-group-name g', 'aws logs describe-log-groups'],
+    ['aws s3 rb s3://b', 'aws s3 mb s3://b', 'aws cloudformation deploy', 'aws s3api get-object --bucket b out', 'aws lambda add-permission', 'aws ecr batch-delete-image', 'aws $service list-x'],
+  ],
+  [
+    ['ip a', 'ip -br addr show', 'ip link show eth0', 'ip route list', 'ip addr ls', 'ip route get 1.1.1.1', 'ip -4 route'],
+    ['ip link set eth0 down', 'ip addr add 10.0.0.1/8 dev eth0', 'ip route del default', 'ip netns exec n ls', 'ip -batch f', 'ip route flush cache'],
+  ],
+  [
+    ['npm ls', 'npm view x versions', 'npm outdated', 'npm audit', 'npm config get registry', 'npm --prefix d list', 'npm run'],
+    ['npm install', 'npm ci', 'npm audit fix', 'npm config set a b', 'npm run build', 'npm version patch'],
+  ],
+  [
+    ['pip list', 'pip show x', 'pip3 freeze', 'pip check', 'pip config list'],
+    ['pip install x', 'pip3 uninstall x', 'pip config set a b', 'pip cache purge'],
+  ],
+  [
+    ['cargo tree', 'cargo metadata', 'cargo search x', 'cargo --version'],
+    ['cargo add x', 'cargo build', 'cargo publish', 'cargo constructor'],
+  ],
+  [
+    ['sort in.txt', 'sort -t o -k 2 in.txt', 'sort -u in.txt', 'yq .a f.yml', 'yq -o json . f.yml', 'yq -r .a f.yml', 'sed -n 1p f', "sed 's/a/b/' f", 'sed -E s/a/b/ f'],
+    ['sort -o out.txt in.txt', 'sort -oout.txt in.txt', 'sort -uo out.txt in.txt', 'sort --output=out.txt in.txt', 'sort --output out.txt in.txt', 'yq -i .a=1 f.yml', 'yq --inplace .a=1 f.yml', 'yq -yi .a=1 f.yml', 'sed -i.bak s/a/b/ f', 'sed --in-place s/a/b/ f'],
+  ],
+  [
+    ['find . -name x', 'find . -exec grep -l x {} +', 'find . -exec grep -l x {} \\;', 'find . -type f -execdir cat {} \\;', 'find . -exec cp {} /tmp/x \\;'],
+    ['find . -delete', 'find . -fprint out', 'find . -fprint0 out', 'find . -fprintf out %p', 'find . -fls out', 'find . -ok cat {} \\;', 'find . -exec rm {} +', 'find . -exec sed -i s/a/b/ {} +', 'find . -exec ./tool {} \\;', 'find . -exec $tool {} \\;', 'find . -exec cat {} \\; -exec rm {} \\;'],
+  ],
+  [
+    ['mv /tmp/a /tmp/b', 'mv -f /tmp/a /tmp/b /tmp/d/', 'mv -t /tmp/d /tmp/a', 'cp src/a.ts /tmp/a.ts', 'cp -t /tmp/d a b', 'cp --target-directory=/tmp/d a b', 'cp a "$TMPDIR/a"', 'tar xzf a.tgz -C /tmp/x', 'echo a > /tmp/a..b'],
+    ['mv src/a.ts /tmp/a.ts', 'mv "$src" /tmp/a.ts', 'mv -t src /tmp/a /tmp/b', 'mv --target-directory=src /tmp/a /tmp/b', 'cp -t src /tmp/a', 'cp -rtsrc a /tmp/b', 'cp --target-directory=src a /tmp/b', 'cp --target-directory src a /tmp/b', 'cp /tmp/a "$dest"', 'cp f /tmp/../home/u/f', 'mv /tmp/a /tmp/../home/u/f', 'mkdir /tmp/x/..', 'echo a > /tmp/../home/u/f', 'tar xzf a.tgz -C /tmp/../home/u'],
+  ],
+]
+
+test('read and write forms of each program', () => {
+  const wrong: string[] = []
+  for (const [reads, writes] of TABLE) {
+    for (const command of reads) if (isWrite(command) || !provableRead(command)) wrong.push(command + ': want a read')
+    for (const command of writes) if (!isWrite(command) || provableRead(command)) wrong.push(command + ': want a write')
+  }
+  expect(wrong).toEqual([])
+})
+
+test('an apostrophe in a heredoc body hides no later redirect', () => {
+  expect(isWrite("cat <<'EOF'\nit's\nEOF\n{ ls; } > 'out.txt'")).toBe(true)
+  expect(isWrite("cat <<'EOF'\nit's\nEOF\n{ ls; } > '/tmp/out.txt'")).toBe(false)
+  expect(isWrite("cat <<'EOF'\nit's a > b\nEOF\necho 'x'")).toBe(false)
+  expect(isWrite('cat <<-EOF\n\tsay "a\n\tEOF\n{ ls; } > "out.txt"')).toBe(true)
+})
+
+test('a find -exec nested past 16 levels stays unread', () => {
+  expect(commands('find . -exec '.repeat(16) + 'ls {} +')?.at(-1)?.name).toBe('ls')
+  expect(provableRead('find . -exec '.repeat(16) + 'ls {} +')).toBe(true)
+  expect(commands('find . -exec '.repeat(17) + 'ls {} +')).toBeUndefined()
+  expect(provableRead('find . -exec '.repeat(17) + 'ls {} +')).toBe(false)
+})
+
+test('readReason holds the program and the table\'s own verb, no argument text', () => {
+  const cases: [string, string][] = [
+    ['cat /etc/secret', 'cat'],
+    ['git -C /secret log --grep secret | head', 'git log'],
+    ['git tag -l secret', 'git tag'],
+    ['kubectl -n secret rollout status deploy/secret', 'kubectl rollout status'],
+    ['docker compose -f secret ps', 'docker compose ps'],
+    ['aws ec2 describe-secret', 'aws describe-*'],
+    ['aws s3 ls s3://secret', 'aws s3 ls'],
+    ['systemctl is-secret x', 'systemctl is-*'],
+    ['ip addr show secret', 'ip show'],
+    ['gh api repos/secret', 'gh api'],
+    ['git --version', 'git'],
+  ]
+  for (const [command, reason] of cases) expect(readReason(command)).toBe(reason)
+  expect(readReason('git secret')).toBe('git')
+  expect(readReason('./secret x')).toBeUndefined()
 })
