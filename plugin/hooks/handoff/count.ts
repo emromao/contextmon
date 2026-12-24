@@ -1,74 +1,250 @@
 // Loop handoff counts model requests with reads. At the stop a Bash call is refused only when
-// every command is a known read; any other Bash call runs. The write verbs come from contextmon's shell parser
+// every command is a known read; any other Bash call runs. The commands come from contextmon's shell parser
 // (bash-parse.ts): every command of a pipe or list is a Cmd of its own, and one
-// write among them makes the whole call a write. Redirects are matched on the
+// write among them makes the whole call a write. For a program with verbs (git, docker) only a verb in its
+// read table is a read. Redirects are matched on the
 // source with quoted spans and heredoc bodies dropped: their `>` is data (a
 // python body, a jq filter), and a command with no name word (`> out.txt echo
 // hi`) is dropped by the parser, so the source is the only place a leading
 // redirect shows. What the parser proves a shell executes again (a `bash -c`
 // string, a heredoc fed to sh) is scanned from that command's own text. Output
-// aimed at a temp dir is scratch, not a change: a redirect, mkdir, tee, cp or
-// mv whose every target is under /tmp, $TMPDIR or $TMP counts as a read; `rm`
+// aimed at a temp dir is scratch, not a change: a redirect, mkdir, tee or cp whose every
+// target, or an mv whose every operand, is under /tmp, $TMPDIR or $TMP counts as a read; `rm`
 // never does. A command name in the caller's always-a-write set is a write, and so
 // is an interpreter whose script's basename is in that set.
 // shortcut: this parser does not follow a printf piped to sh (`printf 'git %s f' add | sh`), so that write counts as a read; add a printf case if a real loop hits it.
-import { commands, type Cmd } from './bash-parse'
+import { COMPOSE_GLOBAL, CONTAINER_GLOBAL, commands, skipOptions, type Cmd, type Wrapper } from './bash-parse'
 
 export const BRIEF_FIELDS = ['Goal', 'Hypothesis', 'Known', 'Checks', 'Stop'] as const
 
-const READ_NAMES = new Set(('cat head tail less more grep egrep fgrep rg ag ls tree fd wc stat file du df nl sort uniq cut tr awk jq yq diff cmp comm column xxd od hexdump strings basename dirname realpath readlink pwd echo printf date env printenv which whereis type id whoami hostname uname ps pgrep free uptime lsof ss netstat ip dig nslookup host ping journalctl dmesg test [ true false sleep md5sum sha1sum sha256sum zcat zgrep bat tac rev cd pushd popd export ' +
-  'git kubectl helm docker podman systemctl aws sed tar find tee mkdir cp mv').split(' '))
+const words = (text: string): string[] => text.split(' ')
+
+/**
+ * The verbs of a program that read; any other verb counts as a write. `options`: the options before a verb that take a
+ * value. `groups`: the verbs under a group word (docker's `image ls`), where `-` is the group with no verb, and the group
+ * `*` is any word (an aws service, an ip object). An entry that ends in `*` matches by its start.
+ */
+type Verbs = { options: Wrapper; reads: string[]; groups?: Map<string, string[]> }
+const groups = (table: Record<string, string>) => new Map(Object.entries(table).map(([name, verbs]) => [name, words(verbs)]))
+
+const DOCKER: Verbs = {
+  options: { short: CONTAINER_GLOBAL.short + COMPOSE_GLOBAL.short, long: [...CONTAINER_GLOBAL.long, ...COMPOSE_GLOBAL.long] },
+  reads: words('ps images logs inspect top stats port diff events history info version search help'),
+  groups: groups({
+    compose: 'ps ls logs config top images events port stats version',
+    container: 'ls list ps logs inspect top stats port diff',
+    image: 'ls list inspect history',
+    volume: 'ls list inspect',
+    network: 'ls list inspect',
+    system: 'df info events',
+    context: 'ls list inspect show',
+    service: 'ls list ps logs inspect',
+    stack: 'ls list ps services config',
+    node: 'ls list ps inspect',
+    secret: 'ls list inspect',
+    config: 'ls list inspect',
+    plugin: 'ls list inspect',
+    buildx: 'ls du inspect version',
+    manifest: 'inspect',
+    pod: 'ls list ps logs inspect top stats',
+  }),
+}
+const PIP: Verbs = {
+  options: { short: '', long: words('--python --log --proxy --cache-dir --cert --client-cert --timeout --retries') },
+  reads: words('list show freeze check index inspect hash debug help'),
+  groups: groups({ config: 'list get debug', cache: 'dir info list' }),
+}
+const VERBS = new Map<string, Verbs>(Object.entries({
+  git: {
+    options: { short: 'Cc', long: words('--git-dir --work-tree --namespace --config-env --super-prefix --attr-source --ref') },
+    reads: words('log show status diff grep blame annotate shortlog describe whatchanged range-diff cherry rev-parse rev-list ls-files ls-tree ls-remote cat-file for-each-ref show-ref show-branch name-rev merge-base merge-tree diff-tree diff-index diff-files count-objects var check-ignore check-attr check-mailmap check-ref-format verify-commit verify-tag verify-pack fsck version help'),
+    groups: groups({
+      worktree: '- list',
+      remote: '- show get-url',
+      lfs: '- status ls-files env logs locks version',
+      submodule: '- status summary',
+      notes: '- list show',
+      stash: 'list show',
+      'sparse-checkout': 'list',
+      bisect: 'log',
+      bundle: 'verify list-heads',
+      rerere: 'status diff remaining',
+    }),
+  },
+  gh: {
+    options: { short: 'R', long: words('--repo --hostname') },
+    reads: words('status version help'),
+    groups: groups({
+      pr: 'list ls view status checks diff',
+      issue: 'list ls view status',
+      repo: 'list ls view',
+      run: 'list ls view watch',
+      workflow: 'list ls view',
+      release: 'list ls view',
+      gist: 'list ls view',
+      project: 'list ls view field-list item-list',
+      ruleset: 'list ls view check',
+      search: 'code commits issues prs repos',
+      variable: 'list ls get',
+      config: 'list ls get',
+      auth: 'status',
+      label: 'list ls',
+      secret: 'list ls',
+      cache: 'list ls',
+      org: 'list ls',
+      alias: 'list ls',
+      extension: 'list ls search',
+      'ssh-key': 'list ls',
+      'gpg-key': 'list ls',
+    }),
+  },
+  docker: DOCKER,
+  podman: DOCKER,
+  kubectl: {
+    options: { short: 'nsv', long: words('--namespace --context --kubeconfig --cluster --user --server --token --as --as-group --as-uid --request-timeout --cache-dir --certificate-authority --client-certificate --client-key --tls-server-name --username --password --profile --profile-output --log-flush-frequency --vmodule') },
+    reads: words('get describe logs top explain events diff version api-resources api-versions cluster-info kustomize options wait help'),
+    groups: groups({
+      config: 'view get-contexts current-context get-clusters get-users',
+      rollout: 'status history',
+      auth: 'can-i whoami',
+      plugin: 'list',
+    }),
+  },
+  helm: {
+    options: { short: 'n', long: words('--namespace --kube-context --kubeconfig --kube-apiserver --kube-token --registry-config --repository-cache --repository-config --burst-limit --qps') },
+    reads: words('list ls status history hist template lint version env verify help'),
+    groups: groups({
+      get: 'all hooks manifest metadata notes values',
+      show: 'all chart crds readme values',
+      inspect: 'all chart crds readme values',
+      search: 'hub repo',
+      repo: 'list ls',
+      plugin: 'list ls',
+      dependency: 'list ls',
+    }),
+  },
+  systemctl: {
+    options: { short: 'MHtpPnos', long: words('--machine --host --type --state --property --lines --output --signal --root --image --job-mode --kill-whom --what --timestamp --when') },
+    reads: words('status show cat list-* is-* get-default show-environment help'),
+  },
+  aws: {
+    options: { short: '', long: words('--profile --region --output --endpoint-url --query --ca-bundle --color --cli-read-timeout --cli-connect-timeout --cli-binary-format') },
+    reads: ['help'],
+    groups: groups({
+      '*': 'describe-* list-* head-* get-* help',
+      s3: 'ls',
+      logs: 'tail filter-log-events',
+      configure: 'list get',
+      dynamodb: 'query scan',
+    }),
+  },
+  ip: { options: { short: 'nf', long: [] }, reads: ['help'], groups: groups({ '*': '- show list ls get' }) },
+  npm: {
+    options: { short: 'wC', long: words('--prefix --workspace --registry --cache --userconfig --loglevel --audit-level --omit') },
+    reads: words('ls list ll la view info show v outdated search find explain why fund root prefix ping whoami get query doctor help'),
+    groups: groups({ audit: '- signatures', config: 'list ls get', pkg: 'get', run: '-', 'run-script': '-', version: '-', cache: 'ls', 'dist-tag': 'ls', owner: 'ls', token: 'list' }),
+  },
+  pip: PIP,
+  pip3: PIP,
+  cargo: {
+    options: { short: 'CZ', long: words('--config --color --manifest-path') },
+    reads: words('tree metadata search info pkgid locate-project read-manifest verify-project version help'),
+  },
+}))
+const READ_NAMES = new Set([...words('cat head tail less more grep egrep fgrep rg ag ls tree fd wc stat file du df nl sort uniq cut tr awk jq yq diff cmp comm column xxd od hexdump strings basename dirname realpath readlink pwd echo printf date env printenv which whereis type id whoami hostname uname ps pgrep free uptime lsof ss netstat dig nslookup host ping journalctl dmesg test [ true false sleep md5sum sha1sum sha256sum zcat zgrep bat tac rev cd pushd popd export sed tar find tee mkdir cp mv'), ...VERBS.keys()])
 const WRITE_NAMES = new Set(['rm', 'dd', 'touch', 'chmod', 'chown', 'ln', 'truncate', 'install', 'rmdir', 'shred', 'unlink', 'patch'])
-const GIT_WRITES = new Set(['commit', 'push', 'reset', 'checkout', 'merge', 'rebase', 'pull', 'fetch', 'switch', 'restore', 'clean', 'tag', 'am', 'apply', 'cherry-pick', 'revert', 'rm', 'mv', 'add', 'init', 'clone', 'gc', 'prune', 'update-ref', 'commit-tree', 'filter-branch', 'replace', 'bisect'])
-// git's global options whose value sits in the next word (`-C x`, `-c k=v`, `--git-dir x`); an
-// attached value (`-Cpath`, `--git-dir=x`) stays in its own word, so nothing after it is skipped.
-const GIT_GLOBAL_VALUE = /^(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))$/
-// A git subcommand whose action word decides the class: this action writes, any other action (or
-// none) is a read (`git worktree list`, bare `git remote`).
-const GIT_SUB_WRITES: Record<string, Set<string>> = {
-  worktree: new Set(['add', 'remove', 'move', 'prune', 'lock', 'unlock', 'repair']),
-  remote: new Set(['add', 'remove', 'rm', 'rename', 'set-url', 'set-head', 'prune', 'set-branches', 'update']),
-  reflog: new Set(['expire', 'delete']),
-  lfs: new Set(['install', 'track', 'untrack', 'push', 'pull', 'fetch', 'migrate', 'prune']),
+
+type Args = (string | undefined)[]
+// The flags of a `git branch` or `git tag` that lists; beside a flag of GIT_LISTS a plain word is a pattern or a commit, no new name.
+const GIT_LIST_FLAG = /^--(?:all|remotes|verbose|list|show-current|contains|no-contains|merged|no-merged|points-at|format|sort|column|no-column|color|no-color|abbrev|no-abbrev|ignore-case|omit-empty)(?:=.*)?$/s
+const GIT_LISTS = /^--(?:list|contains|no-contains|merged|no-merged|points-at)(?:=|$)/
+/** True when `git branch` or `git tag` only lists. `flags`: its short read flags; `lists`: those that take a pattern. */
+function gitLists(rest: Args, flags: RegExp, lists: RegExp): boolean {
+  let name = false
+  let listing = false
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]
+    if (!a?.startsWith('-')) name = true
+    else if (!flags.test(a) && !GIT_LIST_FLAG.test(a)) return false
+    else if (a === '--sort' || a === '--format') i += 1
+    else listing ||= lists.test(a) || GIT_LISTS.test(a)
+  }
+  return listing || !name
 }
-// The mirror: these actions read, every other action of the subcommand writes (`git submodule
-// update`); with `bare`, the subcommand with no action reads too (`git notes` lists, `git submodule`
-// shows its status), while bare `git stash` and `git sparse-checkout` write.
-const GIT_SUB_READS: Record<string, { words: Set<string>, bare?: boolean }> = {
-  submodule: { words: new Set(['status', 'summary']), bare: true },
-  notes: { words: new Set(['list', 'show']), bare: true },
-  'sparse-checkout': { words: new Set(['list']) },
-  stash: { words: new Set(['list', 'show']) },
+
+const GIT_CONFIG_READ = /^(?:-l|--(?:list|get|get-all|get-regexp|get-urlmatch|get-color|get-colorbool))$/
+const GIT_CONFIG_SCOPE = /^(?:-z|-f.+|--(?:global|system|local|worktree|show-origin|show-scope|null|name-only|includes|no-includes|bool|int|bool-or-int|path|expiry-date|(?:file|blob|type|default)=.*))$/s
+const GIT_CONFIG_VALUE = new Set(['-f', '--file', '--blob', '--type', '--default'])
+/** True when `git config` reads: a read flag, the action `get` or `list`, or a key (it holds a dot) with no value. */
+function gitConfigReads(rest: Args): boolean {
+  if (rest.some(a => a !== undefined && GIT_CONFIG_READ.test(a))) return true
+  const plain: Args = []
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]
+    if (!a?.startsWith('-')) plain.push(a)
+    else if (GIT_CONFIG_VALUE.has(a)) i += 1
+    else if (!GIT_CONFIG_SCOPE.test(a)) return plain[0] === 'get' || plain[0] === 'list'
+  }
+  return plain.length === 0 || plain[0] === 'get' || plain[0] === 'list' || (plain.length === 1 && plain[0]?.includes('.') === true)
 }
-// A branch write flag: a delete, rename, copy or an upstream change (`git branch -d old`, `-M`,
-// `-c`, `-C`, `-u`, `--delete`, `--move`, `--copy`, `--set-upstream-to`, `--unset-upstream`).
-const GIT_BRANCH_WRITE_FLAG = /^(?:-[dDmMCcu]|--(?:delete|move|copy|unset-upstream)|--set-upstream-to(?:=.*)?$)/
-// A branch read flag: a listing (`-a`, `-r`, `-v`, `-l`, `--list`, `--show-current`, `--contains`,
-// `--merged`, `--points-at`, `--format`, `--sort`, `--column`, `--no-column`); a pattern word after
-// `-l` or `--list` is no new branch.
-const GIT_BRANCH_READ_FLAG = /^(?:-[arvl]+$|--(?:list|show-current|contains|merged|no-merged|points-at|format|sort|column|no-column)(?:=.+)?$)/
-// A config read flag; `git config key` with no value reads the key too, key and value write it.
-const GIT_CONFIG_READ = new Set(['--get', '--get-all', '--get-regexp', '--list', '-l', '--show-origin'])
-const GIT_CONFIG_WRITE = new Set(['--unset', '--unset-all', '--add', '--replace-all', '--remove-section', '--rename-section'])
-// The action words of git config's new syntax: these read (`git config get user.name`,
-// `git config list`), every other action word writes (`git config set user.name x`).
-const GIT_CONFIG_GET = new Set(['get', 'list'])
-const GIT_CONFIG_SET = new Set(['set', 'unset', 'rename-section', 'remove-section', 'edit'])
-// The value of `--file`/`-f`/`--blob` is no key: attached it ends the flag's own word, apart it is
-// the next word.
-const GIT_CONFIG_VALUE = /^(?:--(?:file|blob)=|-f.)/
-const GIT_CONFIG_VALUE_NEXT = new Set(['--file', '--blob', '-f'])
-const KUBECTL_WRITES = new Set(['apply', 'edit', 'patch', 'delete', 'create', 'scale', 'rollout', 'label', 'annotate', 'drain', 'cordon', 'uncordon', 'replace', 'set', 'taint', 'cp', 'exec', 'run', 'expose', 'autoscale'])
-const HELM_WRITES = new Set(['install', 'upgrade', 'uninstall', 'rollback', 'delete'])
-const DOCKER_WRITES = new Set(['rm', 'rmi', 'run', 'stop', 'kill', 'start', 'restart', 'exec', 'build', 'push', 'pull'])
-const COMPOSE_WRITES = new Set(['up', 'down'])
-const SYSTEMCTL_WRITES = new Set(['start', 'stop', 'restart', 'reload', 'enable', 'disable', 'mask', 'unmask', 'daemon-reload'])
-const S3_WRITES = new Set(['rm', 'cp', 'mv', 'sync'])
-// Any aws subcommand word that starts with one of these is a write (`s3api put-object`); a flag word never matches.
-const AWS_WRITES = /^(?:create|put|update|delete|modify|terminate|start|stop|reboot|run|attach|detach|associate|disassociate|tag|untag|invoke|publish|send|restore|import|copy|register|deregister|enable|disable|reset|replace|revoke|authorize|cancel|execute|set)/
-const FIND_EXEC = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir'])
+
+/** True when `gh api` sends a GET: its method says so, or it has none and no field or body, which make it a POST. */
+function ghApiReads(rest: Args): boolean {
+  let body = false
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] ?? ''
+    const method = a === '-X' || a === '--method' ? rest[i + 1] ?? '' : /^(?:-X=?|--method=)(.*)$/s.exec(a)?.[1]
+    if (method !== undefined) return method.toUpperCase() === 'GET'
+    body ||= /^(?:-[fF]|--(?:field|raw-field|input)(?:=|$))/.test(a)
+  }
+  return !body
+}
+
+// Verbs whose arguments decide: each gets the words after the verb.
+const ARGS_READ = new Map<string, (rest: Args) => boolean>([
+  ['git branch', rest => gitLists(rest, /^-[arvliq]+$/, /l/)],
+  ['git tag', rest => gitLists(rest, /^-(?:[liv]|n\d*)$/, /[lnv]/)],
+  ['git config', gitConfigReads],
+  // Any other word is a ref, which reflog shows.
+  ['git reflog', rest => !['expire', 'delete', 'drop', 'write'].includes(rest.find(a => !a?.startsWith('-')) ?? '')],
+  ['git symbolic-ref', rest => rest.filter(a => !a?.startsWith('-')).length === 1 && !rest.some(a => a === '-d' || a === '--delete')],
+  ['gh api', ghApiReads],
+])
+
+/** The read of a program with verbs, in the read table's own words (`log`, `compose ps`, `describe-*`; '' with no verb: a version,
+ * a help text, a list); undefined when it is no known read or a word hides the verb. */
+function readVerb({ name, args, raw, xargs }: Cmd): string | undefined {
+  const table = VERBS.get(name)
+  if (!table) return undefined
+  // An option with its value attached hides no verb, also when the value is an expansion.
+  const all = args.map((a, i) => a ?? /^--[\w-]+=/.exec(raw?.[i + 1] ?? '')?.[0])
+  const entry = (list: string[] | undefined, word: string) => list?.find(e => e === word || (e.endsWith('*') && word.startsWith(e.slice(0, -1))))
+  // What xargs adds may be the verb.
+  const none = (at: number) => at >= all.length && !xargs
+  if (name === 'ip' && all.some(a => a !== undefined && /^--?b(?:a|$)/.test(a))) return undefined
+  const at = skipOptions(all, 0, table.options)
+  if (at === undefined) return undefined
+  const verb = all[at]
+  if (verb === undefined) return none(at) ? '' : undefined
+  const reads = ARGS_READ.get(`${name} ${verb}`)
+  if (reads) return !xargs && reads(all.slice(at + 1)) ? verb : undefined
+  const own = entry(table.reads, verb)
+  if (own !== undefined) return own
+  const group = table.groups?.get(verb)
+  const any = table.groups?.get('*')
+  const next = skipOptions(all, at + 1, table.options)
+  if (next === undefined) return undefined
+  const action = all[next] ?? (none(next) ? '-' : undefined)
+  if (action === undefined || (name === 'aws' && action === 'get-object')) return undefined
+  const found = entry(group, action)
+  if (found !== undefined) return found === '-' ? verb : `${verb} ${found}`
+  const shared = entry(any, action)
+  return shared === '-' ? '' : shared
+}
+
 // A target under a temp dir holds scratch output, not a change: /tmp/x, $TMPDIR/x, ${TMPDIR}/x, $TMP/x.
 const TEMP_TARGET = /^(?:\/tmp\/|\$\{?TMPDIR\}?\/|\$TMP\/)/
+const isTemp = (path: string): boolean => TEMP_TARGET.test(path) && !path.split('/').includes('..')
 // tar's mode letters and long names: x extracts, c r u A and --delete write the archive, t and d read.
 const TAR_MODES: Record<string, string> = { extract: 'x', get: 'x', create: 'c', append: 'r', update: 'u', catenate: 'A', concatenate: 'A', delete: 'D', list: 't', diff: 'd', compare: 'd' }
 
@@ -85,7 +261,7 @@ function redirectsOut(text: string): boolean {
     if (/^[ \t]*&\d+/.test(after)) continue
     const target = /^[ \t]*([^\s|;&<>)]+)/.exec(after)?.[1]?.replace(/^['"]|['"]$/g, '')
     if (target === undefined) return true
-    if (target === '/dev/null' || TEMP_TARGET.test(target)) continue
+    if (target === '/dev/null' || isTemp(target)) continue
     return true
   }
   return false
@@ -95,9 +271,9 @@ function redirectsOut(text: string): boolean {
  * operator is the redirect's target: their content is shell, only the quotes are not. */
 const QUOTED_SHELL = /(?:<<-?|&?>{1,2}|\d>?>{1,2})[ \t]*$/
 
-/** The source without its data: quoted spans first (a `<<TAG` inside quotes is data too, and an
- * unclosed quote keeps the rest, so a real redirect after it still counts), then heredoc bodies,
- * which run from the line after `<<TAG` to the tag's own line. */
+/** The source without its data: quoted spans (a `<<TAG` inside quotes is data too, and an
+ * unclosed quote keeps the rest, so a real redirect after it still counts) and heredoc bodies,
+ * which run from the line after `<<TAG` to the tag's own line. A quote inside a body is data and opens no span. */
 function shellOf(text: string): string {
   const parts: string[] = []
   // The last 4 characters of the kept text's last run without blanks: all an operator before a quote spans.
@@ -118,8 +294,10 @@ function shellOf(text: string): string {
     tail = start === 0 && !blank ? (tail + run).slice(-4) : run
     blank = end < s.length
   }
-  const special = /[\\"']/g
+  const special = /[\\"'\n]/g
   let i = 0
+  // Index in parts of the current line's first part.
+  let line = 0
   while (i < text.length) {
     special.lastIndex = i
     const at = special.exec(text)?.index ?? text.length
@@ -127,96 +305,36 @@ function shellOf(text: string): string {
     if (at >= text.length) break
     const c = text[at]!
     if (c === '\\') { push(text.slice(at, at + 2)); i = at + 2; continue }
+    if (c === '\n') {
+      push(c)
+      const tag = /<<-?[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/.exec(parts.slice(line).join(''))?.[1]
+      line = parts.length
+      i = at + 1
+      if (tag !== undefined) {
+        const close = new RegExp(`^[ \\t]*${tag}[ \\t]*$`, 'gm')
+        close.lastIndex = i
+        i = close.exec(text) ? close.lastIndex : text.length
+      }
+      continue
+    }
     const end = text.indexOf(c, at + 1)
     if (end < 0) { parts.push(text.slice(at)); break }
     if (QUOTED_SHELL.test(tail)) push(text.slice(at + 1, end))
     i = end + 1
   }
-  const noQuotes = parts.join('')
-  const kept: string[] = []
-  let tag: RegExp | undefined
-  for (const line of noQuotes.split('\n')) {
-    if (tag !== undefined) {
-      if (tag.test(line)) tag = undefined
-      continue
-    }
-    kept.push(line)
-    const m = /<<-?[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?/.exec(line)
-    if (m !== null) tag = new RegExp(`^[ \\t]*${m[1]}[ \\t]*$`)
-  }
-  return kept.join('\n')
+  return parts.join('')
 }
 
 /** True when every target is a temp path; no target at all is a write. */
-const allTemp = (targets: string[]): boolean => targets.length > 0 && targets.every(a => TEMP_TARGET.test(a))
+const allTemp = (targets: string[]): boolean => targets.length > 0 && targets.every(isTemp)
 
-/** Index of git's subcommand: the first plain word after git's global options, whose value word
- * (`-C x`, `-c k=v`, `--git-dir x`) the loop skips. -1 when a word is unread or none is plain. */
-function gitSubAt(args: (string | undefined)[]): number {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === undefined || a === '--') return -1
-    if (!a.startsWith('-')) return i
-    if (GIT_GLOBAL_VALUE.test(a)) i += 1
-  }
-  return -1
-}
-
-/** The action word of a git subcommand: the first plain word after `at` (`git worktree list`,
- * `git remote -v` has none). Undefined when a word is unread or the subcommand is bare. */
-function gitAction(args: (string | undefined)[], at: number): string | undefined {
-  for (let i = at + 1; i < args.length; i++) {
-    const a = args[i]
-    if (a === undefined) return undefined
-    if (!a.startsWith('-')) return a
+/** The directory of cp's or mv's -t (`-t d`, `-rtd`, `--target-directory=d`), '' when it is missing; undefined with no -t. */
+function targetDir(args: string[]): string | undefined {
+  for (const [i, a] of args.entries()) {
+    const value = /^(?:-[A-Za-z]*?t|--t[a-z-]*(?:=|$))(.*)$/s.exec(a)?.[1]
+    if (value !== undefined) return value || (args[i + 1] ?? '')
   }
   return undefined
-}
-
-/** True when `git branch` writes: a delete, rename, copy or upstream flag, or a branch name — a plain
- * word after `branch` with no listing flag beside it (`git branch -a`, `-l 'feat*'`, `--points-at HEAD`
- * stay reads). */
-function gitBranchWrite(args: (string | undefined)[], at: number): boolean {
-  const rest = args.slice(at + 1)
-  if (rest.some(a => a !== undefined && GIT_BRANCH_WRITE_FLAG.test(a))) return true
-  return rest.some(a => a !== undefined && !a.startsWith('-')) && !rest.some(a => a !== undefined && GIT_BRANCH_READ_FLAG.test(a))
-}
-
-/** True when `git config` writes. New syntax: the action `get` or `list` reads, `set`, `unset`,
- * `rename-section`, `remove-section`, `edit` write. Old syntax: a read flag or a bare key reads —
- * the value word of `--file`/`-f`/`--blob` is no key — a write flag or a key with a value writes. */
-function gitConfigWrite(args: (string | undefined)[], at: number): boolean {
-  const rest = args.slice(at + 1)
-  if (rest.some(a => a !== undefined && GIT_CONFIG_READ.has(a))) return false
-  const action = rest.find(a => a !== undefined && !a.startsWith('-'))
-  if (action !== undefined && (GIT_CONFIG_GET.has(action) || GIT_CONFIG_SET.has(action))) return GIT_CONFIG_SET.has(action)
-  if (rest.some(a => a !== undefined && GIT_CONFIG_WRITE.has(a))) return true
-  let keys = 0
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i]
-    if (a === undefined) continue
-    if (a.startsWith('-')) {
-      if (!GIT_CONFIG_VALUE.test(a) && GIT_CONFIG_VALUE_NEXT.has(a)) i += 1
-      continue
-    }
-    keys += 1
-  }
-  return keys >= 2
-}
-
-/** True when the subcommand at `at` writes: GIT_WRITES names it, its action names a write of
- * GIT_SUB_WRITES, or its action escapes the reads of GIT_SUB_READS (only `bare` subs read with no
- * action); `branch` and `config` split on their whole arg list. */
-function gitSubWrite(args: (string | undefined)[], at: number): boolean {
-  const sub = args[at]
-  if (sub === undefined) return false
-  if (sub === 'branch') return gitBranchWrite(args, at)
-  if (sub === 'config') return gitConfigWrite(args, at)
-  const writes = GIT_SUB_WRITES[sub]
-  if (writes !== undefined) { const a = gitAction(args, at); return a !== undefined && writes.has(a) }
-  const reads = GIT_SUB_READS[sub]
-  if (reads !== undefined) { const a = gitAction(args, at); return a === undefined ? reads.bare !== true : !reads.words.has(a) }
-  return GIT_WRITES.has(sub)
 }
 
 /** True when tar writes: an extract into its -C dir (the cwd with none), or a create, append, update,
@@ -252,24 +370,25 @@ function tarWrite(args: (string | undefined)[]): boolean {
     }
   }
   if (mode === undefined || mode === 't' || mode === 'd') return false
-  if (mode === 'x') return dir === undefined || !TEMP_TARGET.test(dir)
-  return file !== undefined && file !== '-' && !TEMP_TARGET.test(file)
+  if (mode === 'x') return dir === undefined || !isTemp(dir)
+  return file !== undefined && file !== '-' && !isTemp(file)
 }
 
-/** True when any word of the command names a write verb; the verb may sit after the options (`kubectl -n ns delete pod`). */
-function writesName({ name, args }: Cmd): boolean {
-  const plain = args.filter((a): a is string => a !== undefined && !a.startsWith('-'))
-  // Scratch targets are not a change: tee and mkdir write every plain arg, cp and mv their destination (the last one).
-  if (name === 'tee' || name === 'mkdir') return !allTemp(plain)
-  if (name === 'cp' || name === 'mv') return !allTemp(plain.slice(-1))
-  const has = (set: Set<string>) => args.some(a => a !== undefined && set.has(a))
-  const after = (i: number) => args[i + 1] ?? ''
+/** True when the command writes; for a program with verbs, when it is no known read. */
+function writesName(cmd: Cmd): boolean {
+  const { name, args } = cmd
   if (WRITE_NAMES.has(name)) return true
-  if (name === 'git') { const at = gitSubAt(args); return at >= 0 && gitSubWrite(args, at) }
-  if (name === 'kubectl') return has(KUBECTL_WRITES)
-  if (name === 'helm') return has(HELM_WRITES)
-  if (name === 'docker' || name === 'podman') return has(DOCKER_WRITES) || args.some((a, i) => a === 'compose' && COMPOSE_WRITES.has(after(i)))
-  if (name === 'systemctl') return has(SYSTEMCTL_WRITES)
+  if (VERBS.has(name)) return readVerb(cmd) === undefined
+  // Scratch targets are not a change: tee and mkdir write every plain arg, cp its destination (the last one, or -t's), and mv
+  // removes its sources too. A word with an expansion counts as typed: `$TMPDIR/x` is scratch, `$x` is not.
+  if (name === 'tee' || name === 'mkdir' || name === 'cp' || name === 'mv') {
+    const typed = args.map((a, i) => a ?? (cmd.raw?.[i + 1] ?? '').replace(/["']/g, ''))
+    const plain = typed.filter(a => !a.startsWith('-'))
+    const dir = name === 'cp' || name === 'mv' ? targetDir(typed) : undefined
+    if (name === 'cp') return !allTemp(dir === undefined ? plain.slice(-1) : [dir])
+    return !allTemp(dir === undefined ? plain : [...plain, dir])
+  }
+  const flag = (re: RegExp) => args.some(a => a !== undefined && re.test(a))
   if (name === 'awk') {
     let i = 0
     while (/^-[Fv]/.test(args[i] ?? '')) i += args[i]!.length === 2 ? 2 : 1
@@ -278,10 +397,13 @@ function writesName({ name, args }: Cmd): boolean {
     return program === undefined || program.startsWith('-') || /[>|]|\bsystem\s*\(/.test(program)
   }
   // sed's `-i` or a short-flag cluster that carries it (`-ri`); a printing sed is a read.
-  if (name === 'sed') return args.some(a => a !== undefined && (/^--in-place/.test(a) || /^-[^-]*i/.test(a)))
+  if (name === 'sed') return flag(/^(?:--in-place|-[^-]*i)/)
+  // In a cluster, the letters before it take no value.
+  if (name === 'sort') return flag(/^(?:--o|-[bcCdfghimMnRrsuVz]*o)/)
+  if (name === 'yq') return flag(/^(?:--in-?place|-[^-opI=]*i)/)
   if (name === 'tar') return tarWrite(args)
-  if (name === 'find') return args.some(a => a !== undefined && FIND_EXEC.has(a))
-  if (name === 'aws') return args.some((a, i) => a !== undefined && !a.startsWith('-') && (AWS_WRITES.test(a) || (a === 's3' && S3_WRITES.has(after(i)))))
+  // What a find -exec runs is a Cmd of its own too, so its arguments are checked there.
+  if (name === 'find') return flag(/^-(?:delete|fprint(?:0|f)?|fls|ok(?:dir)?)$/) || cmd.exec?.some(n => !READ_NAMES.has(n)) === true
   return false
 }
 
@@ -307,6 +429,12 @@ export function isWrite(command: string, always?: ReadonlySet<string>): boolean 
 
 export function provableRead(command: string, always?: ReadonlySet<string>): boolean {
   return !isWrite(command, always) && commands(command, true)?.every(c => READ_NAMES.has(c.name)) === true
+}
+
+/** Why a refused read counts as one: its first command's program and verb. Only words of the read tables, so no argument text reaches the log. */
+export function readReason(command: string): string | undefined {
+  const first = commands(command, true)?.[0]
+  return first && READ_NAMES.has(first.name) ? `${first.name} ${readVerb(first) ?? ''}`.trim() : undefined
 }
 
 export function refusable(tool: string, input: { command?: string }, always?: ReadonlySet<string>): boolean {
@@ -347,13 +475,22 @@ export function briefText(gaps: string[]): string {
   return `contextmon: the contextmon:scout brief lacks a filled ${gaps.map(g => `${g}:`).join(' ')} line${gaps.length > 1 ? ' each' : ''}. Fill ${gaps.length > 1 ? 'them' : 'it'} and send the brief again.\n\n${TEMPLATE}`
 }
 
-/** The missing or empty brief fields of a prompt, in BRIEF_FIELDS order. A field line may sit behind a list
- * marker (`- Checks: x`); a field is filled when its line holds text after the colon, or the lines below it
- * do (`Checks:` then `- a`), until the next field's line. */
+// A list, quote or heading marker before a field's label.
+const LABEL_PREFIX = /^[ \t>#*_`]*(?:(?:[-*+]|\d+[.)])[ \t>#*_`]*)?/
+const INLINE_LABEL = new RegExp(`\\s(?=(?:${BRIEF_FIELDS.join('|')}):)`, 'g')
+const BRIEF_FILE = /[^\s"'`]\.(?:md|txt)(?![\w/-]|\.\w)/
+
+/** The missing or empty brief fields of a prompt, in BRIEF_FIELDS order; none when it names a brief in a file. A field line may
+ * sit behind a list marker (`- Checks: x`), and a capitalised label with its colon also starts a field inside a line; a field is
+ * filled when its line holds text after the colon, or the lines below it do (`Checks:` then `- a`), until the next field. */
 export function briefGaps(prompt: string): string[] {
-  const lines = prompt.split('\n')
+  if (/\bbrief\b/i.test(prompt) && BRIEF_FILE.test(prompt)) return []
+  const lines = prompt.split('\n').flatMap(line => {
+    const from = LABEL_PREFIX.exec(line)![0].length
+    return (line.slice(0, from) + line.slice(from).replace(INLINE_LABEL, '\n')).split('\n')
+  })
   const head = (line: string, field: string) => {
-    const prefix = /^[ \t>#*_`]*(?:(?:[-*+]|\d+[.)])[ \t>#*_`]*)?/.exec(line)![0]
+    const prefix = LABEL_PREFIX.exec(line)![0]
     const bare = line.slice(prefix.length)
     const match = new RegExp(`^${field}(?![a-z0-9])[^:]*:`, 'i').exec(bare) ??
       (prefix.includes('#') ? new RegExp(`^${field}(?![a-z0-9])[^:]*$`, 'i').exec(bare) : null)

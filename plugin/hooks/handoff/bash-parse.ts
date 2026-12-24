@@ -11,12 +11,12 @@ import type { Command, CommandArgument, CommandNode, SyntaxNode, Word, WordPart 
  * `name` is the basename of a literal command word; an arg is its text with quotes removed, or undefined when it holds an expansion.
  * Asked for (commands' `withText`): `text` is the command as typed from its name word on, its redirects included, and `raw`
  * each of its words as typed, the name word first. `exec` (find only, when it has one): the name of each command its -exec,
- * -execdir, -ok or -okdir runs, wrappers peeled. `xargs`: xargs runs it, directly or through a wrapper, shell or find -exec
+ * -execdir, -ok or -okdir runs, wrappers peeled, '' for an unread one. `xargs`: xargs runs it, directly or through a wrapper, shell or find -exec
  * under xargs, so its input adds to the args.
  */
 export type Cmd = { name: string; args: (string | undefined)[]; text?: string; raw?: string[]; exec?: string[]; xargs?: true }
 
-type Wrapper = { short: string; long: string[]; operands?: number; assigns?: boolean }
+export type Wrapper = { short: string; long: string[]; operands?: number; assigns?: boolean }
 
 // Option letters and long options that take the next word as their value.
 const WRAPPERS: Record<string, Wrapper> = {
@@ -44,8 +44,8 @@ const WRAPPERS: Record<string, Wrapper> = {
 const SSH: Wrapper = { short: 'BbcDEeFIiJLlmOoPpQRSWw', long: [], operands: 1 }
 const CONTAINER_EXEC: Wrapper = { short: 'euw', long: ['--env', '--env-file', '--user', '--workdir', '--detach-keys', '--preserve-fds', '--index'], operands: 1 }
 // docker's and podman's own options before the subcommand (`docker -H x exec`), and compose's (`docker compose -f f exec`).
-const CONTAINER_GLOBAL: Wrapper = { short: 'Hcl', long: ['--host', '--context', '--config', '--log-level', '--tlscacert', '--tlscert', '--tlskey', '--connection', '--url', '--identity', '--root', '--runroot', '--storage-driver', '--module'] }
-const COMPOSE_GLOBAL: Wrapper = { short: 'fp', long: ['--file', '--project-name', '--profile', '--env-file', '--project-directory', '--ansi', '--parallel', '--progress'] }
+export const CONTAINER_GLOBAL: Wrapper = { short: 'Hcl', long: ['--host', '--context', '--config', '--log-level', '--tlscacert', '--tlscert', '--tlskey', '--connection', '--url', '--identity', '--root', '--runroot', '--storage-driver', '--module'] }
+export const COMPOSE_GLOBAL: Wrapper = { short: 'fp', long: ['--file', '--project-name', '--profile', '--env-file', '--project-directory', '--ansi', '--parallel', '--progress'] }
 
 /** Index of the command an exec-through program runs (ssh: its script's first word), or undefined for none or an unread option. */
 function execAt(name: string, words: (string | undefined)[], at: number): number | undefined {
@@ -109,7 +109,7 @@ function optionValue(word: string, next: () => string | undefined, opt: { short:
 }
 
 /** Index of the wrapped command's name in `words`, or undefined when an option word is unread. */
-function skipOptions(words: (string | undefined)[], from: number, w: Wrapper): number | undefined {
+export function skipOptions(words: (string | undefined)[], from: number, w: Wrapper): number | undefined {
   let i = from
   let operands = w.operands ?? 0
   while (i < words.length) {
@@ -199,17 +199,19 @@ export function commands(source: string, withText = false): Cmd[] | undefined {
   // A pipeline stage's input when the stage before it is a literal echo or printf.
   const piped = new Map<CommandNode, string>()
 
-  // A script in a script (eval, bash -c, ssh) past SCRIPT_DEPTH levels stays unread: each level parses the rest again.
+  // A script in a script (eval, bash -c, ssh) or a find -exec in a find -exec past SCRIPT_DEPTH levels stays unread: each
+  // level reads the rest again.
   let depth = 0
-  const script = (text: string): void => {
+  const deeper = (read: () => void): void => {
     if (depth > SCRIPT_DEPTH) { unread = true; return }
     depth += 1
     try {
-      visit(parse(text), text)
+      read()
     } finally {
       depth -= 1
     }
   }
+  const script = (text: string): void => deeper(() => visit(parse(text), text))
 
   // The commands in `words`, a run of the node's words: words[i] is node.args[base + i - 1], the run ends at
   // `end` in `src`, the text the node was parsed from.
@@ -285,9 +287,8 @@ export function commands(source: string, withText = false): Cmd[] | undefined {
             let stop = k + 1
             while (stop < words.length && words[stop] !== ';' && !(words[stop] === '+' && words[stop - 1] === '{}')) stop++
             const from = out.length
-            nested(() => run(node, src, words.slice(k + 1, stop), base + k + 1, nodeWord(stop - 1).end))
-            const ran = out[from]?.name
-            if (ran !== undefined) (cmd.exec ??= []).push(ran)
+            nested(() => deeper(() => run(node, src, words.slice(k + 1, stop), base + k + 1, nodeWord(stop - 1).end)))
+            ;(cmd.exec ??= []).push(out[from]?.name ?? '')
             k = stop
           }
         }

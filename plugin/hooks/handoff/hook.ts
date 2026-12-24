@@ -3,7 +3,7 @@ import type { EngineInterface, On, TurnUsage } from 'claude-code'
 import { readConfig, type Config } from '../config'
 import { logError, logEvent } from '../events'
 import { addSaved, priceOf } from '../saved'
-import { STOP_REFUSALS, TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, refusable, repeatHandoffText, yieldText } from './count'
+import { STOP_REFUSALS, TEMPLATE, briefGaps, briefText, countable, handoffText, nudgeText, readReason, refusable, repeatHandoffText, yieldText } from './count'
 
 // start: the size of the agent's first request; last: of its latest. own: the weighted cost, each request at its own model;
 // terse: the output main would write in its place. model: of the latest request, for the log.
@@ -46,6 +46,8 @@ let refusedSteps = 0
 let stoodDown = false
 // The target note was given since the last reset.
 let nudged = false
+// This prompt had its 1 refusal of a scout brief. A write or a scout's report does not clear it.
+let briefRefused = false
 
 // The size and model of main's last request: a loop run in main would carry that context on each request.
 let main: { size: number; model?: string } = { size: 0 }
@@ -121,7 +123,8 @@ async function refusal($: EngineInterface, tool: string, values: Config, input: 
   const calls = count + 1
   try {
     const tokens = (await $.session.usage()).context.tokens
-    void logEvent($, yielding ? 'handoff-yield' : 'handoff-stop', tokens ?? 0, undefined, undefined, { tool, calls: String(calls) })
+    const reason = yielding ? undefined : input.command === undefined ? tool : readReason(input.command)
+    void logEvent($, yielding ? 'handoff-yield' : 'handoff-stop', tokens ?? 0, reason, undefined, { tool, calls: String(calls) })
   } catch (err) {
     logError($, `contextmon: the loop handoff's refusal log: ${err}`)
   }
@@ -181,11 +184,12 @@ A small overrun is fine when a scout would cost more than it saves. Never skip o
       if (e.subagent_type !== SCOUT) return next(e)
       let gaps: string[] = []
       try {
-        if ((await limit($)) !== undefined) gaps = briefGaps(e.prompt)
+        if (!briefRefused && (await limit($)) !== undefined) gaps = briefGaps(e.prompt)
       } catch (err) {
         logError($, `contextmon: the loop handoff's brief check: ${err}`)
       }
       if (gaps.length > 0) {
+        briefRefused = true
         void logEvent($, 'handoff-brief', 0, undefined, undefined, { tool: 'Agent' })
         return { deny: briefText(gaps) }
       }
@@ -218,6 +222,7 @@ A small overrun is fine when a scout would cost more than it saves. Never skip o
   })
   on('prompt.submit', { text: /(?:)/ }, async (_$, e, next) => {
     reset()
+    briefRefused = false
     return next(e)
   })
   // A scout of main's (not one a subagent spawned) ended a run: its report reached main.
