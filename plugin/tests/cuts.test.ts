@@ -112,6 +112,18 @@ test('system hook segments: copies are numbered on the engine body, a row the en
   expect(applyCuts([...jumped.slice(0, 2), hook(style), ...jumped.slice(3)], [{ key, nth: 1, kind: 'repeat' }], origin)[2]).toEqual(hook(style))
 })
 
+test('system hook segments: 2 tables that differ in 1 number both stay', async () => {
+  const table = (n: number) => '| Item | Count |\n|---|---|\n| jobs that passed today | ' + n + ' |'
+  const row = (n: number) => ({ role: 'system', content: [{ type: 'text', text: 'note\n\n' + table(n) }] })
+  const plan = async (...rows: number[]) => {
+    const messages = [u('prompt'), ...rows.map(row), a('done'), u('open')]
+    const { cuts } = await planCuts(messages, { ...DEFAULTS, pruneRepeats: true }, [], { start: 0, end: messages.length }, { file: '/d/p1.md', fileText: '', image: async () => undefined, origin: messages })
+    return cuts.length
+  }
+  expect(await plan(41, 42)).toBe(0)
+  expect(await plan(42, 42)).toBe(1)
+})
+
 const summary = u('This session is being continued from a previous conversation')
 fetchTest('a new summary drops stale image and skill cuts', async f => {
   const fresh = { role: 'user', content: [image, { type: 'text', text: skill }] }
