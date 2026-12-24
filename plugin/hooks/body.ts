@@ -39,7 +39,7 @@ export function tailKey(messages: readonly { role: string; content: unknown }[])
   return JSON.stringify([assistants, ids, ids.length ? [] : text])
 }
 
-/** A subagent's own model request; a compaction body carries `fallbacks`. */
+/** A subagent's own model request. A compaction body has no `cc_turn_origin` in its first line, or carries `fallbacks`. */
 export function isSubagent(body: Body, agent?: string): boolean {
   return bodyKind(body, agent) === 'other' && !Object.hasOwn(body, 'fallbacks')
 }

@@ -1,7 +1,7 @@
 import { readSaved } from '../hooks/saved'
 import { expect, test } from 'claude-code/testing'
 import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter, planCuts } from '../hooks/cuts'
-import { a, answers, call, fetchTest, out, P1, res, send, STATE, sys, strip, u } from './fetchhelp'
+import { a, answers, call, dispatch, eventOf, fetchTest, out, P1, plainBodyOf, res, send, STATE, sys, strip, u } from './fetchhelp'
 import { settle } from './fake'
 import { dropSettings, requestPrune } from '../hooks/fetchflow'
 import { configPath, DEFAULTS } from '../hooks/config'
@@ -346,6 +346,20 @@ fetchTest('pruneRestored turned on at request 3 of a summary cuts nothing', asyn
   await send(f, messages)
   expect(JSON.stringify(out().messages)).toBe(second)
   expect(f.rows.filter(row => row.event === 'prune-cut')).toEqual([])
+})
+
+fetchTest('a compaction request carries the stored cuts and section cuts of the main request before it', async f => {
+  const messages: BodyMessage[] = [u('start'), sys(section + section), a('hi'), u('before'), call('a'), { ...res('a'), content: [...blocksOf(res('a')), notified.content[0] as never, { type: 'text', text: skill }] }, a('done'), u('open')]
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneAgentOutput: true, pruneSkills: true, pruneRepeatParts: true }))
+  await requestPrune(f.$, { keep: 0 })
+  await send(f, messages)
+  expect(JSON.parse(f.files.get(STATE)!).cuts.map((c: { kind: string }) => c.kind).sort()).toEqual(['agent', 'skill'])
+  await send(f, messages)
+  const main = out().messages.map(strip)
+  await dispatch(f, eventOf(plainBodyOf([...messages, u('Write a summary.')])))
+  const compaction = out().messages.map(strip)
+  expect(compaction.slice(0, main.length)).toEqual(main)
+  expect(compaction.length).toBe(main.length + 1)
 })
 
 fetchTest('pruneAgentOutput turned off after a stored cut keeps the cut', async f => {
