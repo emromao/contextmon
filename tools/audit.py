@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Audit local contextmon runs for pruning, recovery, cost and failures.
-# Version: 5
-# Last Changed: 2026-12-12 UTC
+# Version: 6
+# Last Changed: 2026-12-24 UTC
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from time import monotonic
+
+from breaks import WEIGHTS
 
 LOSS = re.compile(
     r"(been|was|were|got) pruned|pruned from (my|the) context|left (my|the) context|(context|exploration|read|findings) (is|are|has been|have been|got|was|were) (pruned|gone|lost)|lost (a lot of )?(the )?context",
@@ -222,6 +224,18 @@ def read_path(name, args):
             return os.path.join(m[1] or "", m[2])
 
 
+def usage_counts(usage):
+    """Return (input tokens, cache write tokens, write weight name); ValueError for a bad count."""
+    creation = usage.get("cache_creation") or {}
+    if not isinstance(creation, dict):
+        raise ValueError("cache_creation is no object")
+    counts = [usage.get(k, 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+    ttls = [creation.get(f"ephemeral_{t}_input_tokens", 0) for t in ("5m", "1h")]
+    if any(type(n) not in (int, float) for n in counts + ttls):
+        raise ValueError("usage count is no number")
+    return sum(counts), counts[2], "write5m" if ttls[0] > 0 and not ttls[1] else "write1h"
+
+
 def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archive):
     requests, api, calls, quotes, by_id, pending = {}, {}, {}, {}, {}, {}
     turns, complaints, api_jumps, compacts, readbacks = [], [], [], [], []
@@ -249,7 +263,19 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
             compacts.append(ts)
         if role not in ("user", "assistant"):
             continue
-        msg = rec.get("message") or {}
+        msg = rec.get("message", {})
+        if not isinstance(msg, dict):
+            stats["parse_errors"] += 1
+            continue
+        synthetic = msg.get("model") == "<synthetic>"
+        usage = msg.get("usage")
+        counts = None
+        if role == "assistant" and not synthetic and isinstance(usage, dict):
+            try:
+                counts = usage_counts(usage)
+            except ValueError:
+                stats["parse_errors"] += 1
+                continue
         content = msg.get("content", [])
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
         blocks = [b for b in blocks if isinstance(b, dict)]
@@ -267,17 +293,8 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
                 if len(text) <= 300 and COMPLAINT.search(text):
                     complaints.append((ts, text))
         mid = msg.get("id") or rec.get("uuid") or ts
-        synthetic = msg.get("model") == "<synthetic>"
-        usage = msg.get("usage")
-        if role == "assistant" and not synthetic and isinstance(usage, dict):
-            cache = usage.get("cache_creation_input_tokens", 0)
-            requests[mid] = (
-                requests.get(mid, (ts,))[0],
-                usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + cache,
-                cache,
-                (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0),
-                generation,
-            )
+        if counts:
+            requests[mid] = (requests.get(mid, (ts,))[0], *counts, generation)
         for b in blocks:
             typ = b.get("type")
             if role == "assistant" and typ in ("thinking", "text"):
@@ -378,12 +395,14 @@ def parse_run(path, session, agent, kind, since, events, stats, saved_dir, archi
     }
 
 
-def load(cfg, since):
+def load(cfg, since, session=""):
+    """Parse the transcripts and events of the sessions whose ID starts with session."""
     stats = {"parse_errors": 0, "no_ts_skipped": 0, "ts_fallback": 0}
     root = cfg / "contextmon"
     config = parse_config(root / "config.json", stats)
     stats["config"] = {k: v for k, v in config.items() if k.startswith(("prune", "shorten"))}
-    events = parse_events(root / "events.jsonl", since, stats)
+    stats["weights"] = "list" if config.get("priceWeights") == "list" else "plan"
+    events = [e for e in parse_events(root / "events.jsonl", since, stats) if e["session"].startswith(session)]
     grouped = defaultdict(list)
     for e in events:
         grouped[e["session"], e["agent"]].append(e)
@@ -398,26 +417,27 @@ def load(cfg, since):
                 if agent == "main"
                 else parse_config(path.with_suffix(".meta.json"), stats).get("agentType", "unknown")
             )
-            runs.append(
-                parse_run(
-                    path,
-                    session,
-                    agent,
-                    kind,
-                    since,
-                    grouped[session, agent],
-                    stats,
-                    root / "shorten" / session,
-                    archives[session],
-                )
+            run = parse_run(
+                path,
+                session,
+                agent,
+                kind,
+                since,
+                grouped[session, agent],
+                stats,
+                root / "shorten" / session,
+                archives[session],
             )
+            runs.append(dict(run, weights=stats["weights"]))
 
     projects = cfg / "projects"
     for path in projects.glob("*/*.jsonl"):
-        add(path, path.stem, "main")
+        if path.stem.startswith(session):
+            add(path, path.stem, "main")
     for sub in projects.glob("*/*/subagents"):
-        for path in sub.rglob("agent-*.jsonl"):
-            add(path, sub.parent.name, path.stem[6:])
+        if sub.parent.name.startswith(session):
+            for path in sub.rglob("agent-*.jsonl"):
+                add(path, sub.parent.name, path.stem[6:])
     return runs, events, stats
 
 
@@ -566,6 +586,7 @@ def c5(runs, events):
     rows = []
     for r in runs:
         reqs = r["requests"]
+        weights = WEIGHTS[r["weights"]]
         times = [q[0] for q in reqs]
         mapped = {bisect_left(times, j) for j in r["jumps"]}
         indices = sorted(mapped)
@@ -574,8 +595,8 @@ def c5(runs, events):
         for i, end in zip(indices, indices[1:] + [len(reqs)]):
             if 0 < i < len(reqs):
                 q = reqs[i]
-                saved += max(0, reqs[i - 1][1] - q[1]) * (end - i) * 0.1
-                cost += max(0, q[2] - baseline) * (2.0 if q[3] > 0 else 1.25)
+                saved += max(0, reqs[i - 1][1] - q[1]) * (end - i) * weights["read"]
+                cost += max(0, q[2] - baseline) * weights[q[3]]
         if saved < cost:
             rows.append(
                 row(
@@ -719,7 +740,7 @@ def readback_totals(runs):
 def save(path, entry, summary):
     """Print the change against the last good line, then append entry to path crash-safe."""
     old = path.read_bytes() if path.exists() else b""
-    last = None
+    last = same = None
     for line in old.splitlines():
         try:
             obj = json.loads(line)
@@ -727,12 +748,15 @@ def save(path, entry, summary):
             continue
         if isinstance(obj, dict) and isinstance(obj.get("summary"), list):
             last = obj
+            if obj.get("weights") == entry["weights"]:
+                same = obj
     if last is None:
         print("first saved run")
     else:
-        before = {s.get("check"): s for s in last["summary"] if isinstance(s, dict)}
         for s in summary:
-            b = before.get(s["check"], {})
+            # C5 is a cost: only a run saved with the same weights compares.
+            source = same if s["check"] == "C5" else last
+            b = next((o for o in source["summary"] if isinstance(o, dict) and o.get("check") == s["check"]), {}) if source else {}
             changes = (f"{k} {b.get(k, '-')} -> {s[k]}" for k in ("runs", "hits", "tokens"))
             print(redact(f"{s['check']} " + ", ".join(changes)))
     if old and not old.endswith(b"\n"):
@@ -750,6 +774,8 @@ def save(path, entry, summary):
         raise
 
 
+# These compare a run with the runs of other sessions.
+ALL_SESSIONS = (c1, c4)
 CHECKS = (c1, c2, c3, c4, c5, c6, c7, c8, c9)
 HITS = ("re_reads", "hits", "read_backs", "jumps", "jumps", "recoveries", "count", "hits", "repeats")
 
@@ -776,11 +802,20 @@ def main():
     args = p.parse_args()
     if args.top < 1:
         p.error("--top must be positive")
+    if args.save and args.session:
+        p.error("--save stores all sessions: it does not go with --session")
     cfg = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     if not cfg.is_dir():
         print(redact(f"config directory not found: {cfg}"), file=sys.stderr)
         return 1
-    runs, events, header = load(cfg, args.since)
+    checks = [(c, m) for c, m in zip(CHECKS, HITS) if c.__name__.upper() == args.check and c not in ALL_SESSIONS]
+    narrow = bool(args.session and checks)
+    if not narrow:
+        checks = list(zip(CHECKS, HITS))
+    runs, events, header = load(cfg, args.since, args.session if narrow else "")
+    if narrow:
+        n = len({r["session"] for r in runs} | {e["session"] for e in events})
+        header["scope"] = f"totals cover {n} session{'' if n == 1 else 's'}"
     header.update(
         since=iso(args.since),
         now=now.isoformat(),
@@ -798,11 +833,11 @@ def main():
     selected_paths = {r["path"] for r in selected}
     selected_events = [e for e in events if e["session"].startswith(args.session)]
     rows, summary = {}, []
-    for check, metric in zip(CHECKS, HITS):
+    for check, metric in checks:
         name = check.__name__.upper()
         result = (
             [row for row in check(runs, events) if row["path"] in selected_paths]
-            if check in (c1, c4)
+            if check in ALL_SESSIONS
             else check(selected, selected_events)
         )
         rows[name] = sorted(result, key=lambda r: (-r[metric], r["first"]))
@@ -844,7 +879,7 @@ def main():
         for t in totals.values():
             del t["in_context_by_day"]
         entry = {"at": datetime.now(timezone.utc).isoformat(), "since": iso(args.since), "summary": summary}
-        entry["readbacks"] = totals
+        entry.update(weights=header["weights"], readbacks=totals)
         save(cfg / "contextmon" / "audit-history.jsonl", entry, summary)
 
 

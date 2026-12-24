@@ -18,7 +18,7 @@ The installer requires Python 3.11+ and the `claude` CLI. It copies the plugin i
 python3 tools/install.py --marketplace-dir /absolute/path/to/marketplace --marketplace-name mods-test
 ```
 
-If contextmon is already installed from another marketplace, the installer prepares the new folder but does not enable a second copy. Follow its instructions to uninstall the old user copy and rerun, or to switch the managed settings and start a new session. Without managed settings, the installer updates the user seat (see [Seat](#seat)); with managed settings, it prints the entries for the administrator instead of editing settings.
+If contextmon is already installed from another marketplace, the installer prepares the new folder but does not enable a second copy. Follow its instructions to uninstall the old user copy and rerun, or to switch the managed settings and start a new session. Without managed settings, the installer updates the user seat (see [Seat](#seat)); with managed settings, it prints the entries for the administrator instead of editing settings. In the seat lists, the new ID takes the place of the first `contextmon@…` entry, and any other such entry goes. A user `settings.json` that is not valid stops the installer before it changes anything. If only the settings write fails, the installed files stay, and the installer exits 1 and prints the entry to add by hand. A successful install also removes the `contextmon.old-<pid>` copies that a killed installer left.
 
 Requirements: Claude Code 2.1.337 or newer on Linux. macOS is untested, with 2 known gaps: its `ln` has no `-T`, so `scratchpadAlias` makes no alias, and its `/tmp` is a link, so the loop handoff count takes a redirect to the real temp path, such as `/private/tmp/`, for a write. Builds that enforce the engine range leave this version off below 2.1.337, the version the checks run on. To install on an older Claude Code, pin the last tag whose range holds it: `<this repo>#v0.6.46` for 2.1.334 to 2.1.336. Windows is not supported: the mod uses POSIX paths and runs the local commands listed under [Data and privacy](#data-and-privacy). There, session start shows 1 toast and registers no `/contextmon` command, and the settings read as off, as with a broken `config.json`: no automatic prune, no compact suggestion. On a platform the engine cannot name, session start warns once and the settings stay as they are.
 
@@ -254,9 +254,11 @@ Run `bash tools/test.sh` to rerun `plugin/tests/bench.test.ts` with the suite.
 The tools and test runner require Python 3.11+. From a clone, run `python3 tools/audit.py` (the marketplace ships only `plugin/`).
 It reads local transcripts and the events log without changing them, and prints paths with the home folder as `~`.
 Use `--since ISO`, `--session ID`, `--check C1` through `C9`, `--top N`, `--json`, or `--save`.
+With `--session` and a check other than C1 or C4, the audit parses only that session's transcripts and runs only that check; the header's `scope` then says how many sessions its totals cover. C1 and C4 compare with other sessions, so they, and a run with no `--check`, parse all transcripts.
+C5 counts with the weights that `priceWeights` selects.
 C1 rows carry `share` (re-reads per file read), `base` (the median share of runs of the same agent type with no jump and at least 10 file reads, or of all such runs of that kind when fewer than 5) and `base_runs`.
 C9 counts repeat read-backs of a session's own prune files and classes each repeated line as `after_compaction`, `after_prune`, `unmatched` (an archive was written between, but not for that read) or `in_context`; `--check C9` prints the totals, and the in-context chars per local day; the days before 0.4.17 are the baseline.
-`--save` appends the summary to `<claude config dir>/contextmon/audit-history.jsonl` and first prints each check's change against the last saved run.
+`--save` appends the summary to `<claude config dir>/contextmon/audit-history.jsonl` and first prints each check's change against the last saved run; C5 compares only with the last run saved with the same weights. It does not go with `--session`.
 The events log keeps its newest 8 to 16 MiB, so event-based numbers can cover less than the `--since` window.
 
 ## Entry rules

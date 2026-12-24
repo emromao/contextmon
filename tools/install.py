@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Install this checkout into a local directory marketplace.
-# Version: 5
-# Last Changed: 2026-12-18 UTC
+# Version: 6
+# Last Changed: 2026-12-24 UTC
 
 import argparse
 import fcntl
@@ -19,6 +19,7 @@ from pathlib import Path
 
 LOCK_WAIT_S = 120
 PLUGIN = "contextmon"
+SEATS = ("prependPlugins", "appendPlugins")
 SOURCE = Path(__file__).resolve().parents[1] / "plugin"
 
 
@@ -120,28 +121,38 @@ def upsert_entry(dir: Path, name: str, plugin: str) -> None:
         pass
 
 
-def append_plugin(settings: Path, plugin_id: str, old_id: str | None) -> None:
+def read_settings(path):
+    raw = read(path)
+    try:
+        data = {} if raw is None else decoded(raw)
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+    if not isinstance(data, dict) or not all(isinstance(data.get(k, []), list) for k in SEATS):
+        raise ValueError(f"{path} must be a settings object with plugin lists")
+    return raw, data
+
+
+def append_plugin(settings: Path, plugin_id: str) -> None:
     backup = settings.with_name("settings.json.before-contextmon-install")
     path = settings.resolve()
     with lock(settings.with_name(".append-plugins.lock")):
         for _ in range(5):
-            raw = read(path)
-            data = {} if raw is None else decoded(raw)
-            if not isinstance(data, dict) or not all(isinstance(data.get(k, []), list)
-                                                     for k in ("appendPlugins", "prependPlugins")):
-                raise ValueError(f"{path} must be a settings object with plugin lists")
-            prepend = data.get("prependPlugins", [])
-            if old_id is not None and old_id in prepend:
-                tier = "prependPlugins"
-                updated = [plugin_id if item == old_id else item for item in prepend if item != plugin_id]
-            else:
-                tier = "appendPlugins"
-                updated = [item for item in data.get(tier, []) if old_id is None or item != old_id]
-                if plugin_id not in prepend and plugin_id not in updated:
-                    updated.append(plugin_id)
-            if updated == data.get(tier, []):
+            raw, data = read_settings(path)
+            updated, seated = {}, False
+            for tier in SEATS:
+                updated[tier] = []
+                for item in data.get(tier, []):
+                    if not (isinstance(item, str) and item.startswith(PLUGIN + "@")):
+                        updated[tier].append(item)
+                    elif not seated:
+                        updated[tier].append(plugin_id)
+                        seated = True
+            if not seated:
+                updated["appendPlugins"].append(plugin_id)
+            changed = {tier: items for tier, items in updated.items() if items != data.get(tier, [])}
+            if not changed:
                 return
-            data[tier] = updated
+            data.update(changed)
             with staged(path, encoded(data)) as temp:
                 if raw is not None:
                     shutil.copymode(path, temp)
@@ -178,6 +189,7 @@ def has_managed_settings():
 
 
 def register(root, name, known):
+    """Register and install through the CLI; return whether the user settings need the seat."""
     key = f"{PLUGIN}@{name}"
     plugins = listing()
     others = [p for p in plugins if p["id"].startswith(PLUGIN + "@") and p["id"] != key]
@@ -193,7 +205,7 @@ def register(root, name, known):
             print(f"contextmon: the managed settings still enable {old}; change them to the lines above, then start a new session")
         else:
             print(f"contextmon: {old} is installed; run: claude plugin uninstall {old}, then run this installer again")
-        return
+        return False
     if not known:
         try:
             claude("marketplace", "add", str(root))
@@ -205,9 +217,7 @@ def register(root, name, known):
         claude("marketplace", "update", name)
     user_installed = any(p["id"] == key and p.get("scope") == "user" for p in plugins)
     claude("update" if user_installed else "install", key)
-    if not managed:
-        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        append_plugin(config / "settings.json", key, "contextmon@contextmon" if name != PLUGIN else None)
+    return not managed
 
 
 def check_target(target):
@@ -231,6 +241,8 @@ def install(root, name):
         raise ValueError("marketplace dir cannot be inside the plugin source")
     target = root / PLUGIN
     check_target(target)
+    settings = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+    read_settings(settings)
     checked_markets(root, name)
     new = root / f"contextmon.new-{os.getpid()}"
     old = root / f"contextmon.old-{os.getpid()}"
@@ -254,18 +266,32 @@ def install(root, name):
             try:
                 new.rename(target)
                 with marketplace_entry(root, name, PLUGIN):
-                    register(root, name, markets)
+                    seat = register(root, name, markets)
             except BaseException:
                 if target.exists():
                     target.rename(new)
                 if old.exists():
                     old.rename(target)
                 raise
-            if old.exists():
-                shutil.rmtree(old)
         finally:
             if new.exists():
                 shutil.rmtree(new)
+        # The CLI has registered the files: a failed settings write must not roll them back.
+        failed = False
+        if seat:
+            key = f"{PLUGIN}@{name}"
+            try:
+                append_plugin(settings, key)
+            except (ValueError, OSError) as error:
+                failed = True
+                print(f'contextmon: installed, but the settings write failed: {error}\n'
+                      f'In {settings}, add "{key}" to "appendPlugins" and remove any other {PLUGIN}@ entry.', file=sys.stderr)
+        # An installer killed before this point leaves its backup behind.
+        for path in root.glob("contextmon.old-*"):
+            if (re.fullmatch(r"contextmon\.old-\d+", path.name) and not path.is_symlink()
+                    and path.is_dir() and (path / ".installed-copy").is_file()):
+                shutil.rmtree(path)
+        return failed
 
 
 def main():
@@ -280,10 +306,10 @@ def main():
     if not root.is_absolute():
         parser.error("marketplace dir must be absolute")
     try:
-        install(root, "claude-plugins" if args.marketplace_name is None else args.marketplace_name)
+        return install(root, "claude-plugins" if args.marketplace_name is None else args.marketplace_name)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"contextmon: {error}")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

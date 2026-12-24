@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Classify cache breaks from consecutive request records.
-# Version: 3
-# Last Changed: 2026-12-12 UTC
+# Version: 4
+# Last Changed: 2026-12-24 UTC
 
 import argparse
 import json
@@ -11,6 +11,13 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from time import time
+
+# Prices as multiples of 1 uncached input token: the sets of priceWeights in plugin/hooks/saved.ts.
+WEIGHTS = {
+    "plan": {"in": 1, "read": 0.04, "write5m": 2, "write1h": 2},
+    "list": {"in": 1, "read": 0.1, "write5m": 1.25, "write1h": 2},
+}
+PLAN = WEIGHTS["plan"]
 
 
 def content(message):
@@ -90,7 +97,8 @@ def breaks(path, since):
                                 and 0 <= ts - then <= (3600 if hour else 300)):
                             cause, k = classify(before, latest, blobs)
                             # Lost tokens cost the write weight when rewritten, the input weight when the reply reports no write.
-                            extra = min(lost, write) * 1.96 + min(max(lost - write, 0), inp) * 0.96
+                            extra = (min(lost, write) * (PLAN["write1h"] - PLAN["read"])
+                                     + min(max(lost - write, 0), inp) * (PLAN["in"] - PLAN["read"]))
                             yield cause, extra, dict(file=path.stem[:8], time=row["timestamp"], k=k)
                     previous = read + write, read + write + inp, ts, msg.get("model"), latest
                     seen.add(rid)
