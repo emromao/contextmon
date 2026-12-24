@@ -5,7 +5,7 @@ import { requestPrune } from '../hooks/fetchflow'
 import { bodyTokens } from '../hooks/saved'
 import { markSubStart, moveStartMark, startSizes } from '../hooks/startmark'
 import { settle } from './fake'
-import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, MARK, out, res, send, sent, subBodyOf, sys, u } from './fetchhelp'
+import { a, answers, bodyOf, call, dispatch, eventOf, fetchTest, given, MARK, out, plainBodyOf, res, send, sent, subBodyOf, sys, u } from './fetchhelp'
 
 const block = (text: string) => ({ type: 'text', text })
 const RULES = '<system-reminder>rules'
@@ -230,6 +230,33 @@ fetchTest('shareStartCache on: a pruned request also leaves with the moved mark'
   expect(body.messages[0].content[0]).toEqual({ ...block(RULES), cache_control: MARK })
   expect(body.messages.map((m: BodyMessage) => JSON.stringify(m)).join('')).toContain('tool calls ran here')
 }, { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ shareStartCache: true }) } })
+
+const compactionOf = (messages: BodyMessage[]) => plainBodyOf([...messages, u('Write a summary.')])
+const shareParts = { files: { '/h/.claude/contextmon/config.json': JSON.stringify({ pruneEnabled: false, shareStartCache: true, shareStartParts: true }) } }
+fetchTest('shareStartParts on: a compaction request leaves with the same start as the main request before it', async f => {
+  const start = [u(RULES), sys(NOTE), u('p1')]
+  await send(f, start)
+  await dispatch(f, eventOf(compactionOf(start)))
+  expect(sent.length).toBe(2)
+  expect(sentBody(1).system.slice(1)).toEqual(sentBody(0).system.slice(1))
+  expect(sentBody(1).system.at(-1)).toEqual(block(SECTIONS + '\n\n' + SKILLS))
+  expect(sentBody(1).messages[1]).toEqual({ role: 'system', content: NOTE_LEFT })
+}, shareParts)
+fetchTest('shareStartParts on: with no moved main request a compaction request leaves as the same object', async f => {
+  await dispatch(f, eventOf(compactionOf([u(RULES), sys(NOTE), u('p1')])))
+  expect(sent[0]).toBe(given[0])
+}, shareParts)
+fetchTest('shareStartParts on: a refused compaction request goes again as it came, and main requests keep the moved start', async f => {
+  const start = [u(RULES), sys(NOTE), u('p1')]
+  await send(f, start)
+  answers.push(400, 200)
+  const result = await dispatch(f, eventOf(compactionOf(start)))
+  expect(sent.length).toBe(3)
+  expect(sent[2]).toBe(given[1])
+  expect(result.value.status).toBe(200)
+  await send(f, start)
+  expect(sentBody(3).system).toEqual(sentBody(0).system)
+}, shareParts)
 
 const SUB = [block('x; cc_is_subagent=true;'), { ...block('role'), cache_control: MARK }]
 const HOOKS = { role: 'system', content: [{ ...block('hooks'), cache_control: MARK }] }

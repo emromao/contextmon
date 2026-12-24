@@ -37,6 +37,8 @@ let told: string | undefined
 let settings: { config: Config; at: number; refreshing?: boolean } | undefined
 let settingsRead = 0
 let sharedRefused = false, subStartRefused = false, noMark = false
+// A main request of this session left with the moved start: a compaction then needs the same start to read the cache.
+let startMoved = false
 let lastMainAt: number | undefined
 // The main-loop requests of 1 GPT model that can still give a cache read: OpenAI saves a copy at the end of each. The key tells a rewind or a compaction from the same messages.
 let copiesAt: { model: string; at: { n: number; key: string }[] } | undefined
@@ -445,7 +447,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
         session = id
         lastMainAt = copiesAt = undefined
         batchRuled.clear()
-        sharedRefused = subStartRefused = noMark = false
+        sharedRefused = subStartRefused = noMark = startMoved = false
         counts = emptyCounts()
         durationsMs.length = 0
       }
@@ -741,6 +743,9 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             if (added) cutEvents($, added.stats)
           } else if (dropped) await saveState($, { ...await loadState($), cuts: cuts.length ? cuts : undefined })
         }
+      }
+      // A compaction and other copies of the main conversation read its cache only with the same cuts.
+      if (kind === 'main' || (agent === undefined && !isSubagent(body))) {
         // A switch flip leaves the stored cuts: dropping one would change a message below the mark.
         if (cuts.length) {
           agentTokens = estimateChars(agentCutChars(messages, cuts))
@@ -804,13 +809,15 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const outgoing = ruled ?? rewritten
     // A subagent request never takes the main start mark, whatever its system text says.
     const main = share && !sharedRefused && agent === undefined ? moveStartMark(outgoing ?? text, share.sections) : undefined
-    const moved = main ?? (late?.shareSubStart && !subStartRefused ? markSubStart(outgoing ?? text, agent) : undefined)
+    const side = main === undefined && startMoved && share && !sharedRefused && agent === undefined ? moveStartMark(outgoing ?? text, share.sections, true) : undefined
+    const moved = main ?? side ?? (late?.shareSubStart && !subStartRefused ? markSubStart(outgoing ?? text, agent) : undefined)
     const plain = outgoing === undefined ? e : withBody(e, outgoing)
     checkAbort()
     const first = await next(moved === undefined ? plain : withBody(e, moved))
     if (overflow(first.value)) return first
     const refused = first.value?.status
-    if (moved !== undefined && refused !== undefined && refused < 400) {
+    if (main !== undefined && refused !== undefined && refused < 400) startMoved = true
+    if (moved !== undefined && side === undefined && refused !== undefined && refused < 400) {
       start = startSizes(outgoing ?? text, moved)
       // A subagent with no agent header has no stream of its own to credit.
       if (start && (main !== undefined || agent !== undefined)) noteSent(agent, { left: bodyTokens(moved), removed: 0, over: 0, ceiling: 0, readback: false, start })
@@ -831,7 +838,11 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     logError($, `contextmon: shared start: status ${refused}, sent again without the moved mark`)
     checkAbort()
     const again = await next(plain)
-    if (again.value !== undefined && again.value.status < 400) main === undefined ? subStartRefused = true : sharedRefused = true
+    if (again.value !== undefined && again.value.status < 400) {
+      if (side !== undefined) startMoved = false
+      else if (main !== undefined) sharedRefused = true
+      else subStartRefused = true
+    }
     return again
   }
   if (!r) return send()
