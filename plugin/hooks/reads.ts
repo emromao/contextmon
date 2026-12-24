@@ -108,8 +108,9 @@ export function evalSizes(content: unknown): Map<string, number> {
 export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<Record<string, number>>, owner = ''): { reads: { tool: string; tokens: number }[]; reruns: { tool: string; tokens: number }[] } {
   const reads: { tool: string; tokens: number }[] = []
   const reruns: { tool: string; tokens: number }[] = []
-  const at = messages.findLastIndex(m => m.role === 'assistant' && isToolMessage(m))
-  if (at >= 0) {
+  // A reply after the calls means that an earlier request held their results: after a resume the judged ids are gone, and the call would count again.
+  const at = messages.findLastIndex(m => m.role === 'assistant')
+  if (at >= 0 && isToolMessage(messages[at]!)) {
     const results = new Map<string, unknown>()
     const next = messages[at + 1]
     if (next?.role === 'user') for (const b of blocksOf(next)) if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string') results.set(b.tool_use_id, b.content)

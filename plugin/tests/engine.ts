@@ -94,12 +94,14 @@ export function engine(
   on('settings.read', () => ({ value: {} }) as never)
   on('command.register', (_, e) => (api.registered++, { value: { command: (e as { name?: string }).name } }) as never)
   on('agent.list', () => ({ value: o.agents ?? [] }) as never)
-  on('fs.exists', (_, e) => ({ value: o.dirs?.includes(e.path) || (e.path.endsWith('/state.json') ? files.has(e.path) : e.path.endsWith('/contextmon/config.json') && (saved !== undefined || o.configText !== undefined || o.config !== undefined)) }))
-  on('fs.read', (_, e) => ({ value: e.path.endsWith('/state.json') ? files.get(e.path) : e.path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : '' }) as never)
+  on('fs.exists', (_, e) => ({ value: o.dirs?.includes(e.path) || (e.path.endsWith('/contextmon/config.json') ? saved !== undefined || o.configText !== undefined || o.config !== undefined : files.has(e.path)) }))
+  on('fs.read', (_, e) => ({ value: e.path.endsWith('/contextmon/config.json') ? (saved ?? o.configText ?? JSON.stringify(o.config ?? {})) : files.get(e.path) ?? '' }) as never)
   on('fs.list', () => ({ value: [] }) as never)
   on('fs.write', (_, e) => {
-    files.set(e.path, e.text)
-    return { value: undefined }
+    // An exclusive create: an existing file keeps its content.
+    const isSet = e.ifVersion !== 0 || !files.has(e.path)
+    if (isSet) files.set(e.path, e.text)
+    return { value: e.ifVersion === undefined ? undefined : { isSet, version: 1 } } as never
   })
   on('fs.rename', (_, e) => {
     const text = files.get(e.from)

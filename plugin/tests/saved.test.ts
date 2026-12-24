@@ -208,6 +208,16 @@ test('addSaved adds to the file of the day; readSaved sums 1, 7 and 30 days with
   expect(savedTable({ total: zero, days: 1 })).toEqual(['Saved: unknown, the read failed'])
 })
 
+test('addSaved keeps what another process of the same session added in between', async () => {
+  const path = '/h/.claude/contextmon/saved-1970-01-11-ca-1.json'
+  const f = fake()
+  f.clock.ms = 10 * DAY
+  await addSaved(f.$, { sent: 100 })
+  f.files.set(path, JSON.stringify({ ...parseSaved(f.files.get(path)!), sent: 150 }))
+  await addSaved(f.$, { sent: 10 })
+  expect(parseSaved(f.files.get(path)!).sent).toBe(160)
+})
+
 const ROOT = '/h/.claude/contextmon/prune'
 const TMP_SWEEP = (dir: string) => ['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+']
 const TAGS = '/h/.claude/contextmon/tags'

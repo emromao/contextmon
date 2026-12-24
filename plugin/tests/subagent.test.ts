@@ -1,10 +1,10 @@
-import { expect } from 'claude-code/testing'
+import { expect, test } from 'claude-code/testing'
 
 import { bodyTokens, PRICE } from '../hooks/saved'
 
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { configPath } from '../hooks/config'
-import { FETCH_TEXT, requestRelease } from '../hooks/fetchflow'
+import { FETCH_TEXT, requestRelease, withBatchRule } from '../hooks/fetchflow'
 import { settle, type Fake } from './fake'
 import { answers, call, dispatch, eventOf, fetchTest, out, P1, picture, res, sent, shot, STATE, strip, subBodyOf, toolCall, u } from './fetchhelp'
 
@@ -268,6 +268,14 @@ fetchTest('with subBatchRule on, a subagent that starts carries the batch rule i
   await send(f, [u('prompt late')], 'batch-late')
   expect(JSON.stringify(out())).not.toContain('as tool calls in 1 message')
   expect(reasons(f)).toEqual([])
+})
+
+test('the batch rule remembers the newest 1000 subagents', async () => {
+  const start = [u('prompt')]
+  for (let i = 0; i <= 1000; i++) withBatchRule(subBodyOf(start), 'cap-' + i, true)
+  const later = subBodyOf([...start, call('c1'), res('c1')])
+  expect(withBatchRule(later, 'cap-0', false)).toBeUndefined()
+  expect(withBatchRule(later, 'cap-1', false)).toBeDefined()
 })
 
 fetchTest('a delayed checkpoint keeps its warned pair and starts at a thinking-led call', async f => {

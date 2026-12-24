@@ -250,6 +250,35 @@ test('a file that is no JSON object keeps its text at a save; 2 saves at once ke
   expect(JSON.parse(ok.files.get(CONFIG)!)).toEqual({ showAdvanced: true, cpcEnabled: false })
 })
 
+test('a save waits for the lock of another session, then keeps its key', async () => {
+  const t = fake({ files: { [CONFIG]: '{}', [CONFIG + '.lock']: '' } })
+  let waits = 0
+  Object.assign(t.$.fs, { stat: async () => ({ mtimeMs: t.clock.ms, version: 1 }) })
+  Object.assign(t.$.clock, { sleep: async () => {
+    if (++waits < 3) return
+    t.files.set(CONFIG, '{"pruneThreshold":7000}')
+    t.files.delete(CONFIG + '.lock')
+  } })
+  await writeKey(t.$, 'cpcEnabled', false)
+  expect(waits).toBe(3)
+  expect(JSON.parse(t.files.get(CONFIG)!)).toEqual({ pruneThreshold: 7000, cpcEnabled: false })
+  expect(t.files.has(CONFIG + '.lock')).toBe(false)
+})
+
+test('a save takes over an abandoned lock and gives up on a held one', async () => {
+  for (const [ageMs, saved] of [[11_000, true], [0, false]] as const) {
+    const t = fake({ files: { [CONFIG]: '{}', [CONFIG + '.lock']: '' } })
+    const mtimeMs = t.clock.ms - ageMs
+    Object.assign(t.$.fs, { stat: async () => ({ mtimeMs, version: 1 }) })
+    Object.assign(t.$.clock, { sleep: async () => undefined })
+    const save = writeKey(t.$, 'cpcEnabled', false)
+    if (saved) await save
+    else await expect(save).rejects.toThrow('another session is saving')
+    expect(JSON.parse(t.files.get(CONFIG)!)).toEqual(saved ? { cpcEnabled: false } : {})
+    expect(t.files.has(CONFIG + '.lock')).toBe(!saved)
+  }
+})
+
 test('legacy compact levels convert only when no token setting is present', () => {
   const legacy = { cpcThresholdPct: 30, cpcRemindPts: 10, cpcUrgencyPts: 20, cpcWorkflowPts: 3, cpcTimeoutMin: 2 }
   const read = (change = {}) => parseConfig(JSON.stringify({ ...legacy, ...change }))
