@@ -56,11 +56,11 @@ export const PRUNE_LEVELS: LevelTable = {
   max: { ...pruneHigh, pruneThreshold: 2500, pruneRepeats: true, entrySkills: true, pruneRepeatParts: true },
 }
 export const COMPACT_LEVELS: LevelTable = {
-  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0, coldGuard: false, coldGuardMinTokens: 100000 },
-  low: { cpcEnabled: true, cpcThresholdTokens: 300000, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000, coldGuard: false, coldGuardMinTokens: 100000 },
-  medium: { cpcEnabled: true, cpcThresholdTokens: 250000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000, coldGuard: false, coldGuardMinTokens: 100000 },
-  high: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000, coldGuard: false, coldGuardMinTokens: 100000 },
-  max: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindTokens: 25000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 50000, coldGuard: true, coldGuardMinTokens: 100000 },
+  off: { cpcEnabled: false, cpcOnTimeout: 'nothing', cpcWorkflowTokens: 0, coldGuard: false },
+  low: { cpcEnabled: true, cpcThresholdTokens: 300000, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000, coldGuard: false },
+  medium: { cpcEnabled: true, cpcThresholdTokens: 250000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000, coldGuard: false },
+  high: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 5, cpcOnTimeout: 'compact', cpcRemindTokens: 50000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 25000, coldGuard: false },
+  max: { cpcEnabled: true, cpcThresholdTokens: 200000, cpcTimeoutMin: 2, cpcOnTimeout: 'compact', cpcRemindTokens: 25000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 50000, coldGuard: true },
 }
 
 export const PASSIVE: Config = { ...DEFAULTS, ...PRUNE_LEVELS.off, ...COMPACT_LEVELS.off }
@@ -128,11 +128,11 @@ function settingsOf(raw: Record<string, unknown>): Config {
 // A file from a version with tool output shortening can hold its keys: they read as no setting, with no note.
 const retired = (key: string) => key.startsWith('shorten')
 
-/** The file's keys that read as no setting: unknown keys, values `checked` refuses, and old keys that did not convert. */
+/** The file's keys that read as no setting: unknown keys, values `checked` refuses, and old keys that did not convert and have no token key in their place. */
 export function configNotes(text: string | undefined): string[] {
   const raw = objectOf(text)
   if (raw === undefined) return []
-  const converted = oldLevel(raw) !== undefined
+  const converted = oldLevel(raw) !== undefined || tokenKeys.some(key => key in raw)
   return Object.keys(raw).filter(key => Object.hasOwn(DEFAULTS, key)
     ? checked(key as keyof Config, raw[key]) === undefined
     : !retired(key) && !(converted && (oldKeys as readonly string[]).includes(key)))
@@ -143,12 +143,13 @@ export function withKey(text: string | undefined, key: keyof Config, value: unkn
   return merged(text, { [key]: requiredValue(key, value) })
 }
 
-/** The file's keys plus `valid`; the first token key written carries the converted old level, else the conversion stops. */
+/** The file's keys plus `valid`; the first token key written carries the converted old level, else the conversion stops, and the old keys go. */
 function merged(text: string | undefined, valid: Record<string, unknown>): string {
   const old = objectOf(text)
   const first = old !== undefined && oldKeys.some(key => key in old) && !tokenKeys.some(key => key in old) && tokenKeys.some(key => key in valid)
   const carried = first ? Object.fromEntries(tokenKeys.map(key => [key, parseConfig(text)[key]])) : {}
-  return JSON.stringify({ ...old, ...carried, ...valid }, null, 2) + '\n'
+  const kept = first ? Object.fromEntries(Object.entries(old).filter(([key]) => !(oldKeys as readonly string[]).includes(key))) : old
+  return JSON.stringify({ ...kept, ...carried, ...valid }, null, 2) + '\n'
 }
 
 function requiredValue(key: keyof Config, value: unknown) {

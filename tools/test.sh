@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs contextmon's tests (claude plugin test) with a scratch Claude config dir
 # and XDG_CONFIG_HOME, never the caller's. Exit non-zero when a test fails.
-# Version: 5
-# Last Changed: 2026-12-10 UTC
+# Version: 6
+# Last Changed: 2026-12-24 UTC
 set -Eeuo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,6 +22,6 @@ python3 -m unittest discover -s "$REPO/tools" -p 'test_*.py'
 # The CI runner has tsc 5.9.3 on PATH and no npx; elsewhere npx fetches the same version.
 tsc=(tsc)
 command -v tsc >/dev/null || tsc=(npx -y -p typescript@5.9.3 tsc)
-"${tsc[@]}" --noCheck --target es2022 --module commonjs --rootDir "$REPO/plugin" --outDir "$TMP/js" "$REPO/plugin/hooks/events.ts"
+"${tsc[@]}" --noCheck --allowJs --target es2022 --module commonjs --rootDir "$REPO/plugin" --outDir "$TMP/js" "$REPO/plugin/hooks/events.ts" "$REPO/plugin/hooks/coldguard.ts" "$REPO"/plugin/hooks/vendor/unbash/*.js
 node "$REPO/tools/test-event.cjs" "$TMP/js"
 claude plugin test "$REPO/plugin"

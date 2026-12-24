@@ -138,6 +138,9 @@ test('withKey: the first token key on an old level file carries the converted le
   const next = withKey(old, 'cpcRemindTokens', 25000)
   expect(parseConfig(next)).toMatchObject({ cpcThresholdTokens: 300000, cpcRemindTokens: 25000, cpcUrgencyTokens: 100000, cpcWorkflowTokens: 15000 })
   expect(JSON.parse(withKey(next, 'cpcRemindTokens', 30000)).cpcThresholdTokens).toBe(300000)
+  // The old keys go with the write; a file converted before that rule still holds them.
+  expect(Object.keys(JSON.parse(next)).filter(key => /Pct$|Pts$/.test(key))).toEqual([])
+  expect(configNotes(JSON.stringify({ ...JSON.parse(old), ...JSON.parse(next) }))).toEqual([])
 })
 
 test('withKey: sets 1 key, keeps the others, starts a bad file from {}, refuses a bad value', () => {
@@ -164,7 +167,7 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
 })
 
 test('the levels exclude pane state, price weights, handoff tuning and the kept screenshots', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites', 'keepPictures', 'keepPictureTools'].includes(k)).sort())
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites', 'coldGuardMinTokens', 'keepPictures', 'keepPictureTools'].includes(k)).sort())
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ loopHandoff: level === 'high' || level === 'max' })
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
@@ -252,9 +255,14 @@ test('legacy compact levels convert only when no token setting is present', () =
 test('configNotes: unknown keys, refused values and old keys that do not convert', () => {
   expect(parseConfig('{"enabled": false}').cpcEnabled).toBe(true)
   expect(configNotes('{"enabled": false}')).toEqual(['enabled'])
-  expect(configNotes('{"cpcThresholdPct":40,"cpcThresholdTokens":"150000","cpcTimeoutMin":9999,"pruneEnabled":false,"constructor":1}')).toEqual(['cpcThresholdPct', 'cpcThresholdTokens', 'cpcTimeoutMin', 'constructor'])
+  expect(configNotes('{"cpcThresholdPct":40,"cpcThresholdTokens":"150000","cpcTimeoutMin":9999,"pruneEnabled":false,"constructor":1}')).toEqual(['cpcThresholdTokens', 'cpcTimeoutMin', 'constructor'])
   expect(configNotes('{"cpcThresholdPct":30,"cpcRemindPts":10,"cpcUrgencyPts":20,"cpcWorkflowPts":3}')).toEqual([])
   for (const text of [undefined, '', '[1]', 'null', '{bad']) expect(configNotes(text)).toEqual([])
+})
+
+test('a compact level keeps coldGuardMinTokens', () => {
+  for (const level of LEVELS) expect(COMPACT_LEVELS[level]).not.toHaveProperty('coldGuardMinTokens')
+  expect(levelOf({ ...DEFAULTS, coldGuardMinTokens: 300000 }, COMPACT_LEVELS)).toBe('high')
 })
 
 test('high and max turn scratchpadAlias on; the lower Pruning levels turn it off', () => {

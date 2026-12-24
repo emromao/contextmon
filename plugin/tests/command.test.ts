@@ -20,14 +20,16 @@ test('parseArgs', () => {
   expect(parseArgs('prune release')).toBe('release')
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
-  const text = statusText({ ...DEFAULTS, cpcTimeoutMin: 10, cpcOnTimeout: 'nothing', cpcUrgencyTokens: 100000, pruneEnabled: false, pruneThreshold: 10000, pruneKeepTurns: 1, pruneSubagents: false }, 96000, '1h')
-  expect(text.endsWith(' Prune off: jump at 10000 tokens; 1 newest turns whole; idle on; inside turn on; subagents off. Entry: repeats off; skills off. Cache: weights: plan; shared start off; start sections off; subagent start off. Levels: pruning custom; compact suggestion custom.')).toBe(true)
-  expect(statusText({ ...DEFAULTS, priceWeights: 'list', shareStartCache: true }, 1, '1h')).toContain(' Cache: weights: list; shared start on; start sections off; subagent start off. Levels:')
+  const text = statusText({ ...DEFAULTS, cpcTimeoutMin: 10, pruneEnabled: false, priceWeights: 'list' }, 96000, '1h')
+  expect(text.startsWith('on. Context 96k; cache lifetime 1h. Compact suggestion: cpcEnabled on; cpcThresholdTokens 200000; cpcTimeoutMin 10;')).toBe(true)
+  expect(text).toContain(' Prune: pruneEnabled off;')
+  expect(text).toContain('priceWeights list')
+  expect(text).toContain('loopHandoffWrites none')
+  expect(text.endsWith('Levels: pruning custom; compact suggestion custom.')).toBe(true)
+  // showAdvanced is the pane's own state.
+  for (const key of Object.keys(DEFAULTS).filter(key => key !== 'showAdvanced')) expect(text).toContain(` ${key} `)
   expect(statusText(DEFAULTS, 1, '1h').endsWith('Levels: pruning medium; compact suggestion high.')).toBe(true)
-  expect(statusText(DEFAULTS, 96000, '1h', 200000)).toContain('Threshold 200k tokens (100k on this 200k window);')
-  expect(text.startsWith('on. Threshold 200k tokens')).toBe(true)
-  for (const part of ['200k tokens', 'Context 96k', '10 min', '1h', 'nothing', 'remind every 50k tokens', 'urgency step 100k tokens', 'Workflow wait 25k tokens']) expect(text).toContain(part)
-  expect(statusText({ ...DEFAULTS, cpcEnabled: false, cpcWorkflowTokens: 0 }, 1, '5m')).toContain('Workflow wait off')
+  expect(statusText(DEFAULTS, 96000, '1h', 200000)).toContain('; threshold 100k on this 200k window.')
 })
 const noRequests = { all: 0, checked: 0, main: 0 }
 const emptyState = { runs: [], fails: 0 }
