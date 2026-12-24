@@ -2,6 +2,7 @@ import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS, EXPERIMENTAL } from '../hooks/config'
 import { ABOUT, EXPERIMENTAL_TAG, ROW_LEAD, ROW_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
+import { dropMemory } from '../hooks/prunestate'
 import { PRICE } from '../hooks/saved'
 import { engine, turnEnd } from './engine'
 import { settle } from './fake'
@@ -190,4 +191,15 @@ test('a subagent turn end leaves the pane alone; a main one refreshes it', async
   await $.turn.complete(turnEnd())
   await settle()
   expect(b.panesAsked).toBeGreaterThan(0)
+})
+
+test('the pane says why no automatic jump runs in this session', async ($, on) => {
+  const b = engine(on)
+  dropMemory()
+  b.files.set('/h/.claude/contextmon/prune/ca-1/state.json', JSON.stringify({ runs: [], fails: 0, stopped: 'status 400' }))
+  await bind($)
+  const ui = await mount($)
+  await settle()
+  expect(await ui.find({ type: 'Text', text: 'Prune off in this session: status 400.' })).toBeDefined()
+  dropMemory()
 })
