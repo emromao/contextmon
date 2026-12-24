@@ -1,7 +1,7 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
 import { DEFAULTS, EXPERIMENTAL } from '../hooks/config'
-import { ABOUT, EXPERIMENTAL_TAG, ROW_LEAD, ROW_MAX, GROUPS, numberOptions, PANE, switchShares, typedValue } from '../hooks/panel'
+import { ABOUT, EXPERIMENTAL_TAG, ROW_LEAD, ROW_MAX, GROUPS, numberOptions, PANE, registerPanel, switchShares, typedValue } from '../hooks/panel'
 import { dropMemory } from '../hooks/prunestate'
 import { PRICE } from '../hooks/saved'
 import { engine, turnEnd } from './engine'
@@ -82,6 +82,21 @@ test('pane_saves_a_toggle_and_a_pick_and_refuses_a_bad_number', async ($, on) =>
   await settle()
   expect(JSON.parse(b.writes.at(-1)!).keepPictureTools).toBe('mcp__a__*')
   expect(b.toasts[0]!.startsWith('contextmon: cpcThresholdTokens stays 300000: "500"')).toBe(true)
+})
+
+test('the first Escape in an other field keeps the pane, the next one closes it', () => {
+  // The test kit cannot raise ui.key, so the 2 handlers run directly.
+  const hooks: Record<string, (...args: unknown[]) => unknown> = {}
+  registerPanel(((event: string, ...rest: unknown[]) => { hooks[event] = rest.at(-1) as never }) as never)
+  const passed = () => 'passed on'
+  const focus = (element: string) => hooks['ui.focus']!({}, { element }, passed)
+  const escape = () => hooks['ui.key']!({}, { key: 'escape' }, passed)
+  focus('cpcThresholdTokens-other')
+  expect(escape()).toEqual({})
+  expect(escape()).toBe('passed on')
+  focus('cpcThresholdTokens-other')
+  focus('set-cpcTimeoutMin')
+  expect(escape()).toBe('passed on')
 })
 
 test('pane paints the whole toggle and pick, and describes each setting', async ($, on) => {
