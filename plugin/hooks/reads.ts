@@ -118,6 +118,7 @@ export function checkCalls(messages: readonly BodyMessage[], removed: Readonly<R
     for (const b of blocksOf(messages[at]!)) {
       if (b?.type !== 'tool_use' || typeof b.id !== 'string' || typeof b.name !== 'string' || judged.has(b.id)) continue
       // Only the ids of the latest tool message matter.
+      // shortcut: a retried message with over 1000 calls counts its reruns twice; raise the limit when one shows.
       if (judged.size >= 1000) judged.delete(judged.values().next().value!)
       judged.add(b.id)
       fresh.push(b.id)
