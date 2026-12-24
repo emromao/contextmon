@@ -154,7 +154,7 @@ export function switchShares(cfg: PanelView['cfg'], week?: SavedSpan): Partial<R
   return shares
 }
 
-// Whether the pane's focus ring is on an "other" field, where Escape must keep the pane open.
+// Whether the pane's focus ring is on an "other" field with no Enter or Escape yet: there, 1 Escape keeps the pane open.
 let inField = false
 const view = atom({ plugin: 'contextmon', key: 'panel' } as const, null, { shape: 'panel-6' })
 const message = (err: unknown): string => err instanceof Error ? err.message : String(err)
@@ -243,8 +243,12 @@ export function registerPanel(on: On): void {
     inField = e.element?.endsWith('-other') === true
     return next(e)
   })
-  // Escape in an "other" field stays in the pane: Tab leaves the field, then Escape closes the pane.
-  on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, ($, e, next) => inField ? {} : next(e))
+  // The first Escape in an "other" field stays in the pane, the next one closes it: the engine sends no ui.focus between them.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'escape' }, ($, e, next) => {
+    if (!inField) return next(e)
+    inField = false
+    return {}
+  })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
@@ -277,7 +281,10 @@ export function registerPanel(on: On): void {
     const changed = (key: keyof Config) => v.cfg[key] !== DEFAULTS[key]
     const control = (key: keyof Config) => {
       const value = v.cfg[key]
-      if (key === 'loopHandoffWrites' || key === 'keepPictureTools') return <Input key={key + '-other'} value={String(value)} placeholder={key === 'keepPictureTools' ? 'tool names' : 'command names'} submitLabel="save" onSubmit={text => fire(save($, key, text))} />
+      if (key === 'loopHandoffWrites' || key === 'keepPictureTools') return <Input key={key + '-other'} value={String(value)} placeholder={key === 'keepPictureTools' ? 'tool names' : 'command names'} submitLabel="save" onSubmit={text => {
+        inField = false
+        fire(save($, key, text))
+      }} />
       if (typeof value === 'boolean') {
         return framed(
           <Button key={key} plain label="On | Off" onPress={() => fire(save($, key, !value))}>
@@ -309,13 +316,11 @@ export function registerPanel(on: On): void {
       return [...rows, (
         <Box flexDirection="row" marginLeft={NAME_WIDTH + 3}>
           <Input key={key + '-other'} placeholder={`other, ${min}-${max}`} submitLabel="save" onSubmit={text => {
+            // After Enter, Escape closes the pane: a save removes this field, a refused number leaves the focus in it.
+            inField = false
             const typed = typedValue(range, text)
             if (typed === undefined) $.ui.toast(`contextmon: ${key} stays ${current}: "${text}" is no whole number in ${min}-${max}.`)
-            else {
-              // The save removes this field, and the engine sends no ui.focus for a removed element.
-              inField = false
-              fire(toggleList($, key).then(() => save($, key, typed)))
-            }
+            else fire(toggleList($, key).then(() => save($, key, typed)))
           }} />
         </Box>
       )]
