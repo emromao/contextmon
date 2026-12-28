@@ -246,6 +246,10 @@ export async function sweepOld($: EngineInterface, ownId: string): Promise<void>
       // The temp files of a killed write: saved files, config.json and events.jsonl.
       if (dir.startsWith('/')) await $.process.run(['find', dir, '-maxdepth', '1', '-type', 'f', '-name', '*.tmp', '-mmin', '+1440', '-exec', 'rm', '-f', '--', '{}', '+'], RUN)
     }
+    const inbox = `${dir}/inbox`
+    if (inbox.startsWith('/') && await $.fs.exists(inbox)) {
+      await $.process.run(['find', inbox, '-maxdepth', '1', '-type', 'f', '-name', '*.jsonl', '-mtime', '+30', '-delete'], RUN)
+    }
     // Full texts that versions before 0.6.52 kept for shortened tool results: nothing writes here now.
     const shorten = `${dir}/shorten`
     if (shorten.startsWith('/') && ID.test(ownId) && await $.fs.exists(shorten)) {
