@@ -18,7 +18,7 @@ export type Config = Record<typeof CUT_KEYS[number], boolean> & {
   priceWeights: 'plan' | 'list'
   shareStartCache: boolean; shareStartParts: boolean; shareSubStart: boolean
   loopHandoff: boolean; loopHandoffCalls: number; loopHandoffStop: number; loopHandoffWrites: string
-  coldGuard: boolean; coldGuardMinTokens: number
+  coldGuard: boolean; coldPeerOut: boolean; coldPeerIn: boolean; coldGuardMinTokens: number
   scratchpadAlias: boolean
   // The pane's own state, kept between sessions: whether it shows the settings below the levels. No level sets it.
   showAdvanced: boolean
@@ -31,7 +31,7 @@ export const DEFAULTS: Config = {
   keepPictures: false, keepPictureTools: '',
   entryRepeats: false, entrySkills: false, subBatchRule: false,
   priceWeights: 'plan', shareStartCache: false, shareStartParts: false, shareSubStart: false,
-  coldGuard: false, coldGuardMinTokens: 100000,
+  coldGuard: false, coldPeerOut: false, coldPeerIn: false, coldGuardMinTokens: 100000,
   loopHandoff: false, loopHandoffCalls: 8, loopHandoffStop: 20, loopHandoffWrites: '',
   scratchpadAlias: false,
   showAdvanced: false,

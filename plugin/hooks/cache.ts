@@ -28,6 +28,10 @@ export async function sessionTtl($: EngineInterface, sessionId: string): Promise
   try {
     if (isGpt(await $.session.model())) return '30m'
   } catch { /* An unknown model follows the transcript. */ }
+  return transcriptTtl($, sessionId)
+}
+
+export async function transcriptTtl($: EngineInterface, sessionId: string): Promise<Ttl> {
   try {
     const { stdout, exitCode } = await $.process.run(['sh', '-c', SCRIPT, 'sh', await claudeDir($), sessionId], RUN)
     // A killed or failed script can leave a cut output: the short lifetime is the safe one.

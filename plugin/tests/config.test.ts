@@ -133,7 +133,7 @@ test('prune settings: defaults, bounds and invalid values', () => {
 
 test('parseConfig: good values are kept, a bad value reads as its default', () => {
   for (const [raw, expected] of [['plan', 'plan'], ['list', 'list'], ['other', 'plan']]) expect(parseConfig(JSON.stringify({ priceWeights: raw })).priceWeights).toBe(expected)
-  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', keepPictures: true, keepPictureTools: 'mcp__a__*', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, shareSubStart: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS }
+  const all = { priceWeights: 'list', loopHandoff: true, loopHandoffCalls: 3, loopHandoffStop: 10, loopHandoffWrites: 'deploy', keepPictures: true, keepPictureTools: 'mcp__a__*', cpcEnabled: false, cpcThresholdTokens: 350000, cpcTimeoutMin: 0, cpcOnTimeout: 'compact', cpcRemindTokens: 5000, cpcUrgencyTokens: 50000, cpcWorkflowTokens: 0, coldGuard: true, coldPeerOut: true, coldPeerIn: true, coldGuardMinTokens: 200000, shareStartCache: true, shareStartParts: true, shareSubStart: true, subBatchRule: true, scratchpadAlias: true, showAdvanced: true, ...PRUNE_DEFAULTS }
   expect(parseConfig(JSON.stringify(all))).toEqual(all)
   expect(parseConfig('{"cpcEnabled":"yes","cpcThresholdTokens":0,"cpcTimeoutMin":51,"cpcOnTimeout":"x","cpcRemindTokens":4,"cpcUrgencyTokens":"20","cpcWorkflowTokens":200001}')).toEqual(DEFAULTS)
   expect(parseConfig('{"cpcThresholdTokens":20000.6}').cpcThresholdTokens).toBe(20001)
@@ -173,7 +173,7 @@ test('writeKey: a failed rename removes the temp file and rejects', async () => 
 })
 
 test('the levels exclude pane state, price weights, handoff tuning and the kept screenshots', () => {
-  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites', 'coldGuardMinTokens', 'keepPictures', 'keepPictureTools'].includes(k)).sort())
+  expect(Object.keys({ ...PRUNE_LEVELS.max, ...COMPACT_LEVELS.max }).sort()).toEqual(Object.keys(DEFAULTS).filter(k => !['showAdvanced', 'priceWeights', 'loopHandoffCalls', 'loopHandoffStop', 'loopHandoffWrites', 'coldPeerOut', 'coldPeerIn', 'coldGuardMinTokens', 'keepPictures', 'keepPictureTools'].includes(k)).sort())
   for (const level of LEVELS) expect(PRUNE_LEVELS[level]).toMatchObject({ loopHandoff: level === 'high' || level === 'max' })
   expect(PRUNE_LEVELS.medium).toMatchObject({ shareStartCache: false, shareStartParts: false })
   expect(PRUNE_LEVELS.high).toMatchObject({ shareStartCache: true, shareStartParts: true })
@@ -295,8 +295,13 @@ test('configNotes: unknown keys, refused values and old keys that do not convert
   for (const text of [undefined, '', '[1]', 'null', '{bad']) expect(configNotes(text)).toEqual([])
 })
 
-test('a compact level keeps coldGuardMinTokens', () => {
-  for (const level of LEVELS) expect(COMPACT_LEVELS[level]).not.toHaveProperty('coldGuardMinTokens')
+test('levels keep the peer switches and coldGuardMinTokens', () => {
+  for (const level of LEVELS) {
+    for (const key of ['coldPeerOut', 'coldPeerIn', 'coldGuardMinTokens']) {
+      expect(COMPACT_LEVELS[level]).not.toHaveProperty(key)
+      expect(PRUNE_LEVELS[level]).not.toHaveProperty(key)
+    }
+  }
   expect(levelOf({ ...DEFAULTS, coldGuardMinTokens: 300000 }, COMPACT_LEVELS)).toBe('high')
 })
 

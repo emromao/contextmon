@@ -39,6 +39,8 @@ Switch shares estimate savings against the 7-day cost before cmon. `pruneEnabled
 `pruneBreakEven` estimates the rewrite cost a held jump avoids, less the reads it would have saved; it is not added to Net saved again.
 `coldGuard` (off by default) asks before an idle prompt re-caches an expired context of at least `coldGuardMinTokens` tokens (default 100,000; range 10,000–1,000,000). Cancel restores the text but not attachments; a failed ask sends. The Compact suggestion level max turns it on.
 
+Two optional guards for messages between sessions share `coldGuardMinTokens`. `coldPeerOut` refuses a model's message to a single idle local session whose last reply shows a cold cache. `coldPeerIn` holds incoming peer messages while this session's cache is cold and no main request is running. It notifies the sender and saves the message text in `<claude config dir>/contextmon/inbox/<session id>.jsonl`. The next prompt that starts a turn carries held messages oldest first, even after you turn the guards off. If saving fails, the message goes through. The sweep removes inbox files idle for over 30 days.
+
 **Loop handoff.** `loopHandoff` sends long read-only loops to `contextmon:scout`, leaving decisions and edits in the main session. After `loopHandoffCalls` requests with reads (default 8), the next read carries a reminder. After `loopHandoffStop` (default 20, never below the target), only Read, Grep, Glob and Bash calls made entirely of known read commands are refused. For a program with subcommands, such as `git`, `docker` or `npm`, only a known read subcommand is a read; every other one runs and counts as a write, also `npm test`. An `awk` program with `>`, `|` or `system(` counts as a write, as does in-place editing. A program that is not known runs too, and its request counts as one with reads. A new prompt, a scout report or a write in the main session starts the count again. After 3 refused requests without a scout report, reads run here again for the rest of the prompt. A scout call whose brief lacks a filled Goal, Hypothesis, Known, Checks or Stop field is refused, at most once per prompt; the fields can share a line, and a prompt that names a `.md` or `.txt` brief passes. Both settings accept 1–100; parallel reads in one request count once. `loopHandoffWrites` lists space-separated command names that always count as writes (default empty). Pruning levels set only the switch, not the target, stop or writes list. High and max enable handoff; otherwise it defaults off. A Haiku main session never hands off.
 
 `scratchpadAlias` counts the output and cache write saved by short paths followed by `/` in tool arguments, less the cost of writing the alias instructions. The net counts under Text removed.
@@ -84,7 +86,9 @@ From 0.2.17 the prune is on by default (pruneEnabled), with pruneKeepTurns 0 and
 | `loopHandoffStop` | int | 20 | 1-100: the requests with reads after which more reads are refused, never below `loopHandoffCalls`; no level sets it |
 | `loopHandoffWrites` | string | empty | command names, separated by spaces, that always count as writes; no level sets it |
 | `coldGuard` | bool | false | on: a dialog asks before an idle prompt re-caches an expired context |
-| `coldGuardMinTokens` | int | 100000 | 10000-1000000: the smallest context the dialog asks about; no level sets it |
+| `coldPeerOut` | bool | false | on: refuse model messages to an idle session with a cold cache; no level sets it |
+| `coldPeerIn` | bool | false | on: hold messages while this cache is cold; no level sets it |
+| `coldGuardMinTokens` | int | 100000 | 10000-1000000: the smallest context the cold guards check; no level sets it |
 | `scratchpadAlias` | bool | false | Experimental. on: at a session or subagent start in bypassPermissions mode, a symlink `<temp>/s<uid>/<4 to 8 hex>` points to the session's scratchpad and 1 context line asks the model to write it in place of the long path; independent of `cpcEnabled` and `pruneEnabled` |
 | `showAdvanced` | bool | false | the state of the settings pane: on shows the settings below the levels; no level sets it |
 
@@ -357,6 +361,8 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | `prune-gate` | The break-even gate's numbers | Normal: no action. |
 | `compact-avoided` | 1 compaction credit in Saved | Normal: no action. |
 | `cold-ask` | `send`, `cancel` or `error` | A dialog error allows the send; cancel returns the prompt text. |
+| `cold-peer-out` | none | The model's message was refused. `target` is the destination session ID. |
+| `cold-peer-in` | none | A peer message was held for the next prompt. |
 | `entry-cut` | `skills <chars>` or `style <chars>` | The entry rules shortened attachments; no action. |
 | `prune-skip` | `break-even` | Estimated cache costs outweighed the saving; no action. |
 | `prune-skip` | `mark-refused <n>` | Automatic jumps stop in this session; manual jumps still run. |
@@ -376,9 +382,10 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 
 ## Stable interface
 
-- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `keepPictures`, `keepPictureTools`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `loopHandoff`, `loopHandoffCalls`, `loopHandoffStop`, `loopHandoffWrites`, `coldGuard`, `coldGuardMinTokens`, `scratchpadAlias`, `showAdvanced`.
+- Config keys: `priceWeights`, `cpcEnabled`, `cpcThresholdTokens`, `cpcTimeoutMin`, `cpcOnTimeout`, `cpcRemindTokens`, `cpcUrgencyTokens`, `cpcWorkflowTokens`, `pruneEnabled`, `pruneThreshold`, `pruneKeepTurns`, `pruneIdle`, `pruneInsideTurn`, `pruneBreakEven`, `pruneSubagents`, `pruneSubSilent`, `keepPictures`, `keepPictureTools`, `pruneImages`, `pruneAgentOutput`, `pruneSkills`, `pruneRepeats`, `pruneRestored`, `pruneRepeatParts`, `entryRepeats`, `entrySkills`, `subBatchRule`, `shareStartCache`, `shareStartParts`, `shareSubStart`, `loopHandoff`, `loopHandoffCalls`, `loopHandoffStop`, `loopHandoffWrites`, `coldGuard`, `coldPeerOut`, `coldPeerIn`, `coldGuardMinTokens`, `scratchpadAlias`, `showAdvanced`.
 - Event fields: `ts` (ISO timestamp), `session` (session ID), `event`, `tokens`, and, for the events below, `reason`. The `tokens` field counts context tokens for reminder events; for `prune` and `prune-rerun` it estimates the amount removed by the jump or by the original call's removal, respectively.
 - `entry-cut`: `skills <chars>` or `style <chars>` counts the characters removed from prompt attachments: 1 row per skills block, and 1 row per turn and loop for the output style reminders.
+- `cold-peer-out` and `cold-peer-in` have no reason. Both record the cold context size in `tokens` and cache lifetime in `ttl`. The outgoing refusal also records the peer session ID in `target`.
 - `cold-ask`: `send`, `cancel` or `error` records the cold-cache dialog outcome; an error lets the prompt through.
 - `handoff-stop` records a stopped read-only loop; `handoff-yield` records when reads resume after 3 refused requests; `handoff-brief` records a refused incomplete scout brief. `scout-return` records the scout’s model, calls and token usage. Only `handoff-stop` has a reason: the tool name, or for Bash the program and the read subcommand of its first command, such as `kubectl logs`, never an argument.
 - Reminder events: `arm`, `ask`, `yes`, `other`, `next`, `off`, `esc`, `timeout`, `refused` (reason: `subagent`, `off`, `idle`, `busy`, `shape` or `gate`), `compact`, `compact-failed` (reason: `veto` or `error`), and `dropped` (no reason, `compacted` or `swap`: a yes that did not compact, or a continue prompt not sent). `other` is a typed answer, which goes to Claude and compacts nothing.
