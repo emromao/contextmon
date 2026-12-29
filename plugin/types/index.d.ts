@@ -16,10 +16,10 @@ export type PruneState = { cuts?: StoredCut[]; runs: StoredRun[]; fails: number;
 
 declare module 'claude-code' {
   interface PluginState {
-    // ask, pending and gate have one member per session id each; they outlive a reload of the module.
-    // ask: the compact suggestion's state; pending: a compaction waiting for the turn end; gate: the context size a Compact dialog was allowed at, 'compacted' after a compaction until the new size is marked.
+    // ask, pending, gate and asked have one member per session id each; they outlive a reload of the module.
+    // ask: the compact suggestion's state; pending: a compaction waiting for the turn end; gate: the context size a Compact dialog was allowed at, 'compacted' after a compaction until the new size is marked; asked: the context size at the last Compact dialog, 'compacted' as for gate, null under the threshold.
     // prune: the session's prune state, kept with the conversation as the second source when the state file is lost.
     // panel: what the settings pane draws, reread on open, on each change and at each turn end; open: the setting whose option list is open.
-    contextmon: { ask: StateFamily<AskState>; pending: StateFamily<{ instructions?: string; tokens: number } | null>; gate: StateFamily<number | 'compacted' | null>; prune: { id: string; state: PruneState }; panel: Shaped<PanelView | null> }
+    contextmon: { ask: StateFamily<AskState>; pending: StateFamily<{ instructions?: string; tokens: number } | null>; gate: StateFamily<number | 'compacted' | null>; asked: StateFamily<number | 'compacted' | null>; prune: { id: string; state: PruneState }; panel: Shaped<PanelView | null> }
   }
 }

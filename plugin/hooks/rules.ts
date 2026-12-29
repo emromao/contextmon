@@ -82,6 +82,25 @@ function firstQuestion(input: unknown): { question: unknown; options: { label: u
   return { question: q.question, options }
 }
 
+/** The input of the dialog that contextmon opens itself after a main turn. The text under "Yes, compact" goes to the compaction as its instructions. */
+export function turnEndQuestion(tokens: number, cfg: { cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact'; cpcRemindTokens: number }) {
+  const late = cfg.cpcOnTimeout === 'compact' ? 'compacts' : 'closes'
+  const when = cfg.cpcTimeoutMin > 0 ? `after ${cfg.cpcTimeoutMin} min, or before the cache expires` : 'before the cache expires'
+  return {
+    questions: [{
+      question: `Context at ${tokenK(tokens)} tokens. Compact now? No answer: ${late} ${when}.`,
+      // Another header than COMPACT_HEADER: the guards of the session's own dialog leave this one alone.
+      header: 'contextmon',
+      multiSelect: false,
+      options: [
+        { label: OPTIONS[0]!, description: 'Keep the open work and its next step, decisions with their reasons, questions the user has not answered, and file paths, branches and IDs in use. Drop finished discussion and raw tool output.' },
+        { label: OPTIONS[1]!, description: `Ask again after ${tokenK(cfg.cpcRemindTokens)} more tokens` },
+        { label: OPTIONS[2]!, description: 'No more Compact dialogs in this session' },
+      ],
+    }],
+  }
+}
+
 /** The refusal for a Compact dialog of the wrong shape (an own answer included), or none. */
 export function checkShape(input: unknown): string | undefined {
   const i = rec(input)
