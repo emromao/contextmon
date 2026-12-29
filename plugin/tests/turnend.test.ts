@@ -2,7 +2,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS } from '../hooks/config'
-import { NOT_NOW_TEXT, turnEndQuestion } from '../hooks/rules'
+import { END_TURN_TEXT, NOT_NOW_TEXT, turnEndQuestion } from '../hooks/rules'
 import { compactCall, engine, slowPollClock, start, turnEnd, typed } from './engine'
 
 const PEER = { text: 'merged', wait: false, origin: { kind: 'peer' } } as never
@@ -65,6 +65,48 @@ for (const onTimeout of ['compact', 'nothing'] as const)
     expect(b.events).toContain('timeout')
     expect(b.continues()).toEqual([])
   })
+
+test('timeout_0_with_compact_compacts_at_the_turn_end_with_no_dialog', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { config: { cpcTimeoutMin: 0 } })
+  await start($, clock)
+  b.s.draft = 'and then'
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts).toEqual([])
+  b.s.draft = ''
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.open).toEqual([])
+  expect(b.compacts.map(c => c.instructions)).toEqual([KEEP])
+  expect(b.continues()).toEqual([])
+  // The faked compaction leaves 275k: no second one until the context grows.
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.length).toBe(1)
+})
+
+test('timeout_0_with_compact_takes_the_sessions_own_dialog_as_a_yes', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { config: { cpcTimeoutMin: 0 } })
+  await start($, clock)
+  expect((await $.tool.call(compactCall())).deny).toBe(END_TURN_TEXT)
+  expect(b.open).toEqual([])
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.compacts.map(c => c.instructions)).toEqual(['keep the spec path; drop the discussion'])
+  expect(b.continues().length).toBe(1)
+})
+
+test('timeout_0_with_nothing_keeps_the_dialog', async ($, on) => {
+  const clock = mock.clock(on)
+  const b = engine(on, { config: { cpcTimeoutMin: 0, cpcOnTimeout: 'nothing' } })
+  await start($, clock)
+  await $.turn.complete(turnEnd())
+  await clock.settle()
+  expect(b.open.length).toBe(1)
+  expect(b.compacts).toEqual([])
+})
 
 test('next_boundary_asks_again_after_cpcRemindTokens_of_growth', async ($, on) => {
   const clock = mock.clock(on)

@@ -48,7 +48,7 @@ export const ROW_MAX = 82
 export const ABOUT: Record<SettingKey, string> = {
   cpcEnabled: 'Enable the compact suggestion monitor',
   cpcThresholdTokens: 'Context tokens where the reminders start',
-  cpcTimeoutMin: 'Minutes the dialog waits; 0: to cache deadline',
+  cpcTimeoutMin: 'Minutes the dialog waits; 0: compact at once',
   cpcOnTimeout: 'What an unanswered dialog does',
   cpcRemindTokens: 'Tokens of growth before the next reminder',
   cpcUrgencyTokens: 'Tokens of growth before the wording steps up',

@@ -15,6 +15,7 @@ import {
   type Outcome,
   BUSY_TEXT,
   checkShape,
+  compactsAtOnce,
   COMPACT_HEADER,
   CONTINUE_TEXT,
   deadlineMs,
@@ -189,15 +190,21 @@ async function askDue($: EngineInterface, id: string): Promise<number | undefine
   return agents.some(a => a.status === 'running' || a.status === 'pending') ? undefined : tokens
 }
 
-/** contextmon's own Compact dialog after a main turn: compacts on a yes, and at the deadline where cpcOnTimeout says so. No continue prompt: the turn had ended. */
+/** contextmon's own Compact dialog after a main turn, or the compaction itself with no dialog where compactsAtOnce: compacts on a yes, and at the deadline where cpcOnTimeout says so. No continue prompt: the turn had ended. */
 async function askAtTurnEnd($: EngineInterface, id: string, tokens: number, at: { moves: number; begun: number }): Promise<void> {
   const [cfg, box] = await Promise.all([readConfig($), $.prompt.read()])
   // The user types the next prompt: a dialog would take the keys. The next turn end asks.
   if (box.text.trim() !== '' || at.moves !== moves || at.begun !== begun) return
+  const input = turnEndQuestion(tokens, cfg)
+  const compact = () => compactThen($, id, { instructions: yesInstructions(input), tokens }, { typed: false, moves: at.moves }, false)
+  if (compactsAtOnce(cfg)) {
+    // Before the compaction: a failed one is tried again after cpcRemindTokens of growth, not at each turn end.
+    await noteAsked($, id, tokens)
+    return compact()
+  }
   const stop = new AbortController()
   asking = stop
   void logEvent($, 'ask', tokens, 'turn-end')
-  const input = turnEndQuestion(tokens, cfg)
   let r: ToolCallResult | 'late'
   let isClosed: boolean
   try {
@@ -219,8 +226,7 @@ async function askAtTurnEnd($: EngineInterface, id: string, tokens: number, at: 
   if (o.kind === 'off') return void (await $.state.set({ ...STATE, id }, 'off'))
   // A typed answer is the user's next prompt: it goes to the prompt box, and the user sends it.
   if (o.kind === 'other') return void (await $.prompt.fill({ text: o.instructions ?? '' }))
-  if (o.kind === 'yes' || (o.kind === 'timeout' && cfg.cpcOnTimeout === 'compact'))
-    await compactThen($, id, { instructions: yesInstructions(input), tokens }, { typed: false, moves: at.moves }, false)
+  if (o.kind === 'yes' || (o.kind === 'timeout' && cfg.cpcOnTimeout === 'compact')) await compact()
 }
 
 /** The session's Compact dialog: the guards, the dialog with its deadline, then contextmon's text for the model. */
@@ -238,6 +244,10 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   if (agents.some(a => a.status === 'running' || a.status === 'pending')) return refuse(BUSY_TEXT, 'busy')
   const shape = checkShape(e)
   if (shape !== undefined) return refuse(shape, 'shape')
+  if (compactsAtOnce(cfg)) {
+    await setPending($, id, { instructions: yesInstructions(e), tokens, atMs: await $.clock.now() })
+    return { deny: END_TURN_TEXT }
+  }
   void logEvent($, 'ask', tokens)
   const dialog = next()
   // Past the deadline nobody awaits the abandoned dialog: its rejection is not an error.
