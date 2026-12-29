@@ -101,6 +101,11 @@ export function turnEndQuestion(tokens: number, cfg: { cpcTimeoutMin: number; cp
   }
 }
 
+/** No wait for an answer, and no answer compacts: the session compacts with no dialog. */
+export function compactsAtOnce(cfg: { cpcTimeoutMin: number; cpcOnTimeout: 'nothing' | 'compact' }): boolean {
+  return cfg.cpcTimeoutMin === 0 && cfg.cpcOnTimeout === 'compact'
+}
+
 /** The refusal for a Compact dialog of the wrong shape (an own answer included), or none. */
 export function checkShape(input: unknown): string | undefined {
   const i = rec(input)
