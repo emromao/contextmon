@@ -1,6 +1,7 @@
 // The compact suggestion: past the threshold's token count, prompts carry reminder lines as context
 // grows, and the first user prompt after a main turn ended carries one too, until compaction or opt-out.
-// The session opens an AskUserQuestion dialog with the header Compact. contextmon guards it, closes it at its deadline
+// When a main turn ends past the threshold, contextmon opens its own Compact dialog. The session can open one too, before a Workflow or
+// between 2 tasks: an AskUserQuestion dialog with the header Compact. contextmon guards it, closes it at its deadline
 // and adds its text for the model; after a yes the session compacts once the turn ended, and 1 continue prompt restarts the work. The state lives in $.state per session id, so a
 // reload keeps the last reminder token count and remembers `off`.
 import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
@@ -32,12 +33,23 @@ import {
   SUBAGENT_TEXT,
   TIMEOUT_TEXT,
   TTL_MS,
+  turnEndQuestion,
   yesInstructions,
 } from './rules'
 
 const STATE = { plugin: 'contextmon', key: 'ask' } as const
 // The token count at the last Workflow gate; 'compacted' after a compaction, until a Workflow or a main turn end marks the new size.
 const GATE = { plugin: 'contextmon', key: 'gate' } as const
+
+// The token count at the last Compact dialog that opened, the session's or contextmon's own: contextmon opens its next one after cpcRemindTokens of growth. 'compacted' after a compaction, until a main turn end marks the new size; null under the threshold.
+const ASKED = { plugin: 'contextmon', key: 'asked' } as const
+// contextmon's own dialog while it is open. A prompt, a main turn, a swap or a compaction closes it: `begun` counts them for a dialog that is about to open.
+let asking: AbortController | undefined
+let begun = 0
+function closeAsk(): void {
+  begun++
+  asking?.abort()
+}
 
 // The compaction the user chose, until the main turn ends. $.state holds it too, under PENDING: a mod
 // reload (/reload-plugins) between the answer and the turn end clears this copy, never that one.
@@ -88,6 +100,8 @@ async function pendingOf($: EngineInterface, id: string): Promise<Pending | unde
 // The prompt origins that carry reminder lines. Another origin (an SDK prompt) marks the session headless until one of them.
 const REMIND_ORIGINS = [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'task-notification' }, { kind: 'scheduled-trigger' }] as const
 let headless = false
+// The last prompt came from an SDK host: nobody is there to answer contextmon's own dialog. A peer session's prompt is no such sign.
+let sdk = false
 // The compaction taken at the turn end, until its continue prompt: `typed` once a main turn started meanwhile.
 let taken: { typed: boolean } | undefined
 
@@ -149,6 +163,66 @@ async function untilDeadline($: EngineInterface, id: string, cfg: Config, dialog
   }
 }
 
+async function noteAsked($: EngineInterface, id: string, mark: number | 'compacted' | null): Promise<void> {
+  await $.state.set({ ...ASKED, id }, mark).catch((err: unknown) => logError($, `contextmon: the compact suggestion's asked mark: ${err}`))
+}
+
+/** The context tokens when contextmon opens its own Compact dialog after this main turn; undefined when it opens none. */
+async function askDue($: EngineInterface, id: string): Promise<number | undefined> {
+  if (sdk) return undefined
+  const [cfg, { tokens, window }, held, asked] = await Promise.all([readConfig($), context($), $.state.get({ ...STATE, id }), $.state.get({ ...ASKED, id })])
+  const threshold = thresholdOf(cfg, window)
+  if (threshold === 0 || held.value === 'off') return undefined
+  if (tokens <= threshold) {
+    if (asked.value) await noteAsked($, id, null)
+    return undefined
+  }
+  // A compaction that left the context past the threshold: a second one saves little until the context grows.
+  if (asked.value === 'compacted') {
+    await noteAsked($, id, tokens)
+    return undefined
+  }
+  if (typeof asked.value === 'number' && tokens < asked.value + cfg.cpcRemindTokens) return undefined
+  // The turn that a finished agent's notification starts asks at its own end.
+  // shortcut: a background Workflow or shell is in no list the plugin can read, so the dialog opens while one runs. Check it here when the engine lists them.
+  const agents = await $.agent.list().catch(() => [])
+  return agents.some(a => a.status === 'running' || a.status === 'pending') ? undefined : tokens
+}
+
+/** contextmon's own Compact dialog after a main turn: compacts on a yes, and at the deadline where cpcOnTimeout says so. No continue prompt: the turn had ended. */
+async function askAtTurnEnd($: EngineInterface, id: string, tokens: number, at: { moves: number; begun: number }): Promise<void> {
+  const [cfg, box] = await Promise.all([readConfig($), $.prompt.read()])
+  // The user types the next prompt: a dialog would take the keys. The next turn end asks.
+  if (box.text.trim() !== '' || at.moves !== moves || at.begun !== begun) return
+  const stop = new AbortController()
+  asking = stop
+  void logEvent($, 'ask', tokens, 'turn-end')
+  const input = turnEndQuestion(tokens, cfg)
+  let r: ToolCallResult | 'late'
+  let isClosed: boolean
+  try {
+    // $.ui.ask takes no signal: its dialog would stay on the screen past the deadline.
+    const dialog = $.agent.call({ tool: 'AskUserQuestion', input }, { signal: stop.signal })
+    dialog.catch(() => undefined)
+    r = await untilDeadline($, id, cfg, dialog)
+  } finally {
+    isClosed = stop.signal.aborted
+    stop.abort()
+    if (asking === stop) asking = undefined
+  }
+  // A new turn took the place of the dialog, or a hook refused it: the next turn end asks again.
+  if (isClosed) return logEvent($, 'dropped', tokens, 'turn')
+  if (r !== 'late' && r.deny !== undefined) return logEvent($, 'refused', tokens, 'dialog')
+  await noteAsked($, id, tokens)
+  const o: Outcome = r === 'late' ? { kind: 'timeout' } : outcomeOf(input, r)
+  void logEvent($, o.kind, tokens)
+  if (o.kind === 'off') return void (await $.state.set({ ...STATE, id }, 'off'))
+  // A typed answer is the user's next prompt: it goes to the prompt box, and the user sends it.
+  if (o.kind === 'other') return void (await $.prompt.fill({ text: o.instructions ?? '' }))
+  if (o.kind === 'yes' || (o.kind === 'timeout' && cfg.cpcOnTimeout === 'compact'))
+    await compactThen($, id, { instructions: yesInstructions(input), tokens }, { typed: false, moves: at.moves }, false)
+}
+
 /** The session's Compact dialog: the guards, the dialog with its deadline, then contextmon's text for the model. */
 async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   const id = await $.session.id()
@@ -169,6 +243,7 @@ async function compactDialog($: EngineInterface, e: ToolCallInput, next: () => P
   // Past the deadline nobody awaits the abandoned dialog: its rejection is not an error.
   dialog.catch(() => undefined)
   const r = await untilDeadline($, id, cfg, dialog)
+  await noteAsked($, id, tokens)
   const o: Outcome = r === 'late' ? { kind: 'timeout' } : outcomeOf(e, r)
   void logEvent($, o.kind, tokens)
   // Esc or a typed answer: the engine's own result goes back unchanged, the state stays armed. A typed answer is no yes.
@@ -212,8 +287,8 @@ async function workflowGate($: EngineInterface, e: ToolCallInput): Promise<strin
   return gateText(tokens, threshold)
 }
 
-/** Runs after the turn.complete hook returned: compacts, then 1 continue prompt unless the user typed meanwhile. */
-async function compactThen($: EngineInterface, id: string, p: { instructions?: string; tokens: number }, mine: { typed: boolean; moves: number }): Promise<void> {
+/** Runs after the turn.complete hook returned: compacts, then 1 continue prompt unless the user typed meanwhile or `goesOn` is false. */
+async function compactThen($: EngineInterface, id: string, p: { instructions?: string; tokens: number }, mine: { typed: boolean; moves: number }, goesOn = true): Promise<void> {
   // A swap (/clear, /resume, a rewind) or another compaction landed since the turn ended: the yes was for the conversation as it was.
   if (mine.moves !== moves) {
     if (taken === mine) taken = undefined
@@ -229,9 +304,10 @@ async function compactThen($: EngineInterface, id: string, p: { instructions?: s
   // out of this plugin's own compaction, so the gate mark and the entry counters go here too.
   if (failed === undefined) {
     resetEntry()
-    await Promise.all([$.state.set({ ...STATE, id }, 'idle'), $.state.set({ ...GATE, id }, 'compacted')])
+    await Promise.all([$.state.set({ ...STATE, id }, 'idle'), $.state.set({ ...GATE, id }, 'compacted'), noteAsked($, id, 'compacted')])
   }
   if (taken === mine) taken = undefined
+  if (!goesOn) return
   if (mine.typed) return logEvent($, 'dropped', p.tokens)
   await $.prompt.submit({ text: CONTINUE_TEXT })
 }
@@ -245,6 +321,7 @@ export function registerFlow(on: On): void {
     if (!('skip' in r)) {
       moves++
       moved ??= 'swap'
+      closeAsk()
       resetCache()
       resetEntry()
       // A yes the old conversation left (a process that ended before its turn did) is no choice for this one.
@@ -255,6 +332,8 @@ export function registerFlow(on: On): void {
   // Reminders ride on user prompts, task notifications and scheduled prompts, not on peer or SDK turns.
   on('prompt.submit', { text: /(?:)/ }, async (_$, e, next) => {
     headless = !REMIND_ORIGINS.some(o => o.kind === e.origin?.kind)
+    sdk = e.origin?.kind === 'sdk'
+    closeAsk()
     return next(e)
   })
   on('prompt.submit', { origin: [...REMIND_ORIGINS] }, async ($, e, next) => {
@@ -269,8 +348,10 @@ export function registerFlow(on: On): void {
     if (e.trigger !== 'precompute' && e.agentId === undefined && done.messages !== undefined) {
       moves++
       moved ??= 'compacted'
+      closeAsk()
       try {
         const id = await $.session.id()
+        await noteAsked($, id, 'compacted')
         // The host or the user compacted before the turn end: the yes is spent, a second compaction would summarise the summary.
         const p = await pendingOf($, id)
         if (p !== undefined) {
@@ -299,6 +380,7 @@ export function registerFlow(on: On): void {
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     // Read before the first await: a swap that lands while this hook waits must count.
     const at = moves
+    const begunAt = begun
     if (e.agentId === undefined) moved = undefined
     const r = await next(e)
     if (e.agentId !== undefined) return r
@@ -320,6 +402,9 @@ export function registerFlow(on: On): void {
           void logEvent($, 'dropped', p.tokens)
           await $.ui.toast(`contextmon: the pending compaction was dropped: the turn ended (${e.reason}). Ask again in the next Compact dialog.`)
         }
+      } else if (e.reason === 'answer') {
+        const tokens = await askDue($, id)
+        if (tokens !== undefined) $.clock.after(0, () => void askAtTurnEnd($, id, tokens, { moves: at, begun: begunAt }).catch((err: unknown) => logError($, `contextmon: the compact suggestion's own dialog: ${err}`)))
       }
       // The turn ended with the ask still open (held, refused, answered "Next boundary") or its yes dropped: the next user prompt carries the line again.
       if (e.reason === 'answer' || dropped) {
@@ -334,7 +419,10 @@ export function registerFlow(on: On): void {
     return r
   })
   on('turn.start', { text: /(?:)/ }, async (_$, e, next) => {
-    if (e.agentId === undefined && taken !== undefined) taken.typed = true
+    if (e.agentId === undefined) {
+      closeAsk()
+      if (taken !== undefined) taken.typed = true
+    }
     return next(e)
   })
 }

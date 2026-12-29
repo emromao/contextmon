@@ -11,8 +11,8 @@ type Prompt = { text: string; context?: readonly string[]; origin?: { kind?: str
 
 export const BASH_OK = { stdout: 'ran', stderr: '', interrupted: false }
 export const WORKFLOW_OK = { taskId: 'w1' }
-const KEYS = new Set(['ask', 'pending', 'gate'])
-const markOf = (r: { key: string; id?: string }) => (r.key === 'pending' ? `pending:${r.id!}` : r.key === 'gate' ? `gate:${r.id!}` : r.id!)
+const KEYS = new Set(['ask', 'pending', 'gate', 'asked'])
+const markOf = (r: { key: string; id?: string }) => (r.key === 'ask' ? r.id! : `${r.key}:${r.id!}`)
 const OPTS = [{ label: 'Yes, compact', description: 'keep the spec path; drop the discussion' }, { label: 'Next boundary' }, { label: 'Not this session' }]
 const QUESTION = { question: 'Design done. Compact now?', header: 'Compact', options: OPTS, multiSelect: false }
 
@@ -49,7 +49,7 @@ export function engine(
   } = {},
 ) {
   dropConfig()
-  const s = { tokens: o.tokens ?? 275000, id: 'ca-1', seen: undefined as number | undefined, idFails: false }
+  const s = { tokens: o.tokens ?? 275000, id: 'ca-1', seen: undefined as number | undefined, idFails: false, draft: '' }
   const open: Dialog[] = []
   const compacts: { instructions?: string }[] = []
   const prompts: Prompt[] = []
@@ -61,13 +61,14 @@ export function engine(
   const files = new Map<string, string>()
   const runs: string[][] = []
   const commands: string[] = []
+  const fills: string[] = []
   let saved: string | undefined
   const marks = o.marks ?? new Map<string, unknown>()
   const versions = new Map<string, number>()
   const versionOf = (mark: string) => versions.get(mark) ?? (marks.has(mark) ? 1 : 0)
   const reminders = () => prompts.filter(p => (p.context ?? []).some(c => c.includes('past your compact threshold'))).length
   const continues = () => prompts.filter(p => p.origin?.kind === 'plugin').map(p => p.text)
-  const api = { s, open, compacts, prompts, events, rows, marks, versions, writes, toasts, logs, files, runs, commands, reminders, continues, panesAsked: 0, registered: 0, onSet: undefined as ((mark: string) => void) | undefined }
+  const api = { s, open, compacts, prompts, events, rows, marks, versions, writes, toasts, logs, files, runs, commands, fills, reminders, continues, panesAsked: 0, registered: 0, onSet: undefined as ((mark: string) => void) | undefined }
   // Transcript lines only: a debug line is not what the user reads.
   on('ui.log', (_, e) => {
     if ((e as { to?: string }).to !== 'debug') logs.push((e as { text: string }).text)
@@ -132,7 +133,7 @@ export function engine(
   })
   on('state.get', (_, e, next) => {
     const r = e as { key: string; id?: string }
-    // The pending compaction (pending) and the Workflow gate (gate) sit in the same map under `pending:<id>` and `gate:<id>`.
+    // The other keys sit in the same map under `<key>:<id>`, such as `pending:<id>`.
     if (!KEYS.has(r.key)) return next(e)
     const mark = markOf(r)
     return { value: { value: marks.get(mark), version: versionOf(mark) } } as never
@@ -166,8 +167,10 @@ export function engine(
   on('turn.start', (_, e) => ({ turnId: (e as { turnId?: string }).turnId ?? 't' }) as never)
   on('tool.call', { tool: 'Bash' }, () => ({ result: BASH_OK }) as never)
   on('tool.call', { tool: 'Workflow' }, () => ({ result: WORKFLOW_OK }) as never)
-  on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e, next) => {
-    const q = (e as unknown as { questions: { question: string; header: string }[] }).questions
+  on('prompt.read', () => ({ value: { text: s.draft, cursor: 0 } }) as never)
+  on('prompt.fill', (_, e) => (fills.push((e as { text: string }).text), { isFilled: true }) as never)
+  const show = (input: unknown, signal: AbortSignal) => {
+    const q = (input as { questions: { question: string; header: string }[] }).questions
     return new Promise(resolve => {
       const d: Dialog = {
         header: q[0]!.header,
@@ -177,10 +180,13 @@ export function engine(
         other: text => resolve({ result: { questions: q, answers: q[0]!.header === 'contextmon' ? { [q[0]!.question]: text } : {}, response: text } } as never),
         fail: () => resolve({ isError: true, result: undefined, text: 'interrupted' } as never),
       }
-      next.signal.addEventListener('abort', () => (d.aborted = true))
+      signal.addEventListener('abort', () => (d.aborted = true, resolve({ deny: 'cut' })))
       open.push(d)
     })
-  })
+  }
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e, next) => show(e, next.signal) as never)
+  // contextmon's own dialog at a turn end.
+  on('agent.call', async (_$, e, next) => ({ value: await show((e as { input: unknown }).input, next.signal) }) as never)
   return api
 }
 
