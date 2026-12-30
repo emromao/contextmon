@@ -109,7 +109,9 @@ export async function adopt($: EngineInterface, text: string, names: readonly st
   const cuts = states.filter(s => s.off === undefined).flatMap(s => s.cuts ?? [])
     .filter(c => (c.run === undefined || firsts.has(c.run)) && !seen.has(c.key + ' ' + c.nth) && !!seen.add(c.key + ' ' + c.nth))
   const restored = states.find(s => s.off === undefined && s.restored !== undefined)?.restored
-  const state: PruneState = { runs, fails: 0, ...(cuts.length ? { cuts } : {}), ...(restored === undefined ? {} : { restored }) }
+  // A prune off typed before the first request of the fork stays.
+  const { stopped } = await loadState($)
+  const state: PruneState = { runs, fails: 0, ...(stopped === undefined ? {} : { stopped }), ...(cuts.length ? { cuts } : {}), ...(restored === undefined ? {} : { restored }) }
   try {
     await saveState($, state)
   } catch {

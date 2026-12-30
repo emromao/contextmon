@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { enterMainStep } from '../hooks/cache'
-import { requestsSeen } from '../hooks/fetchflow'
+import { requestsSeen, requestSwitch } from '../hooks/fetchflow'
 import { adoptable, relatives } from '../hooks/guard'
 import type { PruneState } from '../hooks/prunestate'
 import { settle, type Fake } from './fake'
@@ -64,6 +64,12 @@ fetchTest('a_fork_takes_the_runs', async f => {
   expect(requestsSeen('ca-1')).toEqual({ all: 1, checked: 1, main: 1 })
   await settle()
   expect(f.rows).toEqual([expect.objectContaining({ event: 'prune-adopt', tokens: 0, reason: '2' })])
+}, { files: parent })
+
+fetchTest('a_fork_with_the_prune_off_takes_the_runs_and_stays_off', async f => {
+  await requestSwitch(f.$, false)
+  await dispatch(f, model())
+  expect(JSON.parse(f.files.get(STATE)!)).toEqual({ ...state, stopped: 'by command' })
 }, { files: parent })
 
 fetchTest('a_body_that_lacks_the_last_id_takes_nothing', async f => {

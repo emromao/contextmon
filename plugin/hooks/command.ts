@@ -1,4 +1,4 @@
-// The /contextmon command: the pane (the status text where no pane can be drawn), on, off, prune [n], prune inside, prune dry, and prune release.
+// The /contextmon command: the pane (the status text where no pane can be drawn), on, off, prune [n], prune inside, prune dry, prune off, prune on, and prune release.
 // The engine shows a command's text and a transcript log line under the plugin's name, so these carry
 // no name of their own; a toast and a debug line do.
 import type { EngineInterface, On } from 'claude-code'
@@ -6,21 +6,22 @@ import type { EngineInterface, On } from 'claude-code'
 import { sessionTtl } from './cache'
 import { type Config, COMPACT_LEVELS, PRUNE_LEVELS, claudeDir, configBroken, configNotes, configPath, levelOf, onWindows, readConfig, writeKey, WINDOWS_TEXT } from './config'
 import { logError } from './events'
-import { dropSettings, hookTime, pruneOff, requestDry, requestPrune, requestRelease, requestsSeen } from './fetchflow'
+import { dropSettings, hookTime, pruneOff, requestDry, requestPrune, requestRelease, requestSwitch, requestsSeen } from './fetchflow'
 import { thresholdOf } from './flow'
 import { notInEffect } from './noeffect'
 import { clearOff, GROUPS, openPanel } from './panel'
 import { loadState, type Flag, type PruneState } from './prunestate'
 import { tokenK, type Ttl } from './rules'
 
-export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon prune [turns to keep], /contextmon prune inside, /contextmon prune dry or /contextmon prune release.'
+export const HELP_TEXT = 'use /contextmon, /contextmon on, /contextmon off, /contextmon prune [turns to keep], /contextmon prune inside, /contextmon prune dry, /contextmon prune off, /contextmon prune on or /contextmon prune release.'
 
-export function parseArgs(args: string): 'panel' | 'on' | 'off' | 'help' | 'dry' | 'release' | { prune: Flag } {
+export function parseArgs(args: string): 'panel' | 'on' | 'off' | 'help' | 'dry' | 'release' | 'prune on' | 'prune off' | { prune: Flag } {
   const arg = args.trim().toLowerCase().replace(/\s+/g, ' ')
   if (arg === '') return 'panel'
   if (arg === 'prune') return { prune: { keep: 0 } }
   if (arg === 'prune dry') return 'dry'
   if (arg === 'prune release') return 'release'
+  if (arg === 'prune on' || arg === 'prune off') return arg
   if (arg === 'prune inside') return { prune: { inside: true } }
   if (/^prune (?:\d|10)$/.test(arg)) return { prune: { keep: Number(arg.slice(6)) } }
   return arg === 'on' || arg === 'off' ? arg : 'help'
@@ -69,7 +70,7 @@ export function registerCommand(on: On): void {
       return next(e)
     }
     try {
-      await $.command.register({ name: 'contextmon', description: 'Settings for compact suggestions and pruning; on, off, prune', argumentHint: '[on|off|prune [n|inside|dry|release]]' })
+      await $.command.register({ name: 'contextmon', description: 'Settings for compact suggestions and pruning; on, off, prune', argumentHint: '[on|off|prune [n|inside|dry|off|on|release]]' })
     } catch (err) {
       logError($, `contextmon: could not register the command: ${message(err)}`)
     }
@@ -98,6 +99,7 @@ export function registerCommand(on: On): void {
     if (typeof action === 'object') return { text: pruneAnswer(await requestPrune($, action.prune), requestsSeen(await $.session.id())) }
     if (action === 'dry') return { text: await requestDry($) }
     if (action === 'release') return { text: await requestRelease($) }
+    if (action === 'prune on' || action === 'prune off') return { text: await requestSwitch($, action === 'prune on') }
     try {
       await writeKey($, 'cpcEnabled', action === 'on')
       dropSettings()

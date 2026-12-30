@@ -27,7 +27,12 @@ export const FETCH_TEXT = {
   released: 'released: from the next request on, this session sends the full conversation (1 cold request). The prune stays off for this session.',
   partly: ' The state file or a tag could not be written: a new process of this session can be pruned again.',
   nothing: 'nothing to release: this session holds no stored run.',
+  switchedOff: 'prune off for this session: it makes no new prune, and what it already pruned stays pruned. /contextmon prune on undoes this.',
+  switchedOn: 'prune on: this session follows the prune settings again.',
 } as const
+
+/** The `stopped` reason of /contextmon prune off, the only stop that /contextmon prune on undoes. */
+const BY_COMMAND = 'by command'
 
 let tail: Promise<void> = Promise.resolve()
 let dry: string | undefined
@@ -735,7 +740,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
           if (config.pruneEnabled) {
             // shortcut: a file the user attaches to the prompt of this first request is cut too, upgrade when the restored blocks can be told apart.
             const firstAssistant = messages.findIndex(m => m.role === 'assistant')
-            const added = config.pruneRestored ? await planCuts(messages, config, cuts, { start: 0, end: firstAssistant < 0 ? messages.length : firstAssistant }) : undefined
+            const added = config.pruneRestored && state.stopped !== BY_COMMAND ? await planCuts(messages, config, cuts, { start: 0, end: firstAssistant < 0 ? messages.length : firstAssistant }) : undefined
             if (added) cuts = [...cuts, ...added.cuts]
             const latest = await loadState($)
             const index = latest.runs.length > 1 ? runIndex(body.messages) : undefined
@@ -1069,6 +1074,20 @@ export async function requestPrune($: EngineInterface, flag: Flag): Promise<stri
     } catch {
       return FETCH_TEXT.write
     }
+  })
+}
+
+/** /contextmon prune off and on: no new jump in this session, stored runs stay. It logs no prune-off: that event counts the stops nobody asked for. */
+export function requestSwitch($: EngineInterface, on: boolean): Promise<string> {
+  return queue(async () => {
+    const state = await loadState($)
+    const off = state.off ?? state.stopped
+    if (off !== undefined && !(on && off === BY_COMMAND)) return FETCH_TEXT.off(off)
+    const next = { ...state, stopped: on ? undefined : BY_COMMAND, flag: on ? state.flag : undefined }
+    await setMemory($, next)
+    const saved = await saveState($, next).then(() => true, () => false)
+    if (on) return FETCH_TEXT.switchedOn + (saved ? '' : ' The state file could not be written: a new process of this session can have the prune off again.')
+    return FETCH_TEXT.switchedOff + (saved ? '' : FETCH_TEXT.partly)
   })
 }
 
