@@ -30,6 +30,8 @@ Requirements: Claude Code 2.1.337 or newer on Linux. macOS is untested, with 2 k
 - `/contextmon prune [n]`: on the next request that opens a turn, prune finished turns while keeping the newest `n` whole (0–10, default 0).
 - `/contextmon prune inside`: prune inside a running turn, at its next request that qualifies: the turn must hold 6 or more tool messages. The newest 4 tool messages stay whole.
 - `/contextmon prune dry`: report what a manual prune would cut on the next main-loop request. This does not request a prune or stop automatic pruning.
+- `/contextmon prune off`: make no new prune in this session, main loop and subagents. It works in a session that is already pruned too: the pruned text stays pruned, so no request goes cold (`prune release` brings that text back). It holds after a resume; a new session, a fork or a `/clear` starts with the settings. `pruneRepeatParts` and the Entry settings go on.
+- `/contextmon prune on`: undo `prune off`; the session follows the prune settings again.
 - `/contextmon prune release`: stop pruning this session and send the full conversation from the next request on. The first full request is cold.
 
 ## Settings

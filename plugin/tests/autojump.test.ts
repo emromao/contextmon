@@ -6,6 +6,7 @@ import { enterMainStep } from '../hooks/cache'
 import { configPath } from '../hooks/config'
 import * as flow from '../hooks/fetchflow'
 import { unwrapNote } from '../hooks/notes'
+import { dropMemory } from '../hooks/prunestate'
 import { callHash } from '../hooks/reads'
 import { settle, type Fake } from './fake'
 import { a, answers, bodyOf, dispatch, eventOf, fetchTest, filed, MARK, ORIGIN, out, P1, plainBodyOf, res, sent, STATE, strip, subBodyOf, sys, u } from './fetchhelp'
@@ -54,6 +55,37 @@ fetchTest('pruneEnabled off, no run, no flag: the event goes on unchanged', asyn
 fetchTest('a missing settings file enables automatic pruning', async f => {
   await send(f)
   expect(out().messages[1].content.at(-1).cache_control).toEqual(MARK)
+})
+
+fetchTest('prune off stops the automatic jump until prune on, also in a new process', async f => {
+  config(f)
+  expect(await flow.requestSwitch(f.$, false)).toBe(flow.FETCH_TEXT.switchedOff)
+  dropMemory()
+  await send(f)
+  expect(f.files.has(P1)).toBe(false)
+  expect(await flow.requestSwitch(f.$, false)).toBe(flow.FETCH_TEXT.off('by command'))
+  expect(f.rows.filter(row => row.event === 'prune-off')).toEqual([])
+  expect(await flow.requestSwitch(f.$, true)).toBe(flow.FETCH_TEXT.switchedOn)
+  await send(f)
+  expect(f.files.has(P1)).toBe(true)
+})
+
+fetchTest('prune off in a pruned session keeps its runs and adds none, and prune on leaves another stop', async f => {
+  config(f)
+  await send(f)
+  const runs = () => JSON.parse(f.files.get(STATE)!).runs.length
+  const pruned = runs()
+  const grown = bodyOf([...fresh, tool('t3'), big('t3'), tool('t4'), big('t4'), a('done'), u('more')])
+  await flow.requestSwitch(f.$, false)
+  await send(f, grown)
+  expect(JSON.stringify(out())).toContain('[contextmon prune:')
+  expect(runs()).toBe(pruned)
+  await flow.requestSwitch(f.$, true)
+  await send(f, grown)
+  expect(runs()).toBeGreaterThan(pruned)
+  f.files.set(STATE, JSON.stringify({ runs: [], fails: 2, stopped: 'write' }))
+  dropMemory()
+  expect(await flow.requestSwitch(f.$, true)).toBe(flow.FETCH_TEXT.off('write'))
 })
 
 fetchTest('J1 jumps at a turn end', async f => {

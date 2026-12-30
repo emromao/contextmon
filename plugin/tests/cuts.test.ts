@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { agentCutChars, applyCuts, candidates, cutEvents, dedupeSections, imageWriter, planCuts } from '../hooks/cuts'
 import { a, answers, call, dispatch, eventOf, fetchTest, out, P1, plainBodyOf, res, send, STATE, sys, strip, u } from './fetchhelp'
 import { settle } from './fake'
-import { dropSettings, requestPrune } from '../hooks/fetchflow'
+import { dropSettings, requestPrune, requestSwitch } from '../hooks/fetchflow'
 import { configPath, DEFAULTS } from '../hooks/config'
 import { blocksOf, type BodyMessage } from '../hooks/body'
 import { dropMemory } from '../hooks/prunestate'
@@ -139,6 +139,12 @@ fetchTest('a new summary cuts restored files only before the first assistant', a
   await send(f, [summary, u(restored), a('done'), u(restored)])
   expect(blocksOf(out().messages[1])[0]!.text).toContain('file text left the context')
   expect(blocksOf(out().messages[3])[0]!.text).toBe(restored)
+})
+fetchTest('with the prune off for the session a new summary cuts no restored file', async f => {
+  f.files.set(config, JSON.stringify({ pruneEnabled: true, pruneRestored: true }))
+  await requestSwitch(f.$, false)
+  await send(f, [summary, u(restored), a('done'), u('next')])
+  expect(blocksOf(out().messages[1])[0]!.text).toBe(restored)
 })
 fetchTest('a new summary trims missing runs before writing the transcript copy', async f => {
   const runs = ['old1', 'old2', 'live'].map(id => ({ first: id, last: id, note: id === 'live' ? 'live note' : 'x'.repeat(50_000) }))

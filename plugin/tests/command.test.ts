@@ -18,6 +18,7 @@ test('parseArgs', () => {
   expect(['prune  2', 'prune\t inside', ' prune   dry '].map(parseArgs)).toEqual([{ prune: { keep: 2 } }, { prune: { inside: true } }, 'dry'])
   expect(parseArgs('prune dry')).toBe('dry')
   expect(parseArgs('prune release')).toBe('release')
+  expect(['prune off', ' Prune  ON '].map(parseArgs)).toEqual(['prune off', 'prune on'])
 })
 test('statusText: names the state, each setting, the context and the lifetime', () => {
   const text = statusText({ ...DEFAULTS, cpcTimeoutMin: 10, pruneEnabled: false, priceWeights: 'list' }, 96000, '1h')
@@ -82,6 +83,19 @@ test('prune_release_answers_without_writing_a_setting', async ($, on) => {
   b.files.set(state, JSON.stringify({ runs: [{ first: 't1', last: 't1', note: 'N' }], fails: 0 }))
   expect(await run($, 'prune release')).toEqual({ text: FETCH_TEXT.released })
   expect(JSON.parse(b.files.get(state)!).off).toBe('released')
+  expect(b.writes).toEqual([])
+})
+
+test('prune_off_and_on_change_the_session_and_no_setting', async ($, on) => {
+  resetFetch()
+  dropMemory()
+  const b = engine(on)
+  await bind($)
+  const stopped = () => JSON.parse(b.files.get('/h/.claude/contextmon/prune/ca-1/state.json')!).stopped
+  expect(await run($, 'prune off')).toEqual({ text: FETCH_TEXT.switchedOff })
+  expect(stopped()).toBe('by command')
+  expect(await run($, 'prune on')).toEqual({ text: FETCH_TEXT.switchedOn })
+  expect(stopped()).toBeUndefined()
   expect(b.writes).toEqual([])
 })
 
