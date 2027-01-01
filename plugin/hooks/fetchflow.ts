@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, findRun, keepsCall, runIndex, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, settled, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
+import { blocksOf, bodyKind, countMarks, dropFirstMark, engineMark, excludedTools, estimate, estimateChars, keepsCall, isFinished, isFresh, isRider, isSubagent, markTarget, parseBody, runsIn, setMark, settled, shapeOf, tailKey, turnsOf, type Body, type BodyMessage, type Span } from './body'
 import { dropJump, isStepTail, mainStep, noteJump, noteRequestLine, noteModel, noteSent, noteSubJump, ratio, streamPrice } from './cache'
 import { readConfig, RUN, type Config } from './config'
 import { shownPrunePath } from './alias'
@@ -9,7 +9,7 @@ import { logError, logEvent } from './events'
 import { addBy, addSaved, isGpt, priceOf, bodyTokens, COMPACT_AT, compactions, sawtooth, sweepOld } from './saved'
 import { adopt, dropTags, engineBody, mayPass, resetGuard, tagged, tagsOf, writeTag, type Cause } from './guard'
 import { autoPick, BREAK_EVEN_REQUESTS, CHECK_MIN_CHARS, CHECK_WAIT, inReach, insideRuns, jumpRuns, paysBack, SUB_FLOOR_TOKENS, SUB_MIN_REQUESTS, type AutoPick, type JumpRules } from './jumps'
-import { BATCH_TEXT, CHECK_TEXT, planJump, wrapNote } from './notes'
+import { BATCH_TEXT, CHECK_TEXT, planJump, storedSpans, wrapNote } from './notes'
 import { forgetPictures, isKeptPicture, keptCalls } from './pictures'
 import { claimNext, dropStateFile, ensureDir, loadState, pruneDir, saveState, sessionId, setMemory, writeState, type Flag, type PruneState, type StoredRun } from './prunestate'
 import { checkCalls, copyTokens, hashText, isReadBack, removedCalls, resetReads } from './reads'
@@ -141,13 +141,19 @@ export function isModelRequest(origin: { plugin: string }, e: { url: string; ini
   return isEngineMessages(origin, e) && typeof e.init?.body === 'string'
 }
 
-async function sizeWarning($: EngineInterface, raw?: number): Promise<string> {
-  if (raw === undefined) return ''
+/** The tokens the window has left beside a raw body, below 0 for a body over it; undefined when either size is unknown. */
+async function windowLeft($: EngineInterface, raw?: number): Promise<number | undefined> {
+  if (raw === undefined) return undefined
   try {
     const { window } = (await $.session.usage()).context
-    if (window > 0 && raw > window) return ' The conversation is larger than the context window: run /compact.'
-  } catch { /* No warning without a window estimate. */ }
-  return ''
+    return window > 0 ? window - raw : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function sizeWarning($: EngineInterface, raw?: number): Promise<string> {
+  return (await windowLeft($, raw) ?? 0) < 0 ? ' The conversation is larger than the context window: run /compact.' : ''
 }
 
 /** No source is left to apply the stored prune: the request goes whole, and the prune stays off in this session. */
@@ -445,7 +451,7 @@ export function agentHeader(headers: unknown): string | undefined {
   return undefined
 }
 
-export async function rewrite($: EngineInterface, text: string, agent?: string): Promise<{ body: string; first?: string; carriedPrune?: boolean; pruned: boolean; copies?: number; agent?: number; sub?: true; main?: boolean; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
+export async function rewrite($: EngineInterface, text: string, agent?: string, info: { main?: boolean } = {}): Promise<{ body: string; first?: string; carriedPrune?: boolean; pruned: boolean; copies?: number; agent?: number; sub?: true; main?: boolean; readback?: boolean } | { readback: true } | { deny: Cause } | undefined> {
   const queued = Date.now()
   return queue(async () => {
     const started = Date.now()
@@ -489,6 +495,7 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
       // With no request line (another base URL), only the request of a main-loop step in flight counts as main.
       const byStep = !!body && lineKind === 'unknown' && isStepTail(tailKey(body.messages))
       const kind = byStep ? 'main' : lineKind
+      info.main = kind === 'main'
       if (body && typeof body.model === 'string' && (agent !== undefined || kind === 'main')) noteModel(agent, body.model)
       if (state.off !== undefined || (dryOnly && dry !== id)) return undefined
       if (!body) {
@@ -743,8 +750,8 @@ export async function rewrite($: EngineInterface, text: string, agent?: string):
             const added = config.pruneRestored && state.stopped !== BY_COMMAND ? await planCuts(messages, config, cuts, { start: 0, end: firstAssistant < 0 ? messages.length : firstAssistant }) : undefined
             if (added) cuts = [...cuts, ...added.cuts]
             const latest = await loadState($)
-            const index = latest.runs.length > 1 ? runIndex(body.messages) : undefined
-            const runs = latest.runs.filter(r => findRun(body.messages, r.first, r.last, index) !== undefined)
+            const spans = storedSpans(body.messages, latest.runs)
+            const runs = latest.runs.filter((_, i) => spans[i] !== undefined)
             // Stored runs can regain a missing tag, but a tag without runs signals lost state.
             if (runs.length === 0) await dropTags($).catch(() => undefined)
             await saveState($, { ...latest, runs, cuts: cuts.length ? cuts : undefined, restored: seen })
@@ -807,7 +814,8 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
   // A request that already left stores no archive and no state.
   // shortcut: a request that leaves while the rewrite runs still stores both; pass the signal into the rewrite when that costs a cache write.
   checkAbort()
-  const r = await rewrite($, text, agent)
+  const info: { main?: boolean } = {}
+  const r = await rewrite($, text, agent, info)
   // A failed config read must not fail a model request.
   const late = await (async () => settings?.config ?? await readSettings($, await $.clock.now()))().catch(() => undefined)
   const share = late?.shareStartCache ? { sections: late.shareStartParts } : undefined
@@ -821,6 +829,7 @@ export async function handleFetch<E extends { url: string; init?: Record<string,
     const moved = main ?? side ?? (late?.shareSubStart && !subStartRefused ? markSubStart(outgoing ?? text, agent) : undefined)
     const plain = outgoing === undefined ? e : withBody(e, outgoing)
     checkAbort()
+    if (info.main) overruns = 0
     const first = await next(moved === undefined ? plain : withBody(e, moved))
     if (overflow(first.value)) return first
     const refused = first.value?.status
@@ -1116,20 +1125,21 @@ export async function requestRelease($: EngineInterface): Promise<string> {
   })
 }
 
-// shortcut: counts per process, so 2 rare overruns hours apart release too; count consecutive overruns if that shows in the log.
+// Overruns since the last main request that the hook finished in time.
 let overruns = 0
 
 export async function catchFetch<E extends { url: string; init?: Record<string, unknown> }, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) & { called: boolean; origin: { plugin: string }; error?: { kind: string } }): Promise<R | undefined> {
   if (next.called) return next(e)
   if (!isEngineMessages(next.origin, e)) return undefined
-  // The hook outran its budget: this request goes whole and the stored prune stays. A second overrun releases, so a hook that is always late stops costing its budget.
-  if (next.error?.kind === 'timeout' && ++overruns < 2) {
+  const body = e.init?.body
+  const text = typeof body === 'string' ? body : undefined
+  // The hook outran its budget: this request goes whole and the stored prune stays. A second overrun in a row releases, so a hook that is always late stops costing its budget; only a conversation known to fit the window releases, because the API refuses a larger one whole.
+  if (next.error?.kind === 'timeout' && (++overruns < 2 || (await windowLeft($, text === undefined ? undefined : bodyTokens(text)) ?? -1) < 0)) {
     void logEvent($, 'prune-skip', 0, 'timeout')
     return undefined
   }
-  const body = e.init?.body
-  const cause = await mayPass($, typeof body === 'string' ? body : undefined, 'error')
-  if (cause !== 'pass') await giveUp($, cause, typeof body === 'string' ? body : undefined)
+  const cause = await mayPass($, text, 'error')
+  if (cause !== 'pass') await giveUp($, cause, text)
   return undefined
 }
 

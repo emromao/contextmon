@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { enterMainStep } from '../hooks/cache'
 import { requestsSeen, requestSwitch } from '../hooks/fetchflow'
 import { adoptable, relatives } from '../hooks/guard'
+import { replaceStored } from '../hooks/replace'
 import type { PruneState } from '../hooks/prunestate'
 import { settle, type Fake } from './fake'
 import { a, bodyOf, call, dispatch, eventOf, fetchTest, filed, res, sent, STATE, subBodyOf, u } from './fetchhelp'
@@ -48,6 +49,19 @@ test('adoptable_takes_whole_runs_once_in_body_order', () => {
     { fails: 0, off: 'released', runs: [run(5, 5, 'released')] },
   ]
   expect(adoptable(states, [u('prompt'), ...[1, 2, 3, 4, 5].flatMap(pair), a('answer'), ...pair(6)])).toEqual([shared, first])
+})
+
+test('adoptable_takes_a_run_up_to_its_last_id_in_the_body', () => {
+  const short = { ...run(1, 9, 'lost last'), ids: [id(1), id(2), id(9)] }
+  expect(adoptable([{ fails: 0, runs: [short] }], messages)).toEqual([{ ...short, last: id(2), ids: [id(1), id(2)] }])
+})
+
+test('an_adopted_old_run_matches_without_the_unread_run_that_bounded_it', () => {
+  const old = run(1, 9, '[contextmon prune: 2 tool calls ran here, and the model read the output.]\nr1 L1-2 "Bash: ls"\nr2 L3-4 "Bash: ls"')
+  const body = [u('prompt'), ...pair(1), ...pair(2), ...pair(3)]
+  const taken = adoptable([{ fails: 0, runs: [old, run(3, 3, 'unread')] }], body)
+  expect(taken).toEqual([{ ...old, last: id(2) }])
+  expect(replaceStored(body, taken)).toMatchObject({ messages: [body[0], u(old.note), ...body.slice(5)], missed: 0, replaced: taken })
 })
 
 test('relatives_skips_the_own_session', () => {

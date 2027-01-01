@@ -38,6 +38,7 @@ export async function pruneDir($: EngineInterface): Promise<string> {
 function isRun(value: unknown): value is StoredRun {
   const run = value as Partial<StoredRun> | null
   return typeof run?.first === 'string' && typeof run.last === 'string' && typeof run.note === 'string'
+    && (run.ids === undefined || (Array.isArray(run.ids) && run.ids.every(id => typeof id === 'string')))
     && (run.kept === undefined || run.kept === true)
     && (run.drop === undefined || (Array.isArray(run.drop) && run.drop.every(whole)))
 }

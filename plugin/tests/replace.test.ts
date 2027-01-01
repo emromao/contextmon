@@ -27,7 +27,58 @@ test('a_stored_run_that_forms_no_run_counts_as_missed', () => {
   const malformed = messages.slice()
   malformed[3] = { role: 'user', content: [{ type: 'unknown' }] }
   expect(replaceStored(malformed, [run])).toMatchObject({ messages: malformed, missed: 1 })
-  expect(replaceStored(messages.slice(0, 5), [run]).missed).toBe(0)
+  expect(replaceStored(messages.slice(0, 5), [run]).missed).toBe(1)
+  expect(replaceStored(messages.slice(5), [run]).missed).toBe(0)
+})
+
+const pair = (id: string) => [call(id), res(id)]
+const noteOf = (...ids: string[]) => planJump([u('p'), ...ids.flatMap(pair)], [{ start: 1, end: 1 + 2 * ids.length }], { file: 'p1.md', name: 'p1', sessionId: 's', iso: 'i' }).runs[0]!.note
+const lost = { first: 't1', last: 'gone', note: noteOf('t1', 't2') }
+const later = { first: 't3', last: 't3', note: wrapNote('M') }
+
+test('a run whose last call the body lost ends at the last of its ids that is there', () => {
+  const body = [u('p'), ...pair('t1'), ...pair('t2'), a('done'), u('next'), ...pair('t4')]
+  const ids = { ...lost, ids: ['t1', 't2', 'gone'] }
+  const { messages: out, missed, replaced } = replaceStored(body, [ids])
+  expect({ missed, replaced }).toEqual({ missed: 0, replaced: [ids] })
+  expect(out).toEqual([body[0], u(lost.note), ...body.slice(5)])
+  expect(replaceStored(body, [{ ...lost, ids: ['gone'] }])).toMatchObject({ messages: body, missed: 1 })
+})
+
+test('an old run with a lost last call ends before the next stored run', () => {
+  const body = [u('p'), ...pair('t1'), ...pair('t2'), ...pair('t3'), a('done')]
+  expect(replaceStored(body, [lost, later])).toMatchObject({ messages: [body[0], u(lost.note), u(later.note), body[7]], missed: 0 })
+  // An answer after the last call stays, and a jump of an earlier place can be stored first.
+  const answered = [...body.slice(0, 5), a('answer'), ...body.slice(5)]
+  expect(replaceStored(answered, [later, lost])).toMatchObject({ messages: [body[0], u(lost.note), a('answer'), u(later.note), body[7]], missed: 0 })
+})
+
+test('an old run with a lost last call stays whole at a user prompt, with no later run, or with a result past the next run', () => {
+  const t1 = pair('t1'), t2 = pair('t2'), t3 = pair('t3')
+  for (const body of [[u('p'), ...t1, u('stop'), ...t2, ...t3], [u('p'), ...t1, ...t2, a('answer'), u('next'), ...t3]]) {
+    const { messages: out, missed, replaced } = replaceStored(body, [lost, later])
+    expect({ missed, replaced }).toEqual({ missed: 1, replaced: [later] })
+    expect(out).toEqual([...body.slice(0, -2), u(later.note)])
+  }
+  const alone = [u('p'), ...t1, ...t2]
+  expect(replaceStored(alone, [lost])).toMatchObject({ messages: alone, missed: 1 })
+  const crossed = [u('p'), t1[0]!, t2[0]!, t2[1]!, t3[0]!, t1[1]!, t3[1]!]
+  expect(replaceStored(crossed, [lost, later])).toMatchObject({ messages: crossed, missed: 2 })
+})
+
+test('an old run with a lost last call takes only the calls its note names, in order', () => {
+  const body = [u('p'), ...pair('t1'), ...pair('t2'), ...pair('t3'), a('done')]
+  for (const note of [noteOf('t1'), wrapNote('no rows')]) {
+    expect(replaceStored(body, [{ ...lost, note }, later])).toMatchObject({ messages: [...body.slice(0, 5), u(later.note), body[7]], missed: 1, replaced: [later] })
+  }
+  const other = [{ ...call('x'), content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: { command: 'pwd' } }] }, res('x')]
+  const foreign = [...body.slice(0, 3), ...other, ...body.slice(5)]
+  expect(replaceStored(foreign, [lost, later])).toMatchObject({ messages: [...foreign.slice(0, 5), u(later.note), body[7]], missed: 1, replaced: [later] })
+  // A call that the body lost inside the run leaves its row unused.
+  const three = { ...lost, note: noteOf('t1', 'x', 't2') }
+  expect(replaceStored(body, [three, later])).toMatchObject({ missed: 0, replaced: [three, later] })
+  const single = { ...lost, note: noteOf('t1') }
+  expect(replaceStored([...body.slice(0, 3), ...body.slice(5)], [single, later])).toMatchObject({ missed: 0, replaced: [single, later] })
 })
 
 test('a_second_run_with_the_same_span_is_not_replaced_again', () => {

@@ -402,6 +402,12 @@ fetchTest('a_run_the_body_no_longer_holds_is_left_alone', async f => {
   await send(f, [...T1, u('p2')])
   expect(sent[0]).toBe(given[0])
 }, { files: pruneOff })
+fetchTest('the_first_request_after_a_compaction_keeps_a_run_with_a_lost_last_call', async f => {
+  const runs = [{ first: 't1', last: 'gone', ids: ['t1', 'gone'], note: 'N' }]
+  await setMemory(f.$, { runs, fails: 0 })
+  await send(f, [u('This session is being continued from a previous conversation: x'), call('t1'), res('t1'), a('done'), u('p2')])
+  expect(await loadState(f.$)).toMatchObject({ runs, restored: expect.any(String) })
+})
 fetchTest('a_failed_write_gives_no_jump_and_two_failures_stop_the_jumps', async f => {
   await setMemory(f.$, { runs: [], fails: 0, flag: { keep: 0 } })
   const messages = [...T1, u('p2')]
