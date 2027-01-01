@@ -191,7 +191,7 @@ A route that answers 401 or 403 to a pruned request (or 400 or 422 to a stored p
 
 When the state file is missing or unreadable, contextmon tries the session’s transcript copy. A state above the engine's size limit for that copy keeps only its oldest runs there: after a lost file, the newer runs are sent whole until the next jump. When the session's prune folder is gone too, the copy's runs and the cuts that name its files are dropped, and the full text is sent. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
 
-A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. When a resume lost the last calls of a run, the run ends at the last of its stored `ids` in the request; a run stored before 0.6.75 has no `ids` and ends before the next stored run, if no user prompt stands between them. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
+A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. When a resume lost the last calls of a run, the run ends at the last of its stored `ids` in the request; a run stored before 0.6.75 has no `ids` and ends before the next stored run, if no user prompt stands between them and its note counts at least as many calls. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
 
 | Cause | When the session releases automatically |
 | --- | --- |
@@ -372,7 +372,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
-| `prune-skip` | `timeout`: the hook ran out of time on 1 request; that request went whole and the stored prune stays. A second overrun in a row, with no main request in time between them, releases the session with `error`, but never while the full conversation is larger than the context window | 1 row: no action. With a release: check the speed of the disk that holds the config directory. |
+| `prune-skip` | `timeout`: the hook ran out of time on 1 request; that request went whole and the stored prune stays. A second overrun in a row, with no main request in time between them, releases the session with `error`, but only when the full conversation is known to fit the context window | 1 row: no action. With a release: check the speed of the disk that holds the config directory. |
 | `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
 | `prune-status`, `prune-off` | `status <n>` | If pruned requests keep failing, run `/contextmon prune release`. |
 | `prune-off` | `sub status <n>` | Continue with whole subagent requests. |

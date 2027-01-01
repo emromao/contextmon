@@ -216,16 +216,17 @@ export function findRun(messages: readonly BodyMessage[], first: string, last: s
 
 /** The span of each stored run, undefined for one that does not match. A resume can lose the last calls of a run: it then ends at the last of its ids that the body holds. */
 export function storedSpans(messages: readonly BodyMessage[], runs: readonly StoredRun[], index = runIndex(messages)): (Span | undefined)[] {
-  return runs.map(({ first, last, ids }) => {
+  return runs.map(run => {
+    const { first, last, ids } = run
     if (index.calls.has(last)) return findRun(messages, first, last, index)
-    if (!ids) return spanToNext(messages, first, runs, index)
+    if (!ids) return spanToNext(messages, run, runs, index)
     const end = ids.findLast(id => index.calls.has(id))
     return end === undefined ? undefined : findRun(messages, first, end, index)
   })
 }
 
-/** A run with no ids and a lost last call ends at the last complete call before the next stored run, if no user prompt stands between them. */
-function spanToNext(messages: readonly BodyMessage[], first: string, runs: readonly StoredRun[], index: ReturnType<typeof runIndex>): Span | undefined {
+/** A run with no ids and a lost last call ends at the last complete call before the next stored run, if no user prompt stands between them and its note counts that many calls: a call that no note names would be lost to the model. */
+function spanToNext(messages: readonly BodyMessage[], { first, note }: StoredRun, runs: readonly StoredRun[], index: ReturnType<typeof runIndex>): Span | undefined {
   const start = index.calls.get(first)
   if (start === undefined) return
   const next = Math.min(...runs.map(run => index.calls.get(run.first) ?? -1).filter(at => at > start))
@@ -234,7 +235,8 @@ function spanToNext(messages: readonly BodyMessage[], first: string, runs: reado
   if (gap.some(m => m.role === 'user' && !isToolMessage(m) && !isRider(m))) return
   const end = toolIds(gap).findLast(id => (index.results.get(id) ?? Infinity) < next)
   const span = end === undefined ? undefined : findRun(messages, first, end, index)
-  return span && span.end <= next ? span : undefined
+  const noted = Number(/^\[contextmon prune: (\d+) tool calls? ran here,/m.exec(note)?.[1] ?? 0)
+  return span && span.end <= next && toolIds(messages.slice(span.start, span.end)).length <= noted ? span : undefined
 }
 
 export function keptBlocks(messages: readonly BodyMessage[], run: Span): Block[] {

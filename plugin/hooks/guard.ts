@@ -61,6 +61,12 @@ export function relatives(names: readonly string[], ids: ReadonlySet<string>, se
   return [...found].sort()
 }
 
+/** The run with `last` at the last call of its span, so that it matches without the run that bounded it, which may not be adopted. */
+function endedAt(run: StoredRun, messages: BodyMessage[], span: Span): StoredRun {
+  const held = toolIds(messages.slice(span.start, span.end))
+  return { ...run, last: held.at(-1)!, ...(run.ids ? { ids: run.ids.filter(id => held.includes(id)) } : {}) }
+}
+
 export function adoptable(states: readonly PruneState[], messages: BodyMessage[]): StoredRun[] {
   const found = new Map<string, { span: Span; run: StoredRun }>()
   const lastAssistant = messages.findLastIndex(m => m.role === 'assistant')
@@ -71,7 +77,7 @@ export function adoptable(states: readonly PruneState[], messages: BodyMessage[]
     for (const [i, run] of state.runs.entries()) {
       if (found.has(run.first)) continue
       const span = spans[i]
-      if (span && span.end <= lastAssistant) found.set(run.first, { span, run })
+      if (span && span.end <= lastAssistant) found.set(run.first, { span, run: index.calls.has(run.last) ? run : endedAt(run, messages, span) })
     }
   }
   const runs: StoredRun[] = []

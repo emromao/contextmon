@@ -141,18 +141,19 @@ export function isModelRequest(origin: { plugin: string }, e: { url: string; ini
   return isEngineMessages(origin, e) && typeof e.init?.body === 'string'
 }
 
-async function overWindow($: EngineInterface, raw?: number): Promise<boolean> {
-  if (raw === undefined) return false
+/** The tokens the window has left beside a raw body, below 0 for a body over it; undefined when either size is unknown. */
+async function windowLeft($: EngineInterface, raw?: number): Promise<number | undefined> {
+  if (raw === undefined) return undefined
   try {
     const { window } = (await $.session.usage()).context
-    return window > 0 && raw > window
+    return window > 0 ? window - raw : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
 async function sizeWarning($: EngineInterface, raw?: number): Promise<string> {
-  return await overWindow($, raw) ? ' The conversation is larger than the context window: run /compact.' : ''
+  return (await windowLeft($, raw) ?? 0) < 0 ? ' The conversation is larger than the context window: run /compact.' : ''
 }
 
 /** No source is left to apply the stored prune: the request goes whole, and the prune stays off in this session. */
@@ -1132,8 +1133,8 @@ export async function catchFetch<E extends { url: string; init?: Record<string, 
   if (!isEngineMessages(next.origin, e)) return undefined
   const body = e.init?.body
   const text = typeof body === 'string' ? body : undefined
-  // The hook outran its budget: this request goes whole and the stored prune stays. A second overrun in a row releases, so a hook that is always late stops costing its budget; a conversation over the window never releases, because the API refuses it whole.
-  if (next.error?.kind === 'timeout' && (++overruns < 2 || await overWindow($, text === undefined ? undefined : bodyTokens(text)))) {
+  // The hook outran its budget: this request goes whole and the stored prune stays. A second overrun in a row releases, so a hook that is always late stops costing its budget; only a conversation known to fit the window releases, because the API refuses a larger one whole.
+  if (next.error?.kind === 'timeout' && (++overruns < 2 || (await windowLeft($, text === undefined ? undefined : bodyTokens(text)) ?? -1) < 0)) {
     void logEvent($, 'prune-skip', 0, 'timeout')
     return undefined
   }

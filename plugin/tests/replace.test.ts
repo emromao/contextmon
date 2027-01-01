@@ -32,7 +32,8 @@ test('a_stored_run_that_forms_no_run_counts_as_missed', () => {
 })
 
 const pair = (id: string) => [call(id), res(id)]
-const lost = { first: 't1', last: 'gone', note: wrapNote('L') }
+const noteOf = (...ids: string[]) => planJump([u('p'), ...ids.flatMap(pair)], [{ start: 1, end: 1 + 2 * ids.length }], { file: 'p1.md', name: 'p1', sessionId: 's', iso: 'i' }).runs[0]!.note
+const lost = { first: 't1', last: 'gone', note: noteOf('t1', 't2') }
 const later = { first: 't3', last: 't3', note: wrapNote('M') }
 
 test('a run whose last call the body lost ends at the last of its ids that is there', () => {
@@ -63,6 +64,15 @@ test('an old run with a lost last call stays whole at a user prompt, with no lat
   expect(replaceStored(alone, [lost])).toMatchObject({ messages: alone, missed: 1 })
   const crossed = [u('p'), t1[0]!, t2[0]!, t2[1]!, t3[0]!, t1[1]!, t3[1]!]
   expect(replaceStored(crossed, [lost, later])).toMatchObject({ messages: crossed, missed: 2 })
+})
+
+test('an old run with a lost last call takes no more calls than its note counts', () => {
+  const body = [u('p'), ...pair('t1'), ...pair('t2'), ...pair('t3'), a('done')]
+  for (const note of [noteOf('t1'), wrapNote('no count')]) {
+    expect(replaceStored(body, [{ ...lost, note }, later])).toMatchObject({ messages: [...body.slice(0, 5), u(later.note), body[7]], missed: 1, replaced: [later] })
+  }
+  const single = { ...lost, note: noteOf('t1') }
+  expect(replaceStored([...body.slice(0, 3), ...body.slice(5)], [single, later])).toMatchObject({ missed: 0, replaced: [single, later] })
 })
 
 test('a_second_run_with_the_same_span_is_not_replaced_again', () => {
