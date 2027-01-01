@@ -1,6 +1,6 @@
 import { shownInNote } from './alias'
-import { storedSpans, toolIds, type BodyMessage, type Span } from './body'
-import { lastSystems, replacementFor } from './notes'
+import { toolIds, type BodyMessage, type Span } from './body'
+import { lastSystems, replacementFor, storedSpans } from './notes'
 import type { StoredRun } from './prunestate'
 
 export type Replacement = { span: Span; run: StoredRun }

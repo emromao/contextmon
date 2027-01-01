@@ -57,7 +57,7 @@ test('adoptable_takes_a_run_up_to_its_last_id_in_the_body', () => {
 })
 
 test('an_adopted_old_run_matches_without_the_unread_run_that_bounded_it', () => {
-  const old = run(1, 9, '[contextmon prune: 2 tool calls ran here, and the model read the output.]')
+  const old = run(1, 9, '[contextmon prune: 2 tool calls ran here, and the model read the output.]\nr1 L1-2 "Bash: ls"\nr2 L3-4 "Bash: ls"')
   const body = [u('prompt'), ...pair(1), ...pair(2), ...pair(3)]
   const taken = adoptable([{ fails: 0, runs: [old, run(3, 3, 'unread')] }], body)
   expect(taken).toEqual([{ ...old, last: id(2) }])

@@ -1,4 +1,5 @@
-import { blocksOf, estimateChars, isToolMessage, storedSpans, type BodyMessage, type Span } from './body'
+import { blocksOf, estimateChars, isToolMessage, type BodyMessage, type Span } from './body'
+import { storedSpans } from './notes'
 import type { StoredRun } from './prunestate'
 
 const LINE_PREFIX = /^\s*(?:\S*\.md[:-])?\d+[\t→:-]/

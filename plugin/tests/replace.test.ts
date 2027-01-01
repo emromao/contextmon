@@ -66,11 +66,17 @@ test('an old run with a lost last call stays whole at a user prompt, with no lat
   expect(replaceStored(crossed, [lost, later])).toMatchObject({ messages: crossed, missed: 2 })
 })
 
-test('an old run with a lost last call takes no more calls than its note counts', () => {
+test('an old run with a lost last call takes only the calls its note names, in order', () => {
   const body = [u('p'), ...pair('t1'), ...pair('t2'), ...pair('t3'), a('done')]
-  for (const note of [noteOf('t1'), wrapNote('no count')]) {
+  for (const note of [noteOf('t1'), wrapNote('no rows')]) {
     expect(replaceStored(body, [{ ...lost, note }, later])).toMatchObject({ messages: [...body.slice(0, 5), u(later.note), body[7]], missed: 1, replaced: [later] })
   }
+  const other = [{ ...call('x'), content: [{ type: 'tool_use', id: 'x', name: 'Bash', input: { command: 'pwd' } }] }, res('x')]
+  const foreign = [...body.slice(0, 3), ...other, ...body.slice(5)]
+  expect(replaceStored(foreign, [lost, later])).toMatchObject({ messages: [...foreign.slice(0, 5), u(later.note), body[7]], missed: 1, replaced: [later] })
+  // A call that the body lost inside the run leaves its row unused.
+  const three = { ...lost, note: noteOf('t1', 'x', 't2') }
+  expect(replaceStored(body, [three, later])).toMatchObject({ missed: 0, replaced: [three, later] })
   const single = { ...lost, note: noteOf('t1') }
   expect(replaceStored([...body.slice(0, 3), ...body.slice(5)], [single, later])).toMatchObject({ missed: 0, replaced: [single, later] })
 })

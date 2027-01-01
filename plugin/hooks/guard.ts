@@ -1,6 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
-import { bodyKind, parseBody, runIndex, storedSpans, toolIds, type BodyMessage, type Span } from './body'
+import { bodyKind, parseBody, runIndex, toolIds, type BodyMessage, type Span } from './body'
+import { storedSpans } from './notes'
 import { RUN } from './config'
 import { logEvent } from './events'
 import { loadState, saveState, sessionId, stateOf, tagsDir, type PruneState, type StoredRun } from './prunestate'
