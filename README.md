@@ -191,7 +191,7 @@ A route that answers 401 or 403 to a pruned request (or 400 or 422 to a stored p
 
 When the state file is missing or unreadable, contextmon tries the session’s transcript copy. A state above the engine's size limit for that copy keeps only its oldest runs there: after a lost file, the newer runs are sent whole until the next jump. When the session's prune folder is gone too, the copy's runs and the cuts that name its files are dropped, and the full text is sent. If it still cannot apply the stored prune, it sends the engine’s request unchanged, turns pruning off for the session, shows a toast, and records the cause in a `prune-release` row.
 
-A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
+A stored run that does not fit a parsed request stays whole for that request; fitting runs are still replaced. When a resume lost the last calls of a run, the run ends at the last of its stored `ids` in the request; a run stored before 0.6.75 has no `ids` and ends before the next stored run, if no user prompt stands between them. Turning off `pruneEnabled` or stopping new jumps does not stop replacements, and turning off `pruneEnabled` or a cut switch does not remove the cuts already stored.
 
 | Cause | When the session releases automatically |
 | --- | --- |
@@ -204,7 +204,7 @@ A stored run that does not fit a parsed request stays whole for that request; fi
 
 Use `/contextmon prune release` to send the full conversation again. It turns pruning off for the session and removes its tags without overwriting unreadable state. If the command reports a partial release, it still holds in the current process but may not survive a restart.
 
-The guard does not cover a plugin that is disabled, removed, without a seat, or fails to load; a body with only part of a stored run, such as after a rewind; other routes, such as token counting; requests without a session ID; or two processes sharing a session ID. If you delete a session's prune directory, also delete its `tags/<session id>.*` files. Otherwise resuming without a usable transcript copy can trigger automatic release.
+The guard does not cover a plugin that is disabled, removed, without a seat, or fails to load; a body with only part of a stored run that still does not fit, such as one that lost all of its stored `ids`; other routes, such as token counting; requests without a session ID; or two processes sharing a session ID. If you delete a session's prune directory, also delete its `tags/<session id>.*` files. Otherwise resuming without a usable transcript copy can trigger automatic release.
 
 ### Known limits
 
@@ -242,7 +242,7 @@ The guard does not cover a plugin that is disabled, removed, without a seat, or 
 - Exports and resumed sessions retain the full transcript; only the model reads the pruned view.
 - A note can outlive its file. The session then runs the tool again.
 - A note holds the absolute path of its prune file. A session resumed where the Claude config directory has another path, such as another mount or a container, cannot read the file and runs the tool again.
-- A fork adopts whole stored runs found in its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
+- A fork adopts the stored runs that fit its conversation, even with automatic pruning off. The same rule applies to a resumed parent or sibling because the engine does not identify the parent. Notes still point to the original prune files, and rerun history is not copied. A fork adopts nothing when the other session's tag or state file is gone, when that session was released, or when the run's first tool call ID fits no tag; it then sends the full text until its next jump.
 - With `pruneSubagents` on, a subagent can jump at turn end but never on an idle gap. Inside a turn, it first gets a checkpoint request beside its last tool result, once its last turn has at least 20 assistant messages, the body without the earlier turns has 92,000 estimated tokens, with each image counted as 1,600, and 2,000 tokens are removable. The next 3 assistant messages have a chance to supply at least 200 characters of plain text. A jump keeps that checkpoint and the warned result; without a checkpoint, the turn stays whole and logs `sub-nocheck` once. With `pruneSubSilent` on, a jump can run from then on, as `sub-silent`, when 2,000 tokens are removable: it keeps the warned result and all after it. This serves an agent that keeps its state in the files it writes.
 - At most 1 inside jump runs per subagent turn; a later request logs `sub-limit` once. Its runs stay in memory: a new process sends a pruned subagent's full conversation as a cold request, and the rules then apply to it again. When the API rejects a subagent request that the prune changed and accepts the engine's own request, subagent requests get no new jump for the rest of the session. Release covers subagent requests too.
 - The scout is read-only by its prompt. Its tool list has no Agent, Edit, Write or NotebookEdit, but a Bash command can write. The scout gets no CLAUDE.md text (`omitClaudeMd` in its agent file): put a rule that the scout must follow in the brief.
@@ -372,7 +372,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
 | `prune-skip` | `nothing`, `run`, `marks`, `sub-limit`, `sub-nocheck` | Normal: no action. |
 | `prune-skip`, `prune-off` | `write` | Check the prune directory is writable. A prune file over 4 MiB cannot be written. |
 | `prune-off` | `sub write` | Check the prune directory is writable. Subagent requests stay whole for this session. |
-| `prune-skip` | `timeout`: the hook ran out of time on 1 request; that request went whole and the stored prune stays. A second overrun in the process releases the session with `error` | 1 row: no action. With a release: check the speed of the disk that holds the config directory. |
+| `prune-skip` | `timeout`: the hook ran out of time on 1 request; that request went whole and the stored prune stays. A second overrun in a row, with no main request in time between them, releases the session with `error`, but never while the full conversation is larger than the context window | 1 row: no action. With a release: check the speed of the disk that holds the config directory. |
 | `prune-skip`, `prune-off` | `shape` or `error` | Check [Seat](#seat) for supported requests. If new jumps have stopped, use a new session to try again. |
 | `prune-status`, `prune-off` | `status <n>` | If pruned requests keep failing, run `/contextmon prune release`. |
 | `prune-off` | `sub status <n>` | Continue with whole subagent requests. |
@@ -408,7 +408,7 @@ For tests and diagnosis only. Any shell export that sets `CONTEXTMON_PRUNE_FAULT
   - `prune-rerun`: the tool name when the same tool and input as a removed call are used again. Only the calls in the request body count. A call that a tool makes inside its own script is not in the body, so where the model runs its tools through such a script, a rerun needs the same script text again, and this event and the pane row "Fetched again" read low. `prune-read` still shows each read of a prune file.
   - `prune-release`: the cause listed in Guard for an automatic release, no reason for a manual release; `tokens` is 0.
   - `prune-adopt`: the number of adopted runs; `tokens` is 0.
-- Prune state: a stored run’s optional `drop` lists the zero-based system rider numbers omitted from its replacement. The value `off: 'released'` means pruning is off for this session.
+- Prune state: a stored run’s optional `drop` lists the zero-based system rider numbers omitted from its replacement. Its optional `ids` lists its last 50 tool call IDs, in order. The value `off: 'released'` means pruning is off for this session.
 - Tag file name: `<session id>.<tool call id>`. Tool call IDs must be 20–128 letters, digits, `_` or `-`; other IDs are written as `-`. The content is an ISO timestamp.
 - Compaction dialog header: `Compact`.
 

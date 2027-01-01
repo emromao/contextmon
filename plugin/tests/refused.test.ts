@@ -13,7 +13,7 @@ const model = () => eventOf(bodyOf(messages))
 // The shape the engine gives a catch handler: the signal is not aborted, and the error names the kind.
 const caught = (kind: 'throw' | 'timeout') => Object.assign(async () => { throw new Error('unexpected send') }, { called: false, origin: ORIGIN, signal: { aborted: false }, error: { kind } })
 
-fetchTest('a fetch hook that ran out of time skips without releasing the prune, and a second overrun releases', async f => {
+fetchTest('a fetch hook that ran out of time skips without releasing the prune, and the second of 2 overruns in a row releases', async f => {
   const e = model()
   let failure: unknown
   try { await dispatch(f, e, ORIGIN, true) } catch (err) { failure = err }
@@ -26,8 +26,32 @@ fetchTest('a fetch hook that ran out of time skips without releasing the prune, 
   expect(f.rows.filter(row => row.event === 'prune-skip')).toEqual([expect.objectContaining({ reason: 'timeout', tokens: 0 })])
   await dispatch(f, e)
   expect(sent[0]!.init.body).toContain('stored note')
+  // The request in time started the count again.
+  expect(await catchFetch(f.$, e, caught('timeout'))).toBeUndefined()
+  expect(JSON.parse(f.files.get(STATE)!)).toEqual(stored)
   expect(await catchFetch(f.$, e, caught('timeout'))).toBeUndefined()
   expect(JSON.parse(f.files.get(STATE)!)).toEqual({ ...stored, off: 'released' })
+}, { files })
+
+fetchTest('a side request in time and a main request that finishes late leave the overrun count', async f => {
+  const e = model()
+  await catchFetch(f.$, e, caught('timeout'))
+  await dispatch(f, eventOf(subBodyOf(messages)))
+  let reads = 0
+  const late = { get aborted() { return ++reads > 1 } }
+  await expect(handleFetch(f.$, e, ORIGIN, Object.assign(async () => ({ value: { status: 200 } }), { signal: late }))).rejects.toThrow('left without this hook')
+  await catchFetch(f.$, e, caught('timeout'))
+  expect(JSON.parse(f.files.get(STATE)!)).toEqual({ ...stored, off: 'released' })
+}, { files })
+
+for (const window of [10, 100_000]) fetchTest('overruns in a row with a raw body against window ' + window, async f => {
+  Object.assign(f.$.session, { usage: async () => ({ context: { window } }) })
+  const e = model(), over = window === 10
+  for (let i = 0; i < 2; i++) expect(await catchFetch(f.$, e, caught('timeout'))).toBeUndefined()
+  await settle()
+  expect(JSON.parse(f.files.get(STATE)!)).toEqual(over ? stored : { ...stored, off: 'released' })
+  expect(f.rows.filter(row => row.event === 'prune-skip' && row.reason === 'timeout')).toHaveLength(over ? 2 : 1)
+  expect(f.toasts).toHaveLength(over ? 0 : 1)
 }, { files })
 
 fetchTest('a thrown fetch error still releases the prune', async f => {

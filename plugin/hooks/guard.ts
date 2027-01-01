@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import { bodyKind, findRun, parseBody, runIndex, toolIds, type BodyMessage, type Span } from './body'
+import { bodyKind, parseBody, runIndex, storedSpans, toolIds, type BodyMessage, type Span } from './body'
 import { RUN } from './config'
 import { logEvent } from './events'
 import { loadState, saveState, sessionId, stateOf, tagsDir, type PruneState, type StoredRun } from './prunestate'
@@ -67,9 +67,10 @@ export function adoptable(states: readonly PruneState[], messages: BodyMessage[]
   let index: ReturnType<typeof runIndex> | undefined
   for (const state of states) {
     if (state.off !== undefined) continue
-    for (const run of state.runs) {
+    const spans = storedSpans(messages, state.runs, index ??= runIndex(messages))
+    for (const [i, run] of state.runs.entries()) {
       if (found.has(run.first)) continue
-      const span = findRun(messages, run.first, run.last, index ??= runIndex(messages))
+      const span = spans[i]
       if (span && span.end <= lastAssistant) found.set(run.first, { span, run })
     }
   }

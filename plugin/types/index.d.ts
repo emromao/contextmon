@@ -1,7 +1,8 @@
 /** armed: the context tokens at the last reminder line; ended: a main turn ended since that line. */
 export type AskState = 'idle' | 'off' | { armed: number; ended?: true }
 
-export type StoredRun = { first: string; last: string; note: string; copies?: number; kept?: true; drop?: number[] }
+/** ids: the run's last tool calls, in order, for a body that lost `last`; absent in a run stored before 0.6.75. */
+export type StoredRun = { first: string; last: string; ids?: string[]; note: string; copies?: number; kept?: true; drop?: number[] }
 export type Flag = { keep: number } | { inside: true }
 export type StoredCut = { key: string; nth: number; kind: 'image' | 'agent' | 'skill' | 'repeat' | 'file'; note?: string; run?: string; sum?: string }
 /** sent, removed, over and agent count tokens; cost, gain, loss, rewrite, rerun, shared and avoided count weighted tokens; steps counts priced requests. */

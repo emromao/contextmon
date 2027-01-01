@@ -43,11 +43,16 @@ test('adoptable_takes_whole_runs_once_in_body_order', () => {
   const shared = run(1, 1, 'shared')
   const first = run(2, 3, 'first overlap')
   const states: PruneState[] = [
-    { fails: 0, runs: [run(3, 4, 'later overlap'), run(4, 9, 'missing last'), shared, run(6, 6, 'unread')] },
-    { fails: 0, runs: [first, { ...shared, note: 'duplicate' }] },
+    { fails: 0, runs: [run(3, 4, 'later overlap'), run(4, 9, 'missing last'), shared] },
+    { fails: 0, runs: [first, { ...shared, note: 'duplicate' }, run(6, 6, 'unread')] },
     { fails: 0, off: 'released', runs: [run(5, 5, 'released')] },
   ]
   expect(adoptable(states, [u('prompt'), ...[1, 2, 3, 4, 5].flatMap(pair), a('answer'), ...pair(6)])).toEqual([shared, first])
+})
+
+test('adoptable_takes_a_run_up_to_its_last_id_in_the_body', () => {
+  const short = { ...run(1, 9, 'lost last'), ids: [id(1), id(2), id(9)] }
+  expect(adoptable([{ fails: 0, runs: [short] }], messages)).toEqual([short])
 })
 
 test('relatives_skips_the_own_session', () => {

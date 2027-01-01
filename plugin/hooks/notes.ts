@@ -1,5 +1,7 @@
-import { blocksOf, estimate, hasResults, isRider, keepsCall, isToolMessage, keptBlocks, type Block, type BodyMessage, type Span } from './body'
+import { blocksOf, estimate, hasResults, isRider, keepsCall, isToolMessage, keptBlocks, toolIds, type Block, type BodyMessage, type Span } from './body'
 import type { StoredRun } from '../types'
+
+const RUN_IDS = 50
 
 export const archiveLines = (text: string): string[] => text.split(/\r\n|[\r\n]/).map(line => '| ' + line)
 
@@ -140,7 +142,7 @@ export function planJump(messages: readonly BodyMessage[], runs: readonly Span[]
     const count = notes.length === 1 ? '1 tool call' : `${notes.length} tool calls`
     const heading = `[contextmon prune: ${count} ran here, and the model read the output. The text left the context; read ${o.file} to get it back.]`
     const kept = keepsCall(messages, run.start)
-    return { first: first ?? '', last, note: wrapNote([heading, ...(pictures ? [PICTURES_TEXT] : []), ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
+    return { first: first ?? '', last, ids: toolIds(core).slice(-RUN_IDS), note: wrapNote([heading, ...(pictures ? [PICTURES_TEXT] : []), ...notes].join('\n')), ...(kept ? { kept: true } : {}), ...(drop.length ? { drop } : {}) }
   })
   return { runs: plans, fileText: lines.join('\n'), calls, tokens }
 }

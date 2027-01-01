@@ -26,6 +26,17 @@ test('a_reload_reads_the_file_and_drops_bad_parts', async () => {
   const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [{ ...RUN1, copies: 'x' }, { ...RUN1, drop: [0, 2] }, { ...RUN1, drop: [-1] }, { first: 1 }], fails: 1, flag: { keep: 99 }, stopped: 'write', off: 3 }) } })
   expect(await loadState(f.$)).toEqual({ runs: [{ ...RUN1, copies: 'x' }, { ...RUN1, drop: [0, 2] }], fails: 1, stopped: 'write' })
 })
+test('the_ids_of_a_run_survive_a_reload_and_bad_ids_drop_the_run', async () => {
+  dropMemory()
+  const f = fake()
+  const runs = [{ ...RUN1, ids: ['t1', 't2'] }, RUN1]
+  await saveState(f.$, { runs, fails: 0 })
+  dropMemory()
+  expect((await loadState(f.$)).runs).toEqual(runs)
+  dropMemory()
+  const bad = { runs: [{ ...RUN1, ids: [1] }, { ...RUN1, ids: 't1' }, runs[0]], fails: 0 }
+  expect((await loadState(fake({ files: { [DIR + '/state.json']: JSON.stringify(bad) } }).$)).runs).toEqual([runs[0]!])
+})
 test('a_reload_keeps_only_whole_call_token_counts', async () => {
   dropMemory()
   const f = fake({ files: { [DIR + '/state.json']: JSON.stringify({ runs: [], fails: 0, calls: { ab12cd34: 7, bad: 'x', fraction: 1.5, negative: -1 } }) } })

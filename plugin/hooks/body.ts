@@ -1,3 +1,5 @@
+import type { StoredRun } from '../types'
+
 export type Block = { type: string; [key: string]: unknown }
 export type BodyMessage = { role: string; content: string | Block[]; [key: string]: unknown }
 export type Body = { messages: BodyMessage[]; [key: string]: unknown }
@@ -210,6 +212,29 @@ export function findRun(messages: readonly BodyMessage[], first: string, last: s
   }
   while (end < messages.length && isRider(messages[end]!)) end++
   if (isPairedRun(messages, { start, end })) return { start, end }
+}
+
+/** The span of each stored run, undefined for one that does not match. A resume can lose the last calls of a run: it then ends at the last of its ids that the body holds. */
+export function storedSpans(messages: readonly BodyMessage[], runs: readonly StoredRun[], index = runIndex(messages)): (Span | undefined)[] {
+  return runs.map(({ first, last, ids }) => {
+    if (index.calls.has(last)) return findRun(messages, first, last, index)
+    if (!ids) return spanToNext(messages, first, runs, index)
+    const end = ids.findLast(id => index.calls.has(id))
+    return end === undefined ? undefined : findRun(messages, first, end, index)
+  })
+}
+
+/** A run with no ids and a lost last call ends at the last complete call before the next stored run, if no user prompt stands between them. */
+function spanToNext(messages: readonly BodyMessage[], first: string, runs: readonly StoredRun[], index: ReturnType<typeof runIndex>): Span | undefined {
+  const start = index.calls.get(first)
+  if (start === undefined) return
+  const next = Math.min(...runs.map(run => index.calls.get(run.first) ?? -1).filter(at => at > start))
+  if (next === Infinity) return
+  const gap = messages.slice(start, next)
+  if (gap.some(m => m.role === 'user' && !isToolMessage(m) && !isRider(m))) return
+  const end = toolIds(gap).findLast(id => (index.results.get(id) ?? Infinity) < next)
+  const span = end === undefined ? undefined : findRun(messages, first, end, index)
+  return span && span.end <= next ? span : undefined
 }
 
 export function keptBlocks(messages: readonly BodyMessage[], run: Span): Block[] {
