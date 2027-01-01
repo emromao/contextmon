@@ -225,7 +225,8 @@ export function storedSpans(messages: readonly BodyMessage[], runs: readonly Sto
   })
 }
 
-/** A run with no ids and a lost last call ends at the last complete call before the next stored run, if no user prompt stands between them and its note counts that many calls: a call that no note names would be lost to the model. */
+/** A run with no ids and a lost last call ends at the last complete call before the next stored run, if no user prompt stands between them and its note counts that many calls: a call that no note names would be lost to the model.
+ * shortcut: the note gives a count and no ids, so a lost call leaves room for 1 foreign call; drop this path when no session holds a run from before 0.6.75. */
 function spanToNext(messages: readonly BodyMessage[], { first, note }: StoredRun, runs: readonly StoredRun[], index: ReturnType<typeof runIndex>): Span | undefined {
   const start = index.calls.get(first)
   if (start === undefined) return
